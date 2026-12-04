@@ -34,10 +34,10 @@ export const DATA_CATEGORY_GROUPS: Record<DataCategoryGroupId, DataCategoryGroup
   },
   OKR_AND_STRATEGY: {
     id: "OKR_AND_STRATEGY",
-    title: "2. หมวดเป้าหมาย OKRs & แผนปฏิบัติการ (OKR & Strategy)",
-    subtitle: "เป้าหมายองค์กร รายบุคคล แผน Action Plan และมติที่ประชุม",
+    title: "2. หมวดเป้าหมาย KPI / TR / R & แผนปฏิบัติการ (Goals & Strategy)",
+    subtitle: "เป้าหมายองค์กร KPI (1, 2, 4, 5, 14), TR01–TR03, R01–R08 และแผนงาน",
     badgeColor: "#7C3AED",
-    description: "เก็บค่าเป้าหมาย KR1–KR4, R1–R10 รายบุคคล, แผนปฏิบัติการทีม CC และงานสั่งการจากที่ประชุม",
+    description: "เก็บค่าเป้าหมาย TR01–TR03, R01–R08 รายบุคคล, แผนปฏิบัติการทีม CC และงานสั่งการจากที่ประชุม",
   },
   SERVICE_AND_FINANCE: {
     id: "SERVICE_AND_FINANCE",
@@ -92,10 +92,10 @@ export const BUILTIN_SUPABASE_CONFIG_CATALOG: BuiltinConfigKeyMeta[] = [
   {
     configKey: "CONFIG_OKR_STATE_JSON",
     groupId: "OKR_AND_STRATEGY",
-    title: "เป้าหมาย OKRs & R-Metrics รายบุคคล",
-    description: "เก็บค่าเป้าหมาย KR1–KR4, TIP1–TIP10 และสัดส่วนความรับผิดชอบ R1–R10 ของสมาชิกแต่ละคน",
+    title: "เป้าหมาย KPI • TR (TR01–TR03) • R (R01–R08) รายบุคคล",
+    description: "เก็บค่าเป้าหมาย TR01–TR03, R01–R08 และสัดส่วนความรับผิดชอบรายบุคคลของสมาชิกแต่ละคน",
     dataShape: "object",
-    localStorageKey: "cc_okr_settings_v4_fy70",
+    localStorageKey: "cc_tr_r_kpi_settings_v3_fy70",
     maxRecommendedKb: 50,
     usedByModules: ["okrSettings.ts", "DashboardsView.tsx", "notify/route.ts"],
   },

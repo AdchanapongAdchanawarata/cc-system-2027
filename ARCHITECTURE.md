@@ -10,13 +10,14 @@
 src/
 ├── config/
 │   ├── organizationConfig.ts      # ศูนย์กลางตั้งค่าองค์กร ยูนิต สมาชิก สรรพนาม และโควต้า LINE (Single Source of Truth)
+│   ├── goalFrameworkConfig.ts     # ศูนย์กลางโครงสร้างเป้าหมายใหม่ KPI (1, 2, 4, 5, 14) • TR (TR01–TR03) • R (R01–R08)
 │   └── dataCategories.ts          # สารบบหมวดหมู่ข้อมูลหลังบ้านใน Supabase และโครงสร้าง Custom Data Categories
 ├── services/
 │   ├── supabaseDataStore.ts       # ชั้นจัดการข้อมูล Supabase แยกตามหมวดหมู่ + ระบบเพิ่มหมวดข้อมูลใหม่ (CRUD)
 │   └── lineMessagingService.ts    # บริการส่งข้อความ LINE Push (Auto-Chunking 4,000 ตัวอักษร) และจัดรูปแบบรายงาน
 ├── utils/
-│   ├── stats.ts                   # กฎการคำนวณการเงิน Save Cost, โครงการ PM และสถิติภาระงาน
-│   ├── okrSettings.ts             # กฎการคำนวณตัวชี้วัด OKRs (KR1-KR4, TIP1-TIP10, R1-R10)
+│   ├── stats.ts                   # กฎการคำนวณการเงิน Save Cost, โครงการ PM (Revenue/Profit) และสถิติภาระงาน
+│   ├── okrSettings.ts             # เครื่องยนต์ประมวลผลตัวชี้วัด KPI • TR01–TR03 • R01–R08 รายทีมและรายบุคคล
 │   ├── lineAiService.ts           # สมองกล AI Bot (น้อง CC) วิเคราะห์ข้อมูลเรียลไทม์จาก Supabase
 │   ├── auditLogger.ts             # ระบบบันทึกประวัติการใช้งานพร้อมบีบอัดขนาดอัตโนมัติ (จำกัด 200 รายการล่าสุด)
 │   └── cloudSyncService.ts        # ตัวเชื่อมข้อมูล JSON ระหว่าง Supabase และ LocalStorage Cache
@@ -38,7 +39,7 @@ src/
 1. **`CORE_TABLES` (ตารางหลัก PostgreSQL):**
    - `briefs`: ข้อมูลงานและบรีฟทั้งหมด (ทุกจุดในระบบกรอง `.neq('status', 'purged')` เพื่อไม่ให้ดึงข้อมูลที่ถูกล้างถาวรแล้วมาปะปน)
    - `assignees`: ข้อมูลบุคลากร โครงสร้างยูนิต และโปรไฟล์
-   - `okr_settings`: ตัวชี้วัดหลัก 8 รายการ (`KR1`–`KR4`, `TIP1`, `TIP2`, `TIP9`, `TIP10`) และคลังข้อมูลหมวดหมู่ระบบ (`CONFIG_*`)
+   - `okr_settings`: ตัวชี้วัดหลัก 11 รายการ (`TR01`–`TR03`, `R01`–`R08` เชื่อมโยง `KPI 1, 2, 4, 5, 14`) และคลังข้อมูลหมวดหมู่ระบบ (`CONFIG_*`)
 2. **`OKR_AND_STRATEGY` (หมวดเป้าหมายและแผนกลยุทธ์):**
    - `CONFIG_OKR_STATE_JSON`, `CONFIG_TEAM_ACTION_PLAN_JSON`, `CONFIG_MEETING_TASKS_JSON`
 3. **`SERVICE_AND_FINANCE` (หมวดบริการ การเงิน และรหัสงาน):**

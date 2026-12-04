@@ -32,6 +32,7 @@ import { Assignee3DAvatarBadge } from "@/components/Assignee3DAvatarBadge";
 import { isOperationalAssignee, ensureCoreOperationalAssignees, getAssigneeFallbackName } from "@/utils/memberProfile";
 import { isCcPmProject } from "@/utils/stats";
 import { TaskRevisionEntry } from "@/utils/dataIntegrityGuard";
+import { resolvePmRevenueSector } from "@/config/goalFrameworkConfig";
 
 const ALL_CATEGORIES_BY_UNIT: Record<string, { name: string; desc: string }[]> = {
   creative: [
@@ -1908,64 +1909,83 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                                   title={item.tooltip}
                                   onClick={() => {
                                     if (item.key === 'private') {
+                                      const isPM = isCcPmProject(brief);
                                       onUpdateField(brief.id, 'details', {
                                         ...brief.details,
                                         organization: 'ภาคเอกชน',
                                         organization_type: 'private',
                                         client_sector: 'private',
                                         decision_maker: 'ภาคเอกชน',
-                                        team: 'ภาคเอกชน'
+                                        team: 'ภาคเอกชน',
+                                        selected_okr: isPM ? 'TR01' : 'TR02',
+                                        okr_kr: isPM ? 'TR01' : 'TR02',
+                                        r_metrics: isPM ? ['R01', 'R06'] : ['R04']
                                       });
+                                      onUpdateField(brief.id, 'okr_links', isPM ? ['TR01', 'R01', 'TR03', 'R06', 'KPI1', 'KPI14'] : ['TR02', 'R04', 'KPI5']);
                                     } else if (item.key === 'government') {
+                                      const isPM = isCcPmProject(brief);
                                       onUpdateField(brief.id, 'details', {
                                         ...brief.details,
                                         organization: 'ภาครัฐ',
                                         organization_type: 'government',
                                         client_sector: 'government',
                                         decision_maker: 'ภาครัฐ',
-                                        team: 'ภาครัฐ'
+                                        team: 'ภาครัฐ',
+                                        selected_okr: isPM ? 'TR01' : 'TR02',
+                                        okr_kr: isPM ? 'TR01' : 'TR02',
+                                        r_metrics: isPM ? ['R02', 'R07'] : ['R04']
                                       });
+                                      onUpdateField(brief.id, 'okr_links', isPM ? ['TR01', 'R02', 'TR03', 'R07', 'KPI2', 'KPI14'] : ['TR02', 'R04', 'KPI5']);
                                     } else if (item.key === 'Other') {
                                       onUpdateField(brief.id, 'details', {
                                         ...brief.details,
                                         organization: brief.details?.organization_other || 'อื่นๆ',
                                         organization_other: brief.details?.organization_other || '',
-                                        selected_okr: 'KR1',
-                                        okr_kr: 'KR1',
-                                        r_metrics: ['R1', 'R2']
+                                        selected_okr: 'TR02',
+                                        okr_kr: 'TR02',
+                                        r_metrics: ['R04']
                                       });
-                                      onUpdateField(brief.id, 'okr_links', ['KR1', 'R1', 'R2']);
+                                      onUpdateField(brief.id, 'okr_links', ['TR02', 'R04', 'KPI5']);
                                     } else if (item.key === 'CMU' || item.key === 'RSP') {
-                                      // CMU or RSP -> Link to KR2 (External support for CMU & RSP), R3, R4
+                                      const isPM = isCcPmProject(brief);
+                                      const isCmu = item.key === 'CMU';
                                       const existingTeam = (brief.details?.team || brief.decision_maker || '').trim();
                                       const preservedTeam = existingTeam && existingTeam !== 'STeP' ? existingTeam : item.key;
                                       onUpdateField(brief.id, 'details', {
                                         ...brief.details,
                                         organization: item.key,
                                         organization_type: 'government',
-                                        client_sector: 'government',
+                                        client_sector: isPM ? (isCmu ? 'cmu' : 'government') : 'government',
                                         decision_maker: preservedTeam,
                                         team: preservedTeam,
-                                        selected_okr: 'KR2',
-                                        okr_kr: 'KR2',
-                                        r_metrics: ['R3', 'R4']
+                                        selected_okr: isPM ? 'TR01' : 'TR02',
+                                        okr_kr: isPM ? 'TR01' : 'TR02',
+                                        r_metrics: isPM ? (isCmu ? ['R03', 'R08'] : ['R02', 'R07']) : ['R05']
                                       });
                                       onUpdateField(brief.id, 'decision_maker', preservedTeam);
-                                      onUpdateField(brief.id, 'okr_links', ['KR2', 'R3', 'R4']);
+                                      onUpdateField(
+                                        brief.id,
+                                        'okr_links',
+                                        isPM
+                                          ? isCmu
+                                            ? ['TR01', 'R03', 'TR03', 'R08', 'KPI4', 'KPI14']
+                                            : ['TR01', 'R02', 'TR03', 'R07', 'KPI2', 'KPI14']
+                                          : ['TR02', 'R05', 'KPI5']
+                                      );
                                     } else {
-                                      // STeP -> Link to KR1 (Internal support for STeP), R1, R2
+                                      // STeP -> Link to TR02 (Save Cost inside STeP), R04
                                       const existingTeam = (brief.details?.team || brief.decision_maker || '').trim();
                                       const preservedStepTeam = existingTeam && !['CMU', 'RSP', 'NMCO'].includes(existingTeam.toUpperCase()) ? existingTeam : 'STeP';
                                       onUpdateField(brief.id, 'details', {
                                         ...brief.details,
                                         organization: 'STeP',
                                         team: preservedStepTeam,
-                                        selected_okr: 'KR1',
-                                        okr_kr: 'KR1',
-                                        r_metrics: ['R1', 'R2']
+                                        selected_okr: 'TR02',
+                                        okr_kr: 'TR02',
+                                        r_metrics: ['R04']
                                       });
                                       onUpdateField(brief.id, 'decision_maker', preservedStepTeam);
-                                      onUpdateField(brief.id, 'okr_links', ['KR1', 'R1', 'R2']);
+                                      onUpdateField(brief.id, 'okr_links', ['TR02', 'R04', 'KPI5']);
                                     }
                                   }}
                                   className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs transition-all cursor-pointer border select-none active:scale-[0.97] ${
@@ -1995,38 +2015,44 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                                   valUpper.includes('มหาวิทยาลัยเชียงใหม่') ||
                                   valUpper.includes('มช.') ||
                                   valUpper.includes('อุทยานวิทยาศาสตร์ภูมิภาค');
-                                const nextKr = isExternalOrg ? 'KR2' : 'KR1';
-                                const nextR = isExternalOrg ? ['R3', 'R4'] : ['R1', 'R2'];
+                                const nextR = isExternalOrg ? ['R05'] : ['R04'];
                                 onUpdateField(brief.id, 'details', {
                                   ...brief.details,
                                   organization: val || 'อื่นๆ',
                                   organization_other: val,
-                                  selected_okr: nextKr,
-                                  okr_kr: nextKr,
+                                  selected_okr: 'TR02',
+                                  okr_kr: 'TR02',
                                   r_metrics: nextR
                                 });
-                                onUpdateField(brief.id, 'okr_links', [nextKr, ...nextR]);
+                                onUpdateField(brief.id, 'okr_links', ['TR02', ...nextR, 'KPI5']);
                               }}
                               className="w-full px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:border-slate-400"
                             />
                           )}
 
-                          {/* Interactive OKR Mapping Feedback Pill */}
-                          {activeOrgKey === 'CMU' || activeOrgKey === 'RSP' ? (
+                          {/* Interactive TR / R Mapping Feedback Pill */}
+                          {isCcPmProject(brief) ? (
+                            <div className="mt-1 px-3 py-1.5 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-200/90 dark:border-emerald-800/60 text-[11px] text-emerald-950 dark:text-emerald-200 flex items-center gap-2 animate-in fade-in duration-150">
+                              <span className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white font-mono font-bold text-[9.5px] shrink-0">TR01 • TR03</span>
+                              <span className="leading-tight">
+                                โครงการบริการสร้างรายได้ (PM): เชื่อมโยงรายรับเข้า <strong>TR01 (R01–R03)</strong> และกำไรเข้า <strong>TR03 (R06–R08 • KPI 14)</strong> อัตโนมัติ
+                              </span>
+                            </div>
+                          ) : activeOrgKey === 'CMU' || activeOrgKey === 'RSP' ? (
                             <div className="mt-1 px-3 py-1.5 rounded-xl bg-orange-50/90 dark:bg-orange-950/40 border border-orange-200/90 dark:border-orange-800/60 text-[11px] text-orange-950 dark:text-orange-200 flex items-center gap-2 animate-in fade-in duration-150">
-                              <span className="px-1.5 py-0.5 rounded-md bg-orange-600 text-white font-mono font-bold text-[9.5px] shrink-0">KR2 • R3 • R4</span>
+                              <span className="px-1.5 py-0.5 rounded-md bg-orange-600 text-white font-mono font-bold text-[9.5px] shrink-0">TR02 • R05 • KPI 5</span>
                               <span className="leading-tight">
-                                ภาระงานภายนอก ({activeOrgKey}): ระบบเชื่อมโยงข้อมูลเข้าสู่ <strong>KR2 (ผลงานภายนอก มช. &amp; RSP)</strong> • ตัวชี้วัด <strong>R3</strong> และ <strong>R4</strong> อัตโนมัติ
+                                ภาระงาน ({activeOrgKey}): เชื่อมโยงมูลค่า Save Cost เข้าสู่ <strong>TR02 • R05 (รายจ่ายที่ลดลงภายใน CMU และ RSP)</strong> อัตโนมัติ
                               </span>
                             </div>
-                          ) : activeOrgKey === 'STeP' ? (
+                          ) : (
                             <div className="mt-1 px-3 py-1.5 rounded-xl bg-slate-100/90 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-[11px] text-slate-800 dark:text-zinc-200 flex items-center gap-2 animate-in fade-in duration-150">
-                              <span className="px-1.5 py-0.5 rounded-md bg-slate-700 text-white font-mono font-bold text-[9.5px] shrink-0">KR1 • R1 • R2</span>
+                              <span className="px-1.5 py-0.5 rounded-md bg-slate-700 text-white font-mono font-bold text-[9.5px] shrink-0">TR02 • R04 • KPI 5</span>
                               <span className="leading-tight">
-                                ภาระงานภายในองค์กร (STeP): ระบบเชื่อมโยงข้อมูลเข้าสู่ <strong>KR1 (ผลงานบริการภายใน)</strong> • ตัวชี้วัด <strong>R1</strong> และ <strong>R2</strong> อัตโนมัติ
+                                ภาระงานภายในองค์กร (STeP): เชื่อมโยงมูลค่า Save Cost เข้าสู่ <strong>TR02 • R04 (รายจ่ายที่ลดลงภายใน STeP)</strong> อัตโนมัติ
                               </span>
                             </div>
-                          ) : null}
+                          )}
                         </div>
                       );
                     })()}
@@ -2516,66 +2542,81 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                           fieldKey="project_code" 
                           placeholder="เช่น CC-2567-001"
                         />
-                        {/* Sector: Government (R7) vs Private (R8) */}
+                        {/* Sector: Private (R01/R06) vs Government (R02/R07) vs CMU (R03/R08) */}
                         <tr className="hover:bg-slate-50/80 transition-colors border-b border-slate-100 bg-blue-50/20 flex flex-col sm:table-row">
                           <td className="px-3 sm:px-4 py-2 sm:py-3 w-full sm:w-1/3 sm:border-r border-slate-100 bg-slate-50/40 align-middle">
                             <div className="flex items-center gap-2 text-slate-700">
                               <Briefcase size={14} className="text-blue-600 shrink-0" />
-                              <span className="font-semibold text-xs uppercase tracking-wider">ประเภทบริการ (R7/R8 & TIP)</span>
+                              <span className="font-semibold text-xs uppercase tracking-wider">แหล่งรายได้/กำไร (TR01 • TR03)</span>
                             </div>
                           </td>
                           <td className="px-3 sm:px-4 py-2 sm:py-2.5 w-full sm:w-2/3">
                             {(() => {
-                              const isPriv = (brief.details?.client_sector || brief.details?.organization_type || '').toLowerCase() === 'private' || brief.details?.organization === 'ภาคเอกชน';
+                              const currentPmSector = resolvePmRevenueSector(brief);
+                              const pmSectorOptions = [
+                                {
+                                  key: 'private' as const,
+                                  label: '🏢 ภาคเอกชน (R01 • R06)',
+                                  orgDefault: 'ภาคเอกชน',
+                                  rMetrics: ['R01', 'R06'],
+                                  okrLinks: ['TR01', 'R01', 'TR03', 'R06', 'KPI1', 'KPI14'],
+                                },
+                                {
+                                  key: 'government' as const,
+                                  label: '🏛️ ภาครัฐ (R02 • R07)',
+                                  orgDefault: 'ภาครัฐ',
+                                  rMetrics: ['R02', 'R07'],
+                                  okrLinks: ['TR01', 'R02', 'TR03', 'R07', 'KPI2', 'KPI14'],
+                                },
+                                {
+                                  key: 'cmu' as const,
+                                  label: '🎓 มช. / CMU (R03 • R08)',
+                                  orgDefault: 'CMU',
+                                  rMetrics: ['R03', 'R08'],
+                                  okrLinks: ['TR01', 'R03', 'TR03', 'R08', 'KPI4', 'KPI14'],
+                                },
+                              ];
                               return (
-                                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const prevOrg = brief.details?.organization || '';
-                                      const nextOrg = (prevOrg === 'ภาคเอกชน' || !prevOrg) ? 'ภาครัฐ' : prevOrg;
-                                      onUpdateField(brief.id, 'details', {
-                                        ...brief.details,
-                                        client_sector: 'government',
-                                        organization_type: 'government',
-                                        organization: nextOrg,
-                                        decision_maker: nextOrg
-                                      });
-                                    }}
-                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                                      !isPriv
-                                        ? 'bg-[#18181B] text-white shadow-xs'
-                                        : 'bg-white text-[#52525B] border border-[#D4D4D0] hover:bg-[#EAEAE7]'
-                                    }`}
-                                  >
-                                    {!isPriv && (
-                                      <span className="w-1.5 h-1.5 rounded-full bg-[#EA580C] shrink-0" />
-                                    )}
-                                    <span>🏛️ ให้บริการภาครัฐ</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      onUpdateField(brief.id, 'details', {
-                                        ...brief.details,
-                                        client_sector: 'private',
-                                        organization_type: 'private',
-                                        organization: 'ภาคเอกชน',
-                                        decision_maker: 'ภาคเอกชน',
-                                        team: 'ภาคเอกชน'
-                                      });
-                                    }}
-                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                                      isPriv
-                                        ? 'bg-[#18181B] text-white shadow-xs'
-                                        : 'bg-white text-[#52525B] border border-[#D4D4D0] hover:bg-[#EAEAE7]'
-                                    }`}
-                                  >
-                                    {isPriv && (
-                                      <span className="w-1.5 h-1.5 rounded-full bg-[#EA580C] shrink-0" />
-                                    )}
-                                    <span>🏢 ให้บริการภาคเอกชน</span>
-                                  </button>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {pmSectorOptions.map((opt) => {
+                                    const active = currentPmSector === opt.key;
+                                    return (
+                                      <button
+                                        key={opt.key}
+                                        type="button"
+                                        onClick={() => {
+                                          const prevOrg = (brief.details?.organization || '').trim();
+                                          const keepCustomOrg =
+                                            prevOrg &&
+                                            !['STeP', 'CMU', 'ภาคเอกชน', 'ภาครัฐ'].includes(prevOrg) &&
+                                            opt.key === 'government';
+                                          const nextOrg = keepCustomOrg ? prevOrg : opt.orgDefault;
+                                          onUpdateField(brief.id, 'details', {
+                                            ...brief.details,
+                                            client_sector: opt.key,
+                                            organization_type: opt.key === 'private' ? 'private' : 'government',
+                                            organization: nextOrg,
+                                            decision_maker: nextOrg,
+                                            team: nextOrg,
+                                            selected_okr: 'TR01',
+                                            okr_kr: 'TR01',
+                                            r_metrics: opt.rMetrics,
+                                          });
+                                          onUpdateField(brief.id, 'okr_links', opt.okrLinks);
+                                        }}
+                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                                          active
+                                            ? 'bg-[#18181B] text-white shadow-xs'
+                                            : 'bg-white text-[#52525B] border border-[#D4D4D0] hover:bg-[#EAEAE7]'
+                                        }`}
+                                      >
+                                        {active && (
+                                          <span className="w-1.5 h-1.5 rounded-full bg-[#EA580C] shrink-0" />
+                                        )}
+                                        <span>{opt.label}</span>
+                                      </button>
+                                    );
+                                  })}
                                 </div>
                               );
                             })()}
@@ -3091,7 +3132,7 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                         รายการที่เปลี่ยน: <strong className="text-slate-800">{rev.summary}</strong>
                       </div>
                       <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                        ค่าเดิมก่อนแก้: สถานะ={rev.snapshot?.status || "-"} • Save Cost=฿{Number(rev.snapshot?.save_cost || 0).toLocaleString()} • OKR={rev.snapshot?.selected_okr || "KR1"}
+                        ค่าเดิมก่อนแก้: สถานะ={rev.snapshot?.status || "-"} • Save Cost=฿{Number(rev.snapshot?.save_cost || 0).toLocaleString()} • เป้าหมาย={rev.snapshot?.selected_okr || "TR02"}
                       </div>
                     </div>
 

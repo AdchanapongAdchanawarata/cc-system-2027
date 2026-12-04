@@ -141,17 +141,17 @@ async function sendSyncEmails(type: 'R' | 'KR', data: { rRows?: SheetDataRRow[];
       <div class="container">
         <div class="header">
           <span class="badge">ระบบนำส่งข้อมูลอัตโนมัติ • Team T18</span>
-          <h1>รายงานการนำส่งค่า R ประจำสัปดาห์สู่ระบบองค์กร (STeP)</h1>
+          <h1>รายงานการนำส่งค่า R (R01–R08) ประจำสัปดาห์สู่ระบบองค์กร (STeP)</h1>
           <p class="meta">
             รอบสัปดาห์: <strong>${data.week} เดือน ${data.month} (ปีงบประมาณ ${data.fy})</strong><br>
             วันเวลานำส่ง: <strong>วันศุกร์ เวลา 17.00 น. (${data.asOfDate.toLocaleDateString('th-TH', { dateStyle: 'full' })})</strong><br>
-            จำนวนข้อมูลที่นำส่ง: <strong>${data.rRows.length} รายการ (12 บุคลากร × 9 ค่า R)</strong>
+            จำนวนข้อมูลที่นำส่ง: <strong>${data.rRows.length} รายการ (12 บุคลากร × 8 ค่า R01–R08)</strong>
           </p>
         </div>
 
         <p style="font-size: 13px; color: #3F3F46;">
           เรียน สมาชิกทีมสร้างสรรค์และการสื่อสาร (CC TEAM) ทุกท่าน,<br><br>
-          ระบบได้ประมวลผลผลงานสะสมปัจจุบันของบุคลากรรายบุคคลทั้ง 9 ตัวแปร (T18R1 – T18R9) และนำส่งเข้าสู่ตาราง <strong>Data_R</strong> ใน Google Sheet <code>ALL_KR2026_PROD</code> ขององค์กรเรียบร้อยแล้ว โดยมีสรุปค่า R สะสมของแต่ละท่านดังนี้:
+          ระบบได้ประมวลผลผลงานประจำเดือนของบุคลากรรายบุคคลทั้ง 8 ตัวแปร (T18R01 – T18R08) และนำส่งเข้าสู่ตาราง <strong>Data_R</strong> ใน Google Sheet <code>ALL_KR2026_PROD</code> ขององค์กรเรียบร้อยแล้ว โดยมีสรุปค่า R ของแต่ละท่านดังนี้:
         </p>
 
         <table>
@@ -159,15 +159,14 @@ async function sendSyncEmails(type: 'R' | 'KR', data: { rRows?: SheetDataRRow[];
             <tr>
               <th>รหัส</th>
               <th>ชื่อบุคลากร</th>
-              <th style="text-align:right">R1 (งานใน)</th>
-              <th style="text-align:right">R2 (CSATใน)</th>
-              <th style="text-align:right">R3 (งานนอก)</th>
-              <th style="text-align:right">R4 (CSATนอก)</th>
-              <th style="text-align:right">R5 (Reach)</th>
-              <th style="text-align:right">R6 (Engage)</th>
-              <th style="text-align:right">R7 (กำไรรัฐ)</th>
-              <th style="text-align:right">R8 (กำไรเอกชน)</th>
-              <th style="text-align:right">R9 (CSATรายได้)</th>
+              <th style="text-align:right">R01 (รายได้เอกชน)</th>
+              <th style="text-align:right">R02 (รายได้รัฐ)</th>
+              <th style="text-align:right">R03 (รายได้ มช.)</th>
+              <th style="text-align:right">R04 (ลดจ่าย STeP)</th>
+              <th style="text-align:right">R05 (ลดจ่าย CMU/RSP)</th>
+              <th style="text-align:right">R06 (กำไรเอกชน)</th>
+              <th style="text-align:right">R07 (กำไรรัฐ)</th>
+              <th style="text-align:right">R08 (กำไร มช.)</th>
             </tr>
           </thead>
           <tbody>
@@ -175,15 +174,14 @@ async function sendSyncEmails(type: 'R' | 'KR', data: { rRows?: SheetDataRRow[];
               <tr>
                 <td><strong>${member.memberId}</strong></td>
                 <td>${member.displayName}</td>
-                <td class="num">${rMap['T18R1'] || 0}</td>
-                <td class="num">${rMap['T18R2'] || 0}%</td>
-                <td class="num">${rMap['T18R3'] || 0}</td>
-                <td class="num">${rMap['T18R4'] || 0}%</td>
-                <td class="num">${(rMap['T18R5'] || 0).toLocaleString()}</td>
-                <td class="num">${(rMap['T18R6'] || 0).toLocaleString()}</td>
-                <td class="num">฿${(rMap['T18R7'] || 0).toLocaleString()}</td>
-                <td class="num">฿${(rMap['T18R8'] || 0).toLocaleString()}</td>
-                <td class="num">${rMap['T18R9'] || 0}%</td>
+                <td class="num">฿${(rMap['T18R01'] || 0).toLocaleString()}</td>
+                <td class="num">฿${(rMap['T18R02'] || 0).toLocaleString()}</td>
+                <td class="num">฿${(rMap['T18R03'] || 0).toLocaleString()}</td>
+                <td class="num">฿${(rMap['T18R04'] || 0).toLocaleString()}</td>
+                <td class="num">฿${(rMap['T18R05'] || 0).toLocaleString()}</td>
+                <td class="num">฿${(rMap['T18R06'] || 0).toLocaleString()}</td>
+                <td class="num">฿${(rMap['T18R07'] || 0).toLocaleString()}</td>
+                <td class="num">฿${(rMap['T18R08'] || 0).toLocaleString()}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -231,17 +229,17 @@ async function sendSyncEmails(type: 'R' | 'KR', data: { rRows?: SheetDataRRow[];
       <div class="container">
         <div class="header">
           <span class="badge">ระบบนำส่งข้อมูลอัตโนมัติ • Team T18</span>
-          <h1>รายงานการนำส่งค่า KR ประจำเดือนสู่ระบบองค์กร (STeP)</h1>
+          <h1>รายงานการนำส่งค่า TR (TR01–TR03) ประจำเดือนสู่ระบบองค์กร (STeP)</h1>
           <p class="meta">
             รอบเดือน: <strong>ประจำเดือน ${data.month} (ปีงบประมาณ ${data.fy})</strong><br>
             วันเวลานำส่ง: <strong>วันสุดท้ายของเดือน เวลา 17.00 น. (${data.asOfDate.toLocaleDateString('th-TH', { dateStyle: 'full' })})</strong><br>
-            สถานะ: <strong>นำส่งในฐานะทีม CC TEAM ครบทั้ง 4 ตัวแปร</strong>
+            สถานะ: <strong>นำส่งในฐานะทีม CC TEAM ครบทั้ง 3 ตัวแปรหลัก (TR01–TR03)</strong>
           </p>
         </div>
 
         <p style="font-size: 13px; color: #3F3F46;">
           เรียน สมาชิกทีมสร้างสรรค์และการสื่อสาร (CC TEAM) ทุกท่าน,<br><br>
-          ระบบได้สรุปผลสัมฤทธิ์ตัวชี้วัดความสำเร็จของทีม (KR_ID) ทั้ง 4 ค่าสะสมปัจจุบัน และนำส่งเข้าสู่ตาราง <strong>Data_KR</strong> ใน Google Sheet <code>ALL_KR2026_PROD</code> ขององค์กรเรียบร้อยแล้ว รายละเอียดดังนี้:
+          ระบบได้สรุปผลสัมฤทธิ์ตัวชี้วัดความสำเร็จของทีม (TR01–TR03) ทั้ง 3 ค่าประจำเดือน และนำส่งเข้าสู่ตาราง <strong>Data_KR</strong> ใน Google Sheet <code>ALL_KR2026_PROD</code> ขององค์กรเรียบร้อยแล้ว รายละเอียดดังนี้:
         </p>
 
         <div style="margin: 24px 0;">

@@ -129,7 +129,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
       if (data.status === "success") {
         setSyncStatus({
           success: true,
-          message: `นำส่งข้อมูลเฉพาะเดือน ${currentMonth} สำเร็จ! (${type === 'R' ? '108 แถว Data_R' : type === 'KR' ? '4 แถว Data_KR' : 'ทั้ง R และ KR'}) พร้อมส่งอีเมลแจ้งสมาชิกครบ 12 ท่าน`,
+          message: `นำส่งข้อมูลเฉพาะเดือน ${currentMonth} สำเร็จ! (${type === 'R' ? '96 แถว Data_R (R01–R08)' : type === 'KR' ? '3 แถว Data_KR (TR01–TR03)' : 'ทั้ง R01–R08 และ TR01–TR03'}) พร้อมส่งอีเมลแจ้งสมาชิกครบ 12 ท่าน`,
           syncedAt: new Date().toLocaleTimeString("th-TH")
         });
       } else if (data.status === "skipped") {
@@ -181,10 +181,10 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
               </span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight mt-2">
-              ระบบเชื่อมโยงและนำส่งข้อมูล Google Sheet (R & KR)
+              ระบบเชื่อมโยงและนำส่งข้อมูล Google Sheet (R01–R08 &amp; TR01–TR03)
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-3xl">
-              คำนวณและประมวลผลค่า R (รายบุคคล 9 ตัวแปร) ประจำเดือน ส่งทุกวันศุกร์ 17.00 น. และค่า KR (รายทีม 4 ตัวแปร) ส่งทุกวันสุดท้ายของเดือน 17.00 น. (คำนวณเฉพาะผลงานในเดือนนั้นๆ ไม่คิดรวมสะสมข้ามเดือน ตามกฎเหล็กความถูกต้องของข้อมูล)
+              คำนวณและประมวลผลค่า R01–R08 (รายบุคคล 8 ตัวแปร • 96 แถว) ประจำเดือน ส่งทุกวันศุกร์ 17.00 น. และค่า TR01–TR03 (รายทีม 3 ตัวแปร) ส่งทุกวันสุดท้ายของเดือน 17.00 น. (คำนวณเฉพาะผลงานที่ส่งมอบสำเร็จในเดือนนั้นๆ ตามกฎเหล็กความถูกต้องของข้อมูล)
             </p>
           </div>
 
@@ -214,7 +214,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
           <div className="bg-slate-50/80 rounded-2xl p-4 border border-slate-200/80">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-wider">
               <Clock size={14} className="text-amber-600" />
-              <span>รอบนำส่งค่า R (รายสัปดาห์)</span>
+              <span>รอบนำส่งค่า R01–R08 (รายสัปดาห์)</span>
             </div>
             <div className="text-lg font-black text-slate-900 mt-1">ทุกวันศุกร์ เวลา 17.00 น.</div>
             <p className="text-[11px] text-slate-500 mt-0.5">
@@ -225,11 +225,11 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
           <div className="bg-slate-50/80 rounded-2xl p-4 border border-slate-200/80">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-wider">
               <Clock size={14} className="text-emerald-600" />
-              <span>รอบนำส่งค่า KR (รายเดือน)</span>
+              <span>รอบนำส่งค่า TR01–TR03 (รายเดือน)</span>
             </div>
             <div className="text-lg font-black text-slate-900 mt-1">ทุกสิ้นเดือน เวลา 17.00 น.</div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              รอบปัจจุบัน: <strong>ประจำเดือน {currentMonth} (FY{currentFY})</strong> • 4 ตัวชี้วัดทีม
+              รอบปัจจุบัน: <strong>ประจำเดือน {currentMonth} (FY{currentFY})</strong> • 3 ตัวชี้วัดหลักของทีม
             </p>
           </div>
 
@@ -240,7 +240,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             </div>
             <div className="text-lg font-black text-slate-900 mt-1">12 สมาชิกในทีม CC</div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              ส่งสรุปผลการนำส่ง R & KR รายรอบเข้าอีเมลทุกคนอัตโนมัติ
+              ส่งสรุปผลการนำส่ง R01–R08 &amp; TR01–TR03 รายรอบเข้าอีเมลทุกคนอัตโนมัติ
             </p>
           </div>
         </div>
@@ -307,7 +307,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             }`}
           >
             <UserCheck size={14} />
-            <span>1. ค่า R รายบุคคล (Data_R • 108 รายการ)</span>
+            <span>1. ค่า R01–R08 รายบุคคล (Data_R • {rRows.length} รายการ)</span>
           </button>
 
           <button
@@ -319,7 +319,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             }`}
           >
             <Users size={14} />
-            <span>2. ค่า KR รายทีม (Data_KR • 4 ตัวชี้วัด)</span>
+            <span>2. ค่า TR01–TR03 รายทีม (Data_KR • {krRows.length} ตัวชี้วัด)</span>
           </button>
 
           <button
@@ -331,7 +331,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             }`}
           >
             <Code2 size={14} />
-            <span>3. คู่มือ & Webhook Script</span>
+            <span>3. คู่มือ &amp; Webhook Script</span>
           </button>
         </div>
 
@@ -357,7 +357,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
       </div>
 
       {/* ===================================================================== */}
-      {/* TAB 1: R METRICS TABLE                                                */}
+      {/* TAB 1: R01–R08 METRICS TABLE                                          */}
       {/* ===================================================================== */}
       {activeTab === "R" && (
         <div className="space-y-4">
@@ -365,10 +365,10 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-black text-slate-900">
-                  ตารางสรุปผลงานประจำเดือนรายบุคคล (T18R1 – T18R9)
+                  ตารางสรุปผลงานประจำเดือนรายบุคคล (T18R01 – T18R08 • หน่วย: บาท)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  รอบประจำเดือน: {currentMonth} FY{currentFY} (สัปดาห์ {currentWeek}) • ข้อมูลเฉพาะเดือน {currentMonth} (กรอกทุกตัวแปร หากไม่มีค่าระบบจะลงเป็น 0)
+                  รอบประจำเดือน: {currentMonth} FY{currentFY} (สัปดาห์ {currentWeek}) • ข้อมูลเฉพาะงานที่ส่งมอบสำเร็จในเดือน {currentMonth}
                 </p>
               </div>
               <div className="text-xs text-slate-500">
@@ -383,15 +383,14 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                   <tr className="bg-slate-900 text-white font-bold text-[11px] uppercase tracking-wider">
                     <th className="py-3 px-3 rounded-l-xl">รหัส</th>
                     <th className="py-3 px-3">ชื่อบุคลากร</th>
-                    <th className="py-3 px-2 text-right" title="T18R1: จำนวนผลงานภายใน (งาน)">R1 (งานใน)</th>
-                    <th className="py-3 px-2 text-right" title="T18R2: CSAT ภายใน (%)">R2 (CSATใน)</th>
-                    <th className="py-3 px-2 text-right" title="T18R3: จำนวนผลงาน มช./RSP (งาน)">R3 (มช./RSP)</th>
-                    <th className="py-3 px-2 text-right" title="T18R4: CSAT มช./RSP (%)">R4 (CSATนอก)</th>
-                    <th className="py-3 px-2 text-right" title="T18R5: Reach">R5 (Reach)</th>
-                    <th className="py-3 px-2 text-right" title="T18R6: Engagement">R6 (Engage)</th>
-                    <th className="py-3 px-2 text-right" title="T18R7: กำไรภาครัฐ (บาท)">R7 (กำไรรัฐ)</th>
-                    <th className="py-3 px-2 text-right" title="T18R8: กำไรภาคเอกชน (บาท)">R8 (กำไรเอกชน)</th>
-                    <th className="py-3 px-3 text-right rounded-r-xl" title="T18R9: CSAT รายได้ (%)">R9 (CSATรายได้)</th>
+                    <th className="py-3 px-2 text-right" title="T18R01: รายได้ภาคเอกชน">R01 (รายได้เอกชน)</th>
+                    <th className="py-3 px-2 text-right" title="T18R02: รายได้ภาครัฐ">R02 (รายได้รัฐ)</th>
+                    <th className="py-3 px-2 text-right" title="T18R03: รายได้ มช.">R03 (รายได้ มช.)</th>
+                    <th className="py-3 px-2 text-right" title="T18R04: ลดรายจ่าย STeP">R04 (ลดจ่าย STeP)</th>
+                    <th className="py-3 px-2 text-right" title="T18R05: ลดรายจ่าย CMU/RSP">R05 (ลดจ่าย CMU/RSP)</th>
+                    <th className="py-3 px-2 text-right" title="T18R06: กำไรภาคเอกชน">R06 (กำไรเอกชน)</th>
+                    <th className="py-3 px-2 text-right" title="T18R07: กำไรภาครัฐ">R07 (กำไรรัฐ)</th>
+                    <th className="py-3 px-3 text-right rounded-r-xl" title="T18R08: กำไร มช.">R08 (กำไร มช.)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-medium">
@@ -402,15 +401,14 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                         {member.displayName}
                         <div className="text-[10px] text-slate-400 font-normal">{member.email}</div>
                       </td>
-                      <td className="py-3 px-2 text-right font-mono font-bold text-slate-900">{valuesMap["T18R1"] || 0}</td>
-                      <td className="py-3 px-2 text-right font-mono text-slate-700">{valuesMap["T18R2"] || 0}%</td>
-                      <td className="py-3 px-2 text-right font-mono font-bold text-slate-900">{valuesMap["T18R3"] || 0}</td>
-                      <td className="py-3 px-2 text-right font-mono text-slate-700">{valuesMap["T18R4"] || 0}%</td>
-                      <td className="py-3 px-2 text-right font-mono text-slate-700">{(valuesMap["T18R5"] || 0).toLocaleString()}</td>
-                      <td className="py-3 px-2 text-right font-mono text-slate-700">{(valuesMap["T18R6"] || 0).toLocaleString()}</td>
-                      <td className="py-3 px-2 text-right font-mono font-bold text-emerald-700">฿{(valuesMap["T18R7"] || 0).toLocaleString()}</td>
-                      <td className="py-3 px-2 text-right font-mono font-bold text-emerald-700">฿{(valuesMap["T18R8"] || 0).toLocaleString()}</td>
-                      <td className="py-3 px-3 text-right font-mono text-slate-700">{valuesMap["T18R9"] || 0}%</td>
+                      <td className="py-3 px-2 text-right font-mono font-bold text-emerald-700">฿{(valuesMap["T18R01"] || 0).toLocaleString()}</td>
+                      <td className="py-3 px-2 text-right font-mono font-bold text-emerald-700">฿{(valuesMap["T18R02"] || 0).toLocaleString()}</td>
+                      <td className="py-3 px-2 text-right font-mono font-bold text-emerald-700">฿{(valuesMap["T18R03"] || 0).toLocaleString()}</td>
+                      <td className="py-3 px-2 text-right font-mono font-bold text-blue-700">฿{(valuesMap["T18R04"] || 0).toLocaleString()}</td>
+                      <td className="py-3 px-2 text-right font-mono font-bold text-indigo-700">฿{(valuesMap["T18R05"] || 0).toLocaleString()}</td>
+                      <td className="py-3 px-2 text-right font-mono font-bold text-amber-700">฿{(valuesMap["T18R06"] || 0).toLocaleString()}</td>
+                      <td className="py-3 px-2 text-right font-mono font-bold text-amber-700">฿{(valuesMap["T18R07"] || 0).toLocaleString()}</td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-amber-700">฿{(valuesMap["T18R08"] || 0).toLocaleString()}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -418,11 +416,11 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             </div>
 
             {/* R Legend */}
-            <div className="mt-6 pt-5 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-3 text-[11px] text-slate-500">
+            <div className="mt-6 pt-5 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-4 gap-3 text-[11px] text-slate-500">
               {R_DEFINITIONS.map(rDef => (
                 <div key={rDef.rId} className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
                   <div className="font-bold text-slate-800">{rDef.rId}: {rDef.name}</div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">เป้าหมาย: {rDef.target.toLocaleString()} {rDef.unit}</div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">เป้าหมายทั้งปี: ฿{rDef.target.toLocaleString()} {rDef.unit}</div>
                 </div>
               ))}
             </div>
@@ -431,7 +429,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 2: KR METRICS TABLE                                               */}
+      {/* TAB 2: TR01–TR03 METRICS TABLE                                        */}
       {/* ===================================================================== */}
       {activeTab === "KR" && (
         <div className="space-y-4">
@@ -439,7 +437,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-black text-slate-900">
-                  ตารางตัวชี้วัดความสำเร็จของทีม (T18KR1 – T18KR4)
+                  ตารางตัวชี้วัดความสำเร็จหลักของทีม (T18TR01 – T18TR03)
                 </h3>
                 <p className="text-xs text-slate-500">
                   รอบประจำเดือน: {currentMonth} FY{currentFY} • ข้อมูลเฉพาะเดือน {currentMonth} เท่านั้น (ไม่คิดรวมสะสม)

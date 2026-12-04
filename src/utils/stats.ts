@@ -5,6 +5,7 @@
  */
 
 import { getStandardPriceForTask, isQuotationTask } from './pricing';
+import { isR05CmuOrRspSaveCostTask } from '@/config/goalFrameworkConfig';
 
 export interface AssistantAllocation {
   assignee_id: string;
@@ -145,11 +146,25 @@ export interface MemberStats {
   assistantSaveCost: number;
   totalSaveCost: number;
 
-  // PM Project Profit Attribution
+  // TR01 Revenue & TR03 Profit Attribution (PM Projects)
+  ownerRevenue: number;
+  assistantRevenue: number;
+  totalRevenue: number;
+  realizedRevenue: number;
+  pipelineRevenue: number;
+
   ownerProfit: number;
   assistantProfit: number;
   totalProfit: number;
+  realizedProfit: number;
+  pipelineProfit: number;
   pmProjectsCount: number;
+
+  // TR02 Save Cost Breakdown (R04: STeP vs R05: CMU & RSP, excluding PM Projects)
+  realizedSaveCostR04: number;
+  pipelineSaveCostR04: number;
+  realizedSaveCostR05: number;
+  pipelineSaveCostR05: number;
 
   // Back of House & Team Citizenship Score
   internalTasksCount: number;
@@ -233,10 +248,21 @@ export function aggregateMemberWorkloadAndFinancials(
       ownerSaveCost: 0,
       assistantSaveCost: 0,
       totalSaveCost: 0,
+      ownerRevenue: 0,
+      assistantRevenue: 0,
+      totalRevenue: 0,
+      realizedRevenue: 0,
+      pipelineRevenue: 0,
       ownerProfit: 0,
       assistantProfit: 0,
       totalProfit: 0,
+      realizedProfit: 0,
+      pipelineProfit: 0,
       pmProjectsCount: 0,
+      realizedSaveCostR04: 0,
+      pipelineSaveCostR04: 0,
+      realizedSaveCostR05: 0,
+      pipelineSaveCostR05: 0,
       internalTasksCount: 0,
       citizenshipScore: 0,
       citizenshipTier: 'contributor',
@@ -318,15 +344,16 @@ export function aggregateMemberWorkloadAndFinancials(
       }
     }
 
-    // Profit resolution for PM Projects
+    // Revenue & Profit resolution for PM Projects (TR01 & TR03) vs Save Cost (TR02: R04/R05)
     const isInternal = (brief.unit || '').toLowerCase() === 'internal';
     const isPM = isCcPmProject(brief);
-    const revNum = Number(brief.details?.revenue) || 0;
-    const costNum = Number(brief.details?.cost) || 0;
-    const taskProfit = brief.details?.profit !== undefined && brief.details?.profit !== null
-      ? Number(brief.details?.profit)
-      : (revNum - costNum);
-    const hasProfit = isPM && !isCancelled;
+    const isExtR05 = !isPM && isR05CmuOrRspSaveCostTask(brief);
+    const revNum = Math.max(0, Number(brief.details?.revenue) || 0);
+    const costNum = Math.max(0, Number(brief.details?.cost) || 0);
+    const taskProfit = brief.details?.profit !== undefined && brief.details?.profit !== null && brief.details?.profit !== ''
+      ? Math.max(0, Number(brief.details.profit) || 0)
+      : Math.max(0, revNum - costNum);
+    const hasPmFinancials = isPM && !isCancelled;
 
     // Apply to owner
     if (ownerShare && statsMap[ownerShare.assignee_id]) {
@@ -336,11 +363,31 @@ export function aggregateMemberWorkloadAndFinancials(
       if (!isCancelled) {
         stat.ownerSaveCost += ownerShare.save_cost;
         stat.totalSaveCost += ownerShare.save_cost;
+        if (!isPM) {
+          if (isCompleted) {
+            if (isExtR05) stat.realizedSaveCostR05 += ownerShare.save_cost;
+            else stat.realizedSaveCostR04 += ownerShare.save_cost;
+          } else {
+            if (isExtR05) stat.pipelineSaveCostR05 += ownerShare.save_cost;
+            else stat.pipelineSaveCostR04 += ownerShare.save_cost;
+          }
+        }
       }
-      if (hasProfit && taskProfit > 0) {
-        const ownerProf = Math.round((taskProfit * (ownerShare.percentage || 100)) / 100);
+      if (hasPmFinancials) {
+        const pct = ownerShare.percentage || 100;
+        const ownerRev = Math.round((revNum * pct) / 100);
+        const ownerProf = Math.round((taskProfit * pct) / 100);
+        stat.ownerRevenue += ownerRev;
+        stat.totalRevenue += ownerRev;
         stat.ownerProfit += ownerProf;
         stat.totalProfit += ownerProf;
+        if (isCompleted) {
+          stat.realizedRevenue += ownerRev;
+          stat.realizedProfit += ownerProf;
+        } else {
+          stat.pipelineRevenue += ownerRev;
+          stat.pipelineProfit += ownerProf;
+        }
         stat.pmProjectsCount += 1;
       }
       if (isInternal) {
@@ -385,11 +432,31 @@ export function aggregateMemberWorkloadAndFinancials(
         if (!isCancelled) {
           stat.assistantSaveCost += ast.save_cost;
           stat.totalSaveCost += ast.save_cost;
+          if (!isPM) {
+            if (isCompleted) {
+              if (isExtR05) stat.realizedSaveCostR05 += ast.save_cost;
+              else stat.realizedSaveCostR04 += ast.save_cost;
+            } else {
+              if (isExtR05) stat.pipelineSaveCostR05 += ast.save_cost;
+              else stat.pipelineSaveCostR04 += ast.save_cost;
+            }
+          }
         }
-        if (hasProfit && taskProfit > 0) {
-          const astProf = Math.round((taskProfit * (Number(ast.percentage) || 0)) / 100);
+        if (hasPmFinancials) {
+          const pct = Number(ast.percentage) || 0;
+          const astRev = Math.round((revNum * pct) / 100);
+          const astProf = Math.round((taskProfit * pct) / 100);
+          stat.assistantRevenue += astRev;
+          stat.totalRevenue += astRev;
           stat.assistantProfit += astProf;
           stat.totalProfit += astProf;
+          if (isCompleted) {
+            stat.realizedRevenue += astRev;
+            stat.realizedProfit += astProf;
+          } else {
+            stat.pipelineRevenue += astRev;
+            stat.pipelineProfit += astProf;
+          }
           stat.pmProjectsCount += 1;
         }
         if (isInternal) {

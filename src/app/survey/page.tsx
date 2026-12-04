@@ -47,7 +47,7 @@ const DIMENSIONS: DimensionItem[] = [
 ];
 
 // Dedicated Evaluation Dimensions specifically for Innovation Design Center (IDC) Consultation & Services
-export const IDC_CONSULTATION_DIMENSIONS: DimensionItem[] = [
+const IDC_CONSULTATION_DIMENSIONS: DimensionItem[] = [
   {
     id: "accuracy",
     title: "1. ความรู้และความเชี่ยวชาญของผู้ให้คำปรึกษา (Expertise & Knowledge)",

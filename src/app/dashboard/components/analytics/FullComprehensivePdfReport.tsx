@@ -350,7 +350,7 @@ export default function FullComprehensivePdfReport({
                 <span className="font-bold text-slate-500 font-mono text-[10px]">หน้า 2</span>
               </div>
               <div className="p-1.5 rounded-lg bg-white border border-slate-200 flex items-center justify-between">
-                <span><strong>2. KR/R , KPI/TIP:</strong> เป้าหมายยุทธศาสตร์และการบริการ</span>
+                <span><strong>2. KPI • TR • R:</strong> เป้าหมายยุทธศาสตร์และการบริการ</span>
                 <span className="font-bold text-slate-500 font-mono text-[10px]">หน้า 3</span>
               </div>
               <div className="p-1.5 rounded-lg bg-white border border-slate-200 flex items-center justify-between">
@@ -565,66 +565,66 @@ export default function FullComprehensivePdfReport({
 
 
       {/* ========================================================================= */}
-      {/* 3. FILE 2: STRATEGIC GOALS (KR/R & KPI/TIP) (Page 3) */}
+      {/* 3. FILE 2: STRATEGIC GOALS (KPI • TR01–TR03 • R01–R08) (Page 3) */}
       {/* ========================================================================= */}
       <section className="flex flex-col justify-between p-4 md:p-6 print:p-0 border-b-2 border-slate-300 print:border-none print:min-h-0 page-break-before break-before-page">
         <div className="space-y-2">
           {renderFormalHeader(
             "ไฟล์ย่อยที่ 2 จาก 5",
-            "KR/R , KPI/TIP",
-            "รายงานสรุปตัวชี้วัดความสำเร็จ",
-            "(Strategic Goals: KR/R & KPI/TIP)",
-            "ประมวลผลความคืบหน้าจริงจากบรีฟงาน สัมพันธ์กับงานภายใน ภายนอก มูลค่าการรับรู้ กำไร และคะแนนความพึงพอใจ",
-            `KR ${realtimeMetrics.overallKRScore}% | TIP ${realtimeMetrics.overallTIPScore}%`,
-            "เฉลี่ยความสำเร็จรวม",
-            "Strategic Alignment"
+            "KPI • TR • R",
+            "รายงานสรุปเป้าหมายและตัวชี้วัดความสำเร็จ",
+            "(Strategic Goals: KPI • TR01–TR03 • R01–R08)",
+            "ประมวลผลความคืบหน้าจริงจากใบงานที่ส่งมอบสำเร็จ (Completed) ควบคู่ยอด Pipeline ที่อยู่ระหว่างดำเนินงาน",
+            `TR เฉลี่ย ${realtimeMetrics.overallTRScore}%`,
+            "ความสำเร็จถ่วงน้ำหนักรวม",
+            "KPI • TR • R Alignment"
           )}
 
           {/* 2.1 KPI Overview Ribbon */}
           <div className="grid grid-cols-4 gap-2 text-center">
-            <div className="bg-blue-50/70 border border-blue-200 p-1.5 rounded-xl">
-              <span className="text-[9.5px] text-blue-700 font-bold uppercase block">KR ความสำเร็จรวม</span>
-              <div className="text-sm font-mono font-black text-blue-900 mt-0.5">{realtimeMetrics.overallKRScore}%</div>
-              <span className="text-[8.5px] text-blue-600">เฉลี่ย 4 KR หลัก</span>
-            </div>
-            <div className="bg-amber-50/70 border border-amber-200 p-1.5 rounded-xl">
-              <span className="text-[9.5px] text-amber-700 font-bold uppercase block">TIP ความสำเร็จรวม</span>
-              <div className="text-sm font-mono font-black text-amber-900 mt-0.5">{realtimeMetrics.overallTIPScore}%</div>
-              <span className="text-[8.5px] text-amber-600">ยุทธศาสตร์ & นวัตกรรม</span>
-            </div>
             <div className="bg-emerald-50/70 border border-emerald-200 p-1.5 rounded-xl">
-              <span className="text-[9.5px] text-emerald-700 font-bold uppercase block">ความพึงพอใจเฉลี่ย</span>
-              <div className="text-sm font-mono font-black text-emerald-900 mt-0.5">{realtimeMetrics.averageSatisfactionRate}%</div>
-              <span className="text-[8.5px] text-emerald-600">ประเมินแล้ว {realtimeMetrics.totalEvaluatedBriefs} งาน</span>
+              <span className="text-[9.5px] text-emerald-700 font-bold uppercase block">TR01 รายได้บริการทีม</span>
+              <div className="text-sm font-mono font-black text-emerald-900 mt-0.5 truncate">฿{realtimeMetrics.totalRevenueAll.toLocaleString()}</div>
+              <span className="text-[8.5px] text-emerald-600">เป้า ฿10,500,000</span>
+            </div>
+            <div className="bg-blue-50/70 border border-blue-200 p-1.5 rounded-xl">
+              <span className="text-[9.5px] text-blue-700 font-bold uppercase block">TR02 รายจ่ายที่ลดลง</span>
+              <div className="text-sm font-mono font-black text-blue-900 mt-0.5 truncate">฿{realtimeMetrics.totalSaveCostAll.toLocaleString()}</div>
+              <span className="text-[8.5px] text-blue-600">เป้า ฿5,000,000</span>
             </div>
             <div className="bg-indigo-50/70 border border-indigo-200 p-1.5 rounded-xl">
-              <span className="text-[9.5px] text-indigo-700 font-bold uppercase block">กำไร PM รวม (R7+R8)</span>
-              <div className="text-sm font-mono font-black text-indigo-900 mt-0.5 truncate">
-                ฿{(realtimeMetrics.totalProfitGov + realtimeMetrics.totalProfitPrivate).toLocaleString()}
+              <span className="text-[9.5px] text-indigo-700 font-bold uppercase block">TR03 กำไรบริการทีม</span>
+              <div className="text-sm font-mono font-black text-indigo-900 mt-0.5 truncate">฿{realtimeMetrics.totalProfitAll.toLocaleString()}</div>
+              <span className="text-[8.5px] text-indigo-600">เป้า ฿500,000</span>
+            </div>
+            <div className="bg-amber-50/70 border border-amber-200 p-1.5 rounded-xl">
+              <span className="text-[9.5px] text-amber-700 font-bold uppercase block">KPI 14 กำไรเฉลี่ย/คน</span>
+              <div className="text-sm font-mono font-black text-amber-900 mt-0.5 truncate">
+                ฿{realtimeMetrics.profitPerPersonActual.toLocaleString()}
               </div>
-              <span className="text-[8.5px] text-indigo-600">รัฐ + เอกชน</span>
+              <span className="text-[8.5px] text-amber-700">เป้า ฿{realtimeMetrics.profitPerPersonTarget.toLocaleString()}/คน</span>
             </div>
           </div>
 
-          {/* 2.2 ALL KR & R METRICS (ครบทั้ง 4 กลุ่ม และ 9 R) */}
+          {/* 2.2 ALL TR01–TR03 & R01–R08 METRICS */}
           <div>
             <h3 className="text-[11px] font-black uppercase text-slate-800 mb-1 flex items-center justify-between">
-              <span>2.1 ตัวชี้วัดผลงานหลักของทีม (Key Results: KR1 – KR4 & R1 – R9 ครบทุกตัว)</span>
-              <span className="text-[9.5px] font-normal text-slate-400">คำนวณจากผลงานจริงตามขนาดทีม</span>
+              <span>2.1 ตัวชี้วัดผลงานหลักของทีม (TR01 – TR03 &amp; R01 – R08 ครบทั้ง 8 ตัวชี้วัดย่อย)</span>
+              <span className="text-[9.5px] font-normal text-slate-400">แสดงยอดสำเร็จจริง (Completed) และยอด Pipeline</span>
             </h3>
-            <div className="grid grid-cols-2 gap-2">
-              {realtimeMetrics.krs.map((krResult) => {
-                const { kr, actualAchieved, activeTarget, percentage, rResults } = krResult;
+            <div className="grid grid-cols-3 gap-2">
+              {realtimeMetrics.trs.map((trResult) => {
+                const { kr: tr, actualAchieved, pipelineAmount, activeTarget, percentage, rResults } = trResult;
                 return (
-                  <div key={kr.code} className="border border-slate-200 bg-white rounded-xl p-2 shadow-2xs space-y-1.5">
+                  <div key={tr.code} className="border border-slate-200 bg-white rounded-xl p-2 shadow-2xs space-y-1.5">
                     <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-1">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <span className="px-1.5 py-0.2 rounded-md bg-slate-900 text-white font-mono font-black text-[9.5px]">
-                            {kr.code}
+                            {tr.code}
                           </span>
-                          <h4 className="text-[11px] font-bold text-slate-900 truncate">
-                            {kr.name}
+                          <h4 className="text-[10.5px] font-bold text-slate-900 truncate">
+                            {tr.name}
                           </h4>
                         </div>
                       </div>
@@ -635,40 +635,36 @@ export default function FullComprehensivePdfReport({
                       </span>
                     </div>
 
-                    <div className="flex justify-between items-center text-[10.5px] font-mono bg-slate-50 px-2 py-1 rounded border border-slate-100">
+                    <div className="flex justify-between items-center text-[10px] font-mono bg-slate-50 px-2 py-1 rounded border border-slate-100">
                       <div>
-                        <span className="text-[8.5px] text-slate-500 uppercase block font-sans">ผลงานจริง</span>
+                        <span className="text-[8.5px] text-slate-500 uppercase block font-sans">สำเร็จจริง</span>
                         <strong className="text-slate-900 font-bold">
-                          {kr.isCurrency ? `฿${actualAchieved.toLocaleString()}` : `${actualAchieved.toLocaleString()} ${kr.unit}`}
+                          ฿{actualAchieved.toLocaleString()}
                         </strong>
+                        {pipelineAmount > 0 && (
+                          <span className="text-[8px] text-indigo-700 block">Pipeline ฿{pipelineAmount.toLocaleString()}</span>
+                        )}
                       </div>
                       <div className="text-right">
-                        <span className="text-[8.5px] text-emerald-700 uppercase block font-sans">เป้าหมาย</span>
+                        <span className="text-[8.5px] text-emerald-700 uppercase block font-sans">เป้า {tr.code}</span>
                         <strong className="text-emerald-700 font-bold">
-                          {kr.isCurrency ? `฿${activeTarget.toLocaleString()}` : `${activeTarget.toLocaleString()} ${kr.unit}`}
+                          ฿{activeTarget.toLocaleString()}
                         </strong>
                       </div>
                     </div>
 
-                    {/* Nested R Metrics Table */}
+                    {/* Nested R01-R08 Rows */}
                     <div className="space-y-0.5">
                       {rResults.map((r) => (
-                        <div key={r.code} className="flex items-center justify-between text-[10px] px-1.5 py-0.5 bg-slate-50/70 rounded border border-slate-100">
+                        <div key={r.code} className="flex items-center justify-between text-[9.5px] px-1.5 py-0.5 bg-slate-50/70 rounded border border-slate-100">
                           <div className="flex items-center gap-1 min-w-0 pr-1">
-                            <span className="font-mono font-bold text-[9.5px] text-indigo-900">{r.code}:</span>
+                            <span className="font-mono font-bold text-[9px] text-orange-800">{r.code}:</span>
                             <span className="text-slate-700 truncate">{r.name}</span>
                           </div>
-                          <div className="flex items-center gap-1 shrink-0 font-mono text-[9px]">
-                            <span className="text-slate-500">
-                              {r.isCurrency ? `฿${r.actual.toLocaleString()}` : r.isPercentage ? `${r.actual}%` : `${r.actual.toLocaleString()} ${r.unit}`}
-                            </span>
+                          <div className="flex items-center gap-1 shrink-0 font-mono text-[8.5px]">
+                            <span className="text-emerald-700 font-bold">฿{r.actual.toLocaleString()}</span>
                             <span className="text-slate-300">/</span>
-                            <span className="text-slate-700 font-bold">
-                              {r.isCurrency ? `฿${r.activeTarget.toLocaleString()}` : r.isPercentage ? `${r.activeTarget}%` : `${r.activeTarget.toLocaleString()}`}
-                            </span>
-                            <span className={`px-0.5 rounded font-bold ${r.percentage >= 80 ? "text-emerald-700" : "text-amber-700"}`}>
-                              ({r.percentage}%)
-                            </span>
+                            <span className="text-slate-600">฿{r.activeTarget.toLocaleString()}</span>
                           </div>
                         </div>
                       ))}
@@ -679,36 +675,39 @@ export default function FullComprehensivePdfReport({
             </div>
           </div>
 
-          {/* 2.3 ALL KPI / TIP METRICS (ครบทั้ง 4 ตัว TIP1, TIP2, TIP9, TIP10) */}
+          {/* 2.3 ALL KPI 1, 2, 4, 5, 14 */}
           <div>
             <h3 className="text-[11px] font-black uppercase text-slate-800 mb-1 flex items-center justify-between">
-              <span>2.2 ตัวชี้วัดยุทธศาสตร์องค์กรและการบริการ (KPI & TIP Metrics ครบทุกตัว)</span>
-              <span className="text-[9.5px] font-normal text-slate-400">TIP1, TIP2, TIP9, TIP10</span>
+              <span>2.2 ตัวชี้วัดองค์กรที่เชื่อมโยงโดยตรง (KPI 1, KPI 2, KPI 4, KPI 5 และ KPI 14)</span>
+              <span className="text-[9.5px] font-normal text-slate-400">หน่วย: บาท</span>
             </h3>
-            <div className="grid grid-cols-4 gap-2">
-              {realtimeMetrics.tips.map(({ tip, actual, activeTarget, percentage }) => (
-                <div key={tip.code} className="border border-slate-200 bg-white p-2 rounded-xl shadow-2xs space-y-0.5">
+            <div className="grid grid-cols-5 gap-1.5">
+              {realtimeMetrics.kpis.map(({ kpi, actual, pipeline, activeTarget, perPersonActual, perPersonTarget, percentage }) => (
+                <div key={kpi.code} className="border border-slate-200 bg-white p-2 rounded-xl shadow-2xs space-y-0.5">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono font-black text-[10px] text-amber-800 bg-amber-50 px-1 py-0.2 rounded border border-amber-200">
-                      {tip.code}
+                    <span className="font-mono font-black text-[9.5px] text-blue-800 bg-blue-50 px-1 py-0.2 rounded border border-blue-200">
+                      {kpi.code}
                     </span>
-                    <span className={`text-[9.5px] font-mono font-black ${percentage >= 80 ? "text-emerald-700" : "text-amber-700"}`}>
+                    <span className={`text-[9px] font-mono font-black ${percentage >= 80 ? "text-emerald-700" : "text-amber-700"}`}>
                       {percentage}%
                     </span>
                   </div>
-                  <h5 className="text-[10.5px] font-bold text-slate-900 leading-tight">
-                    {tip.name}
+                  <h5 className="text-[10px] font-bold text-slate-900 leading-tight line-clamp-2">
+                    {kpi.shortLabel}
                   </h5>
-                  <p className="text-[9.5px] text-slate-500 line-clamp-2 leading-tight">
-                    {tip.description}
-                  </p>
-                  <div className="pt-0.5 border-t border-slate-100 flex justify-between text-[9.5px] font-mono">
-                    <span className="text-slate-600">
-                      {tip.isCurrency ? `฿${actual.toLocaleString()}` : `${actual}%`}
-                    </span>
-                    <span className="text-slate-400 font-normal">
-                      เป้า: {tip.isCurrency ? `฿${activeTarget.toLocaleString()}` : `${activeTarget}%`}
-                    </span>
+                  <div className="pt-0.5 border-t border-slate-100 text-[9px] font-mono space-y-0.5">
+                    <div className="flex justify-between">
+                      <span className="text-emerald-700 font-bold">฿{actual.toLocaleString()}</span>
+                      <span className="text-slate-400">เป้า ฿{activeTarget.toLocaleString()}</span>
+                    </div>
+                    {kpi.isPerPersonMetric && (
+                      <div className="text-[8.5px] text-amber-700">
+                        เฉลี่ย ฿{(perPersonActual || 0).toLocaleString()}/คน (เป้า ฿{(perPersonTarget || 0).toLocaleString()})
+                      </div>
+                    )}
+                    {pipeline > 0 && (
+                      <div className="text-[8.5px] text-indigo-700">Pipeline ฿{pipeline.toLocaleString()}</div>
+                    )}
                   </div>
                 </div>
               ))}
@@ -718,7 +717,7 @@ export default function FullComprehensivePdfReport({
           {/* 2.4 Satisfaction Survey 5 Dimensions */}
           <div className="border border-slate-200 bg-slate-50/70 rounded-xl p-2 space-y-1">
             <span className="text-[10px] font-black uppercase text-slate-800 tracking-wider block">
-              ผลการประเมินความพึงพอใจ 5 มิติ (Satisfaction Survey 5 Dimensions)
+              ผลการประเมินความพึงพอใจคุณภาพบริการ 5 มิติ (ประเมินแล้ว {realtimeMetrics.totalEvaluatedBriefs} งาน • เฉลี่ย {realtimeMetrics.averageSatisfactionRate}%)
             </span>
             <div className="grid grid-cols-5 gap-1.5 text-center text-xs">
               <div className="bg-white p-1 rounded-lg border border-slate-200">
@@ -748,7 +747,7 @@ export default function FullComprehensivePdfReport({
         {/* Footer info on Page 3 */}
         <div className="pt-1.5 border-t border-slate-200 flex items-center justify-between text-[9.5px] text-slate-500">
           <span>Creative and Communication (ทีมสร้างสรรค์และการสื่อสาร - CC) | อุทยานวิทยาศาสตร์และเทคโนโลยี มหาวิทยาลัยเชียงใหม่</span>
-          <span className="font-bold font-mono">หน้า 3 • ไฟล์ย่อยที่ 2: KR/R , KPI/TIP</span>
+          <span className="font-bold font-mono">หน้า 3 • ไฟล์ย่อยที่ 2: KPI • TR • R</span>
         </div>
       </section>
 

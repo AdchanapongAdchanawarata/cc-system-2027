@@ -399,7 +399,7 @@ export default function SystemHealthBadge({
                       </span>
                     </div>
                     <p className="text-xs text-slate-600 mt-0.5">
-                      ตรวจสอบการเชื่อมโยง Task ↔ KR/R/TIP • การแยกฟิลด์การเงิน • ทะเบียน UUID สมาชิกแบบเรียลไทม์
+                      ตรวจสอบการเชื่อมโยง Task ↔ KPI • TR • R • การแยกฟิลด์การเงิน • ทะเบียน UUID สมาชิกแบบเรียลไทม์
                     </p>
                   </div>
                 </div>
@@ -456,7 +456,7 @@ export default function SystemHealthBadge({
                 ))}
 
                 {/* Quick Action Cards */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                <div className="grid grid-cols-1 gap-3 pt-2">
                   {onOpenSurveyHub && (
                     <button
                       type="button"
@@ -473,27 +473,6 @@ export default function SystemHealthBadge({
                         </div>
                         <div className="text-[11px] text-amber-800 mt-0.5">
                           ส่งมอบแล้วรอประเมิน {report.pendingSurveyCount} งาน • คลิกเพื่อคัดลอกลิงก์
-                        </div>
-                      </div>
-                    </button>
-                  )}
-
-                  {handleOpenReach && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsOpen(false);
-                        handleOpenReach();
-                      }}
-                      className="p-3.5 rounded-2xl border border-blue-200 bg-blue-50/60 hover:bg-blue-100/70 text-left transition-all cursor-pointer flex items-center justify-between gap-2"
-                    >
-                      <div>
-                        <div className="text-xs font-black text-blue-950 flex items-center gap-1.5">
-                          <TrendingUp size={14} className="text-blue-600" />
-                          <span>อัปเดตยอด R5 (Reach) & R6 (Engage)</span>
-                        </div>
-                        <div className="text-[11px] text-blue-800 mt-0.5">
-                          บันทึกตัวเลขสื่อสารองค์กรของทีม Content & PR
                         </div>
                       </div>
                     </button>

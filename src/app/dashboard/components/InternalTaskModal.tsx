@@ -88,12 +88,12 @@ export default function InternalTaskModal({ onClose }: { onClose: () => void }) 
     deadline: "",
     priority: "Medium",
     selected_okr: "",
-    // PM project specific fields
+    // PM project specific fields (TR01 Revenue & TR03 Profit: private | government | cmu)
     project_code: "",
     revenue: "",
     cost: "",
     profit: "",
-    client_sector: "STeP" as "STeP" | "CMU" | "RSP" | "government" | "private",
+    client_sector: "government" as "private" | "government" | "cmu" | "STeP" | "CMU" | "RSP",
     client_agency_name: "",
     pm_work_type: "creative" as "creative" | "content" | "pr",
     pm_work_category: ""
@@ -432,10 +432,21 @@ export default function InternalTaskModal({ onClose }: { onClose: () => void }) 
     setLoading(true);
 
     try {
-      const isExternal = formData.organization === "CMU" || formData.organization === "RSP" || formData.organization === "Other" || formData.client_sector === "CMU" || formData.client_sector === "RSP";
-      const okrLinks = isExternal 
-        ? ["KR2", "R3", "R4"] 
-        : (formData.selected_okr ? [formData.selected_okr] : ["KR1", "R1", "R2"]);
+      const isExternalCmuRsp =
+        formData.organization === "CMU" ||
+        formData.organization === "RSP" ||
+        formData.client_sector === "CMU" ||
+        formData.client_sector === "cmu" ||
+        formData.client_sector === "RSP";
+      const okrLinks = isPMProject
+        ? formData.client_sector === "private"
+          ? ["TR01", "R01", "TR03", "R06", "KPI1", "KPI14"]
+          : formData.client_sector === "cmu" || formData.client_sector === "CMU"
+          ? ["TR01", "R03", "TR03", "R08", "KPI4", "KPI14"]
+          : ["TR01", "R02", "TR03", "R07", "KPI2", "KPI14"]
+        : isExternalCmuRsp
+        ? ["TR02", "R05", "KPI5"]
+        : ["TR02", "R04", "KPI5"];
       const selectedAssignee = assignees.find(a => a.id === formData.assignee_id);
       
       const revNum = Number(formData.revenue) || 0;
@@ -453,25 +464,42 @@ export default function InternalTaskModal({ onClose }: { onClose: () => void }) 
         : (formData.organization || 'STeP');
 
       if (isPMProject) {
-        if (formData.client_sector === 'STeP') orgValue = 'STeP';
-        else if (formData.client_sector === 'CMU') orgValue = 'CMU';
-        else if (formData.client_sector === 'RSP') orgValue = 'RSP';
-        else if (formData.client_agency_name.trim()) orgValue = formData.client_agency_name.trim();
-        else orgValue = formData.client_sector === 'government' ? 'ภาครัฐ' : 'ภาคเอกชน';
+        if (formData.client_sector === 'cmu' || formData.client_sector === 'CMU') {
+          orgValue = formData.client_agency_name.trim() || 'CMU';
+        } else if (formData.client_sector === 'private') {
+          orgValue = formData.client_agency_name.trim() || 'ภาคเอกชน';
+        } else {
+          orgValue = formData.client_agency_name.trim() || 'ภาครัฐ';
+        }
       }
+
+      const normalizedPmSector =
+        formData.client_sector === "private"
+          ? "private"
+          : formData.client_sector === "cmu" || formData.client_sector === "CMU"
+          ? "cmu"
+          : "government";
 
       const detailsPayload: Record<string, any> = {
         category: formData.category,
         organization: orgValue,
-        organization_key: isPMProject ? formData.client_sector : formData.organization,
+        organization_key: isPMProject ? normalizedPmSector : formData.organization,
         organization_other: formData.organization === "Other" ? formData.organization_other.trim() : undefined,
-        selected_okr: isExternal ? 'KR2' : (formData.selected_okr || 'KR1'),
-        okr_kr: isExternal ? 'KR2' : (formData.selected_okr || 'KR1'),
-        r_metrics: isExternal ? ['R3', 'R4'] : ['R1', 'R2'],
+        selected_okr: isPMProject ? 'TR01' : 'TR02',
+        okr_kr: isPMProject ? 'TR01' : 'TR02',
+        r_metrics: isPMProject
+          ? normalizedPmSector === "private"
+            ? ["R01", "R06"]
+            : normalizedPmSector === "cmu"
+            ? ["R03", "R08"]
+            : ["R02", "R07"]
+          : isExternalCmuRsp
+          ? ["R05"]
+          : ["R04"],
         description: formData.description,
         details: formData.description,
         team: formData.team || 'CC',
-        save_cost: finalSaveCost,
+        save_cost: isPMProject ? profitNum : finalSaveCost,
         project_value: isPMProject && revNum > 0 ? revNum.toString() : finalSaveCost.toString(),
         assistants: validAssistants
       };
@@ -481,7 +509,7 @@ export default function InternalTaskModal({ onClose }: { onClose: () => void }) 
         detailsPayload.revenue = revNum;
         detailsPayload.cost = costNum;
         detailsPayload.profit = profitNum;
-        detailsPayload.client_sector = formData.client_sector || 'STeP';
+        detailsPayload.client_sector = normalizedPmSector;
         detailsPayload.client_agency_name = formData.client_agency_name ? formData.client_agency_name.trim() : '';
         detailsPayload.pm_work_type = formData.pm_work_type || 'creative';
         detailsPayload.pm_work_category = formData.pm_work_category || '';
@@ -1071,11 +1099,10 @@ export default function InternalTaskModal({ onClose }: { onClose: () => void }) 
                       key={item.key}
                       type="button"
                       onClick={() => {
-                        const isExternal = item.key === "CMU" || item.key === "RSP" || item.key === "Other";
                         setFormData({ 
                           ...formData, 
                           organization: item.key as any,
-                          selected_okr: isExternal ? "KR2" : "KR1"
+                          selected_okr: "TR02"
                         });
                       }}
                       className={`h-10 rounded-full text-xs sm:text-sm font-semibold transition-all duration-150 cursor-pointer select-none flex items-center justify-center gap-1.5 border ${
@@ -1093,7 +1120,7 @@ export default function InternalTaskModal({ onClose }: { onClose: () => void }) 
                 })}
               </div>
 
-              {/* Interactive OKR & Metric Mapping Badge */}
+              {/* Interactive TR & R Mapping Badge */}
               <div className={`mt-2 p-2.5 rounded-2xl border text-xs flex items-center gap-2 transition-all ${
                 formData.organization === "CMU" || formData.organization === "RSP"
                   ? "bg-purple-50/80 border-purple-200 text-purple-900"
@@ -1105,15 +1132,15 @@ export default function InternalTaskModal({ onClose }: { onClose: () => void }) 
                 <div className="leading-tight">
                   {formData.organization === "CMU" || formData.organization === "RSP" ? (
                     <span>
-                      🎯 <strong>ภาระงานภายนอก ({formData.organization}):</strong> ข้อมูลเชื่อมโยงเข้าสู่ <strong>KR2</strong> (ผลงานภายนอก มช. & RSP) • ตัวชี้วัด <strong>R3</strong> และ <strong>R4</strong> อัตโนมัติ
+                      🎯 <strong>ภาระงาน {formData.organization}:</strong> มูลค่า Save Cost เชื่อมเข้าสู่ <strong>TR02 • R05</strong> (รายจ่ายที่ลดลงจากการให้บริการภายใน CMU และ RSP • <strong>KPI 5</strong>) อัตโนมัติ
                     </span>
                   ) : formData.organization === "STeP" ? (
                     <span>
-                      🏢 <strong>ภาระงานภายในองค์กร (STeP):</strong> ข้อมูลเชื่อมโยงเข้าสู่ <strong>KR1</strong> (ผลงานบริการภายใน) • ตัวชี้วัด <strong>R1</strong> และ <strong>R2</strong> อัตโนมัติ
+                      🏢 <strong>ภาระงานภายในองค์กร (STeP):</strong> มูลค่า Save Cost เชื่อมเข้าสู่ <strong>TR02 • R04</strong> (รายจ่ายที่ลดลงจากการให้บริการภายใน STeP • <strong>KPI 5</strong>) อัตโนมัติ
                     </span>
                   ) : (
                     <span>
-                      🌐 <strong>หน่วยงานอื่นๆ:</strong> เชื่อมโยงเข้าสู่ <strong>KR2</strong> / R3 / R4 (ภาระงานภายนอก)
+                      🌐 <strong>หน่วยงานอื่นๆ:</strong> มูลค่า Save Cost เชื่อมเข้าสู่ <strong>TR02 • R04 / R05</strong> ตามสังกัดที่ระบุอัตโนมัติ
                     </span>
                   )}
                 </div>
@@ -1489,57 +1516,58 @@ export default function InternalTaskModal({ onClose }: { onClose: () => void }) 
                 />
               </div>
 
-              {/* Service Sector: STeP, CMU, RSP, ภาครัฐ, ภาคเอกชน (Dieter Rams Rocker Buttons) */}
+              {/* Service Sector: ภาคเอกชน (R01/R06), ภาครัฐ (R02/R07), มช. CMU (R03/R08) */}
               <div className="space-y-1.5">
                 <label className="block text-[11px] font-bold text-[#3F3F46] uppercase tracking-wider">
-                  ประเภทผู้รับบริการ (Sector Type) *
+                  แหล่งที่มาของรายได้และกำไร (เชื่อม TR01 รายได้ &amp; TR03 กำไร) *
                 </label>
-                <div className="grid grid-cols-5 gap-1.5 sm:gap-2 pt-1 w-full">
+                <div className="grid grid-cols-3 gap-2 pt-1 w-full">
                   {[
-                    { key: "STeP", label: "STeP" },
-                    { key: "CMU", label: "CMU" },
-                    { key: "RSP", label: "RSP" },
-                    { key: "private", label: "เอกชน" },
-                    { key: "government", label: "ภาครัฐ" }
+                    { key: "private", label: "🏢 ภาคเอกชน (R01 • R06)", kpi: "KPI 1 & KPI 14" },
+                    { key: "government", label: "🏛️ ภาครัฐ (R02 • R07)", kpi: "KPI 2 & KPI 14" },
+                    { key: "cmu", label: "🎓 มช. / CMU (R03 • R08)", kpi: "KPI 4 & KPI 14" }
                   ].map(sector => {
-                    const isSelected = formData.client_sector === sector.key;
+                    const isSelected =
+                      formData.client_sector === sector.key ||
+                      (sector.key === "cmu" && formData.client_sector === "CMU");
                     return (
                       <button
                         key={sector.key}
                         type="button"
                         onClick={() => setFormData({ ...formData, client_sector: sector.key as any })}
-                        className={`w-full py-2 px-1 rounded-full border font-bold text-xs flex items-center justify-center gap-1 sm:gap-1.5 transition-all cursor-pointer text-center ${
+                        className={`w-full py-2.5 px-2 rounded-2xl border font-bold text-xs flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer text-center ${
                           isSelected
                             ? 'bg-[#18181B] text-white border-[#18181B] shadow-xs'
                             : 'bg-white text-[#52525B] border-[#D4D4D0] hover:bg-[#EAEAE7] hover:text-[#18181B]'
                         }`}
                       >
-                        {isSelected && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#EA580C] shrink-0" />
-                        )}
-                        <span className="truncate">{sector.label}</span>
+                        <span className="flex items-center gap-1.5 truncate">
+                          {isSelected && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#EA580C] shrink-0" />
+                          )}
+                          <span>{sector.label}</span>
+                        </span>
+                        <span className={`text-[10px] font-mono ${isSelected ? 'text-amber-300' : 'text-zinc-400'}`}>
+                          {sector.kpi}
+                        </span>
                       </button>
                     );
                   })}
                 </div>
 
-                {/* If government or private is selected, show agency name input */}
-                {(formData.client_sector === 'government' || formData.client_sector === 'private') && (
-                  <div className="mt-2.5 animate-in fade-in slide-in-from-top-1 duration-150">
-                    <label className="block text-[10px] font-bold text-[#71717A] uppercase tracking-wider mb-1">
-                      ระบุชื่อหน่วยงาน {formData.client_sector === 'government' ? '(เช่น กรมส่งเสริมอุตสาหกรรม, อบจ.เชียงใหม่, สำนักงานนวัตกรรมแห่งชาติ)' : '(เช่น บริษัท บิ๊กซี จำกัด, ห้างหุ้นส่วนจำกัด...)'} *
-                    </label>
-                    <input 
-                      type="text" 
-                      value={formData.client_agency_name}
-                      onChange={e => setFormData({ ...formData, client_agency_name: e.target.value })}
-                      placeholder="ระบุชื่อหน่วยงาน..."
-                      className="w-full border border-[#D4D4D0] rounded-lg px-3.5 py-2 text-xs bg-white font-medium text-[#18181B] focus:outline-none focus:border-[#18181B] focus:ring-1 focus:ring-[#18181B] shadow-2xs placeholder:text-[#A1A1AA]"
-                      required
-                      autoFocus
-                    />
-                  </div>
-                )}
+                {/* Agency / Client Name Input */}
+                <div className="mt-2.5 animate-in fade-in slide-in-from-top-1 duration-150">
+                  <label className="block text-[10px] font-bold text-[#71717A] uppercase tracking-wider mb-1">
+                    ระบุชื่อหน่วยงาน/ผู้ว่าจ้าง {formData.client_sector === 'private' ? '(เช่น บริษัท..., วิสาหกิจชุมชน..., แบรนด์...)' : formData.client_sector === 'cmu' ? '(เช่น คณะ..., สำนัก..., มหาวิทยาลัยเชียงใหม่)' : '(เช่น สำนักงานการท่องเที่ยวและกีฬา, กรมส่งเสริมอุตสาหกรรม, RSP)'}
+                  </label>
+                  <input 
+                    type="text" 
+                    value={formData.client_agency_name}
+                    onChange={e => setFormData({ ...formData, client_agency_name: e.target.value })}
+                    placeholder="ระบุชื่อหน่วยงานผู้ว่าจ้าง..."
+                    className="w-full border border-[#D4D4D0] rounded-lg px-3.5 py-2 text-xs bg-white font-medium text-[#18181B] focus:outline-none focus:border-[#18181B] focus:ring-1 focus:ring-[#18181B] shadow-2xs placeholder:text-[#A1A1AA]"
+                  />
+                </div>
               </div>
 
               {/* Revenue, Cost, Profit (Dieter Rams 3-column instrument layout) */}

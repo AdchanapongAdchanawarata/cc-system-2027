@@ -28,7 +28,7 @@ import { enforceCanonicalBriefIntegrity } from "@/utils/dataIntegrityGuard";
 const PIM_ASSIGNEE_ID = "47adfbc2-8d0e-4dc7-87ad-98895be82026";
 const PIM_NAME = "พิม AC";
 
-export type ServiceConsultationType =
+type ServiceConsultationType =
   | "product_design"
   | "packaging_design"
   | "print_media"
@@ -36,7 +36,7 @@ export type ServiceConsultationType =
   | "ci_branding"
   | "other";
 
-export const SERVICE_OPTIONS: { key: ServiceConsultationType; label: string }[] = [
+const SERVICE_OPTIONS: { key: ServiceConsultationType; label: string }[] = [
   { key: "product_design", label: "ออกแบบผลิตภัณฑ์" },
   { key: "packaging_design", label: "ออกแบบบรรจุภัณฑ์" },
   { key: "print_media", label: "ออกแบบสื่อสิ่งพิมพ์" },
@@ -45,10 +45,10 @@ export const SERVICE_OPTIONS: { key: ServiceConsultationType; label: string }[] 
   { key: "other", label: "อื่นๆ (ระบุ)" }
 ];
 
-export type OrganizationType = "private" | "government";
-export type BusinessType = "food_processing" | "agriculture_biotech" | "tourism" | "digital" | "other";
+type OrganizationType = "private" | "government";
+type BusinessType = "food_processing" | "agriculture_biotech" | "tourism" | "digital" | "other";
 
-export const IDC_BUSINESS_TYPE_OPTIONS: ModernSelectOption[] = [
+const IDC_BUSINESS_TYPE_OPTIONS: ModernSelectOption[] = [
   { value: "food_processing", label: "1. การแปรรูปอาหาร", desc: "อุตสาหกรรมแปรรูปอาหาร เกษตรแปรรูป และอาหารแห่งอนาคต" },
   { value: "agriculture_biotech", label: "2. การเกษตรและเทคโนโลยีชีวภาพ", desc: "การเกษตรสมัยใหม่ เกษตรแม่นยำ และชีวภัณฑ์นวัตกรรม" },
   { value: "tourism", label: "3. การท่องเที่ยว", desc: "การท่องเที่ยวสร้างสรรค์ การบริการ และสุขภาพ Well-being" },

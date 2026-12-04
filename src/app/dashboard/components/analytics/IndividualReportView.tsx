@@ -115,7 +115,7 @@ export default function IndividualReportView({
   const [taskSearchQuery, setTaskSearchQuery] = useState('');
   const [taskStatusFilter, setTaskStatusFilter] = useState<'all' | 'completed' | 'in_progress' | 'pending'>('all');
   const [taskRoleFilter, setTaskRoleFilter] = useState<'all' | 'owner' | 'assistant'>('all');
-  const [pacingMetricFilter, setPacingMetricFilter] = useState<'all' | 'R' | 'TIP'>('all');
+  const [pacingMetricFilter, setPacingMetricFilter] = useState<'all' | 'TR01' | 'TR02' | 'TR03'>('all');
   const [isDispatching, setIsDispatching] = useState(false);
   const [dispatchSuccessMessage, setDispatchSuccessMessage] = useState<string | null>(null);
   const [showDispatchModal, setShowDispatchModal] = useState(false);
@@ -133,7 +133,7 @@ export default function IndividualReportView({
     };
   }, []);
 
-  // Compute OKR / KR / R / TIP Pacing & Alerts for this member
+  // Compute KPI / TR (TR01–TR03) / R (R01–R08) Pacing & Alerts for this member
   const pacingSummary = useMemo<MemberPacingSummary>(() => {
     const settings = getStoredOKRSettings();
     return computeMemberPacingAlerts(
@@ -147,7 +147,7 @@ export default function IndividualReportView({
 
   const filteredPacingMetrics = useMemo(() => {
     if (pacingMetricFilter === 'all') return pacingSummary.metrics;
-    return pacingSummary.metrics.filter((m) => m.type === pacingMetricFilter);
+    return pacingSummary.metrics.filter((m) => m.trCode === pacingMetricFilter);
   }, [pacingSummary, pacingMetricFilter]);
 
   // Resolved Member Formal Profile (real name, official title, phone)
@@ -804,7 +804,7 @@ export default function IndividualReportView({
             </span>
             <div>
               <h3 className="text-base font-black text-slate-800 dark:text-zinc-100 flex items-center gap-2 flex-wrap">
-                เป้าหมาย OKRs / KR / R และ KPI / TIP ประจำตัว
+                เป้าหมาย KPI • TR (TR01–TR03) • R (R01–R08) ประจำตัว
                 <span className="text-xs font-normal text-slate-700 dark:text-zinc-300 bg-slate-100 dark:bg-zinc-800 px-2.5 py-0.5 rounded-full border border-slate-200 dark:border-zinc-700">
                   {pacingSummary.fiscalPeriodLabel} • ไตรมาส Q{pacingSummary.currentQuarter}
                 </span>
@@ -813,13 +813,13 @@ export default function IndividualReportView({
                 </span>
               </h3>
               <p className="text-xs text-muted-foreground mt-0.5">
-                ติดตามสัดส่วนความรับผิดชอบ %, เป้าหมายประจำปีงบประมาณ หารเฉลี่ยรายเดือน (÷12) และรายไตรมาส (÷4)
+                ติดตามสัดส่วนความรับผิดชอบ % รายตัวชี้วัด R01–R08 (เชื่อมโยง TR01–TR03 และ KPI 1, 2, 4, 5, 14) หารเฉลี่ยรายเดือน (÷12) และรายไตรมาส (÷4)
               </p>
             </div>
           </div>
 
           {/* Filter Toggle */}
-          <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-zinc-800 p-1.5 rounded-2xl border border-slate-200 dark:border-zinc-700 self-start lg:self-auto">
+          <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 dark:bg-zinc-800 p-1.5 rounded-2xl border border-slate-200 dark:border-zinc-700 self-start lg:self-auto">
             <button
               onClick={() => setPacingMetricFilter('all')}
               className={`px-3 py-1 text-xs font-bold rounded-xl transition-all ${
@@ -829,20 +829,28 @@ export default function IndividualReportView({
               ทั้งหมด ({pacingSummary.metrics.length})
             </button>
             <button
-              onClick={() => setPacingMetricFilter('R')}
+              onClick={() => setPacingMetricFilter('TR01')}
               className={`px-3 py-1 text-xs font-bold rounded-xl transition-all ${
-                pacingMetricFilter === 'R' ? 'bg-surface text-blue-600 dark:text-blue-400 shadow-2xs font-black border border-surface-border' : 'text-muted hover:text-foreground'
+                pacingMetricFilter === 'TR01' ? 'bg-surface text-emerald-700 dark:text-emerald-400 shadow-2xs font-black border border-surface-border' : 'text-muted hover:text-foreground'
               }`}
             >
-              🎯 KR / R ({pacingSummary.metrics.filter((m) => m.type === 'R').length})
+              💰 TR01 รายได้ ({pacingSummary.metrics.filter((m) => m.trCode === 'TR01').length})
             </button>
             <button
-              onClick={() => setPacingMetricFilter('TIP')}
+              onClick={() => setPacingMetricFilter('TR02')}
               className={`px-3 py-1 text-xs font-bold rounded-xl transition-all ${
-                pacingMetricFilter === 'TIP' ? 'bg-surface text-amber-600 dark:text-amber-400 shadow-2xs font-black border border-surface-border' : 'text-muted hover:text-foreground'
+                pacingMetricFilter === 'TR02' ? 'bg-surface text-blue-700 dark:text-blue-400 shadow-2xs font-black border border-surface-border' : 'text-muted hover:text-foreground'
               }`}
             >
-              ✨ KPI / TIP ({pacingSummary.metrics.filter((m) => m.type === 'TIP').length})
+              📉 TR02 ลดรายจ่าย ({pacingSummary.metrics.filter((m) => m.trCode === 'TR02').length})
+            </button>
+            <button
+              onClick={() => setPacingMetricFilter('TR03')}
+              className={`px-3 py-1 text-xs font-bold rounded-xl transition-all ${
+                pacingMetricFilter === 'TR03' ? 'bg-surface text-indigo-700 dark:text-indigo-400 shadow-2xs font-black border border-surface-border' : 'text-muted hover:text-foreground'
+              }`}
+            >
+              🏆 TR03 กำไร ({pacingSummary.metrics.filter((m) => m.trCode === 'TR03').length})
             </button>
           </div>
         </div>
@@ -920,25 +928,12 @@ export default function IndividualReportView({
         )}
 
         {/* Metrics Grid Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
           {filteredPacingMetrics.map((m) => {
             const formatVal = (v: number, isLarge = false) => {
               if (m.isCurrency) return <>฿{v.toLocaleString()}</>;
               if (m.isSatisfaction) return <>{v.toFixed(1)}%</>;
               const numStr = Number.isInteger(v) ? v.toLocaleString() : v.toFixed(1);
-              const isReach = m.code === 'R5' || m.name.toLowerCase().includes('reach');
-              const isEng = m.code === 'R6' || m.name.toLowerCase().includes('engagement');
-              if (isReach || isEng) {
-                const tinyUnit = isReach ? 'reach' : 'eng.';
-                return (
-                  <span className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
-                    <span>{numStr}</span>
-                    <span className={`${isLarge ? 'text-[11px]' : 'text-[8.5px]'} font-normal text-slate-400 font-sans tracking-tight`}>
-                      {tinyUnit}
-                    </span>
-                  </span>
-                );
-              }
               return (
                 <span className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
                   <span>{numStr}</span>
@@ -974,6 +969,13 @@ export default function IndividualReportView({
               );
             };
 
+            const trBadgeColor =
+              m.trCode === 'TR01'
+                ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-700/60'
+                : m.trCode === 'TR02'
+                ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 border-blue-200 dark:border-blue-700/60'
+                : 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 border-indigo-200 dark:border-indigo-700/60';
+
             return (
               <div
                 key={m.code}
@@ -987,20 +989,28 @@ export default function IndividualReportView({
               >
                 {/* Header */}
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className={`px-2 py-0.5 text-xs font-black font-mono rounded-lg ${
-                        m.type === 'R' ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-700/60' : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-700/60'
-                      }`}>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="px-2 py-0.5 text-xs font-black font-mono rounded-lg bg-slate-900 dark:bg-zinc-800 text-white border border-slate-700">
                         {m.code}
                       </span>
+                      {m.trCode && (
+                        <span className={`px-1.5 py-0.5 text-[10px] font-black font-mono rounded-md border ${trBadgeColor}`}>
+                          {m.trCode}
+                        </span>
+                      )}
                       <span className="text-[11px] font-bold text-slate-500 dark:text-zinc-400">
-                        {m.isSatisfaction ? 'เกณฑ์ทุกคน 85%' : `รับผิดชอบ ${m.allocationPct}%`}
+                        รับผิดชอบ {m.allocationPct}%
                       </span>
                     </div>
-                    <h4 className="text-xs font-bold text-slate-800 dark:text-zinc-100 mt-1 line-clamp-2" title={m.name}>
+                    <h4 className="text-xs font-bold text-slate-800 dark:text-zinc-100 mt-1.5 line-clamp-2" title={m.name}>
                       {m.name}
                     </h4>
+                    {m.kpiLabel && (
+                      <div className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 mt-0.5 truncate" title={m.kpiLabel}>
+                        {m.kpiLabel}
+                      </div>
+                    )}
                   </div>
 
                   <div className="text-right shrink-0">
@@ -1008,6 +1018,11 @@ export default function IndividualReportView({
                     <span className="text-base font-black font-mono text-slate-900 dark:text-zinc-100 leading-tight">
                       {formatVal(m.actualAchieved)}
                     </span>
+                    {(m.pipelineAchieved || 0) > 0 && (
+                      <span className="text-[10px] font-mono font-bold text-indigo-600 dark:text-indigo-400 block mt-0.5">
+                        +Pipeline ฿{(m.pipelineAchieved || 0).toLocaleString()}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -1018,7 +1033,7 @@ export default function IndividualReportView({
                       <span className="text-[10px] font-bold text-emerald-800 dark:text-emerald-400 uppercase tracking-wider block">
                         เป้าหมายทั้งปีงบประมาณ (Target)
                       </span>
-                      <span className="text-xl sm:text-2xl font-black font-mono text-emerald-700 dark:text-emerald-400 leading-tight">
+                      <span className="text-lg sm:text-xl font-black font-mono text-emerald-700 dark:text-emerald-400 leading-tight">
                         {formatVal(m.annualTarget, true)}
                       </span>
                     </div>
@@ -1026,7 +1041,7 @@ export default function IndividualReportView({
                       <span className="text-[10px] font-bold text-slate-400 dark:text-zinc-400 uppercase tracking-wider block">
                         บรรลุเป้าหมาย
                       </span>
-                      <span className="text-xl sm:text-2xl font-black font-mono text-slate-800 dark:text-zinc-100 leading-tight">
+                      <span className="text-lg sm:text-xl font-black font-mono text-slate-800 dark:text-zinc-100 leading-tight">
                         {m.annualTarget > 0 ? Math.min(100, Math.round((m.actualAchieved / m.annualTarget) * 100)) : (m.allocationPct === 0 ? 100 : 0)}%
                       </span>
                     </div>
@@ -1050,12 +1065,12 @@ export default function IndividualReportView({
                 {/* Weekly & Monthly Actual Progress Ribbon */}
                 <div className="flex items-center justify-between text-xs bg-slate-50/90 dark:bg-zinc-800/80 px-3 py-1.5 rounded-xl border border-slate-200/70 dark:border-zinc-700/70">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-bold shrink-0">สัปดาห์นี้ทำได้:</span>
+                    <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-bold shrink-0">สัปดาห์นี้:</span>
                     <span className="font-mono font-black text-slate-900 dark:text-zinc-100">{formatVal(m.actualThisWeek)}</span>
                   </div>
                   <div className="h-3 w-px bg-slate-200 dark:bg-zinc-700 shrink-0" />
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-bold shrink-0">เดือนนี้ทำได้:</span>
+                    <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-bold shrink-0">เดือนนี้:</span>
                     <span className="font-mono font-black text-blue-700 dark:text-blue-400">{formatVal(m.actualThisMonth)}</span>
                   </div>
                 </div>
@@ -1109,8 +1124,8 @@ export default function IndividualReportView({
 
         {/* Footer Notes */}
         <div className="pt-2 border-t border-surface-border flex flex-col sm:flex-row sm:items-center justify-between text-[11px] text-slate-500 gap-2">
-          <span>*{pacingSummary.fiscalPeriodLabel}: คำนวณเป้าหมายหารเฉลี่ยตามสัดส่วน รายเดือน (÷12 เดือน) และรายไตรมาส (÷4 ไตรมาส)</span>
-          <span className="text-emerald-700 font-semibold">*เกณฑ์ความพึงพอใจมาตรฐาน 85.0% ทุกคน (ไม่ตกแม้ไม่ได้ทำแบบประเมิน)</span>
+          <span>*{pacingSummary.fiscalPeriodLabel}: คำนวณเป้าหมายหารเฉลี่ยตามสัดส่วนความรับผิดชอบ รายเดือน (÷12 เดือน) และรายไตรมาส (÷4 ไตรมาส)</span>
+          <span className="text-emerald-700 font-semibold">*ผลงานจริงนับเฉพาะใบงาน Completed • แสดงงานกำลังทำเป็นยอด Pipeline คู่ขนาน</span>
         </div>
       </div>
 

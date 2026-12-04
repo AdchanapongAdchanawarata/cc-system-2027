@@ -642,21 +642,21 @@ function FormContent() {
         }
       }
 
-      // Rule: งานของ NMCO คืองานของ RSP เสมอ ซึ่งเชื่อมโยงเข้า KR2 และ R3/R4 อัตโนมัติ (หากไม่ใช่ NMCO จะเป็น STeP ภายใน R1)
+      // Rule: งานของ NMCO คืองานของ RSP เสมอ ซึ่งเชื่อมโยงเข้า TR02 • R05 (ลดรายจ่าย CMU & RSP) อัตโนมัติ (ส่วนทีมภายใน STeP เชื่อมเข้า TR02 • R04)
       const isNmco = (decision_maker || "").toUpperCase().includes("NMCO");
       const organization = isNmco ? "RSP" : "STeP";
       details.organization = organization;
       details.team = decision_maker;
       if (isNmco) {
-        details.selected_okr = "KR2";
-        details.okr_kr = "KR2";
-        details.r_metrics = ["R3", "R4"];
+        details.selected_okr = "TR02";
+        details.okr_kr = "TR02";
+        details.r_metrics = ["R05"];
         details.client_sector = "government";
         details.organization_type = "government";
       } else {
-        details.selected_okr = "KR1";
-        details.okr_kr = "KR1";
-        details.r_metrics = ["R1", "R2"];
+        details.selected_okr = "TR02";
+        details.okr_kr = "TR02";
+        details.r_metrics = ["R04"];
       }
 
       // Upload files (with automatic client-side compression for large images)

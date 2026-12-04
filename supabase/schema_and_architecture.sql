@@ -42,8 +42,8 @@ CREATE INDEX IF NOT EXISTS idx_briefs_unit ON public.briefs (unit);
 CREATE INDEX IF NOT EXISTS idx_briefs_assignee_id ON public.briefs (assignee_id);
 CREATE INDEX IF NOT EXISTS idx_briefs_deadline ON public.briefs (deadline);
 
--- 3. ตารางตัวชี้วัด OKRs และคลังข้อมูลหมวดหมู่ระบบ (okr_settings)
--- ใช้เก็บทั้งตัวชี้วัดหลัก (KR1-KR4, TIP1-TIP10) และชุดข้อมูลโมดูลย่อย/หมวดข้อมูลที่สร้างเพิ่ม (CONFIG_*)
+-- 3. ตารางตัวชี้วัดเป้าหมายและคลังข้อมูลหมวดหมู่ระบบ (okr_settings)
+-- ใช้เก็บทั้งตัวชี้วัดเป้าหมายหลัก (TR01–TR03, R01–R08 เชื่อมโยง KPI 1, 2, 4, 5, 14) และชุดข้อมูลโมดูลย่อย (CONFIG_*)
 CREATE TABLE IF NOT EXISTS public.okr_settings (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   type TEXT NOT NULL DEFAULT 'KR' CHECK (type IN ('KR', 'TIP')),
@@ -58,9 +58,9 @@ CREATE INDEX IF NOT EXISTS idx_okr_settings_description ON public.okr_settings (
 -- ============================================================================
 -- สารบบหมวดหมู่ข้อมูลในตาราง okr_settings (Categorized Document Store)
 -- ============================================================================
--- หมวดที่ 1: เป้าหมาย OKRs & แผนกลยุทธ์ (OKR_AND_STRATEGY)
---   - KR1..KR4, TIP1..TIP10         : ตัวชี้วัดหลักระดับองค์กร
---   - CONFIG_OKR_STATE_JSON         : เป้าหมาย OKRs & R1-R10 รายบุคคล
+-- หมวดที่ 1: เป้าหมาย KPI • TR • R & แผนกลยุทธ์ (OKR_AND_STRATEGY)
+--   - TR01..TR03, R01..R08          : ตัวชี้วัดหลักของทีมและตัวชี้วัดย่อย (หน่วย: บาท)
+--   - CONFIG_OKR_STATE_JSON         : สถานะเป้าหมาย KPI • TR01–TR03 • R01–R08 และ % ความรับผิดชอบรายบุคคล (Schema v3)
 --   - CONFIG_TEAM_ACTION_PLAN_JSON  : แผนปฏิบัติการเชิงรุกของทีม
 --   - CONFIG_MEETING_TASKS_JSON     : มติที่ประชุมและงานสั่งการ
 --

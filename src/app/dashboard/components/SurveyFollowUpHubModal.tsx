@@ -126,7 +126,7 @@ export default function SurveyFollowUpHubModal({
                   ศูนย์ติดตามผลประเมินความพึงพอใจ (Survey Follow-up Hub)
                 </h3>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 font-mono">
-                  R2 • R4 • R9 • TIP10
+                  คุณภาพบริการ 5 มิติ • ISO
                 </span>
               </div>
               <p className="text-xs text-slate-600 mt-0.5">
@@ -217,7 +217,7 @@ export default function SurveyFollowUpHubModal({
               const team = brief.decision_maker || brief.details?.team || "STeP";
               const isR3 = isR3Task(brief);
               const isPM = isCcPmProject(brief);
-              const rBadge = isPM ? "R9 • TIP10" : isR3 ? "KR2 • R4 • TIP10" : "KR1 • R2 • TIP10";
+              const rBadge = isPM ? "TR01 • TR03 (PM)" : isR3 ? "TR02 • R05 (CMU/RSP)" : "TR02 • R04 (STeP)";
               const completedDateStr = brief.completed_at
                 ? new Date(brief.completed_at).toLocaleDateString("th-TH", {
                     day: "numeric",

@@ -117,10 +117,10 @@ export default function TeamSynthesisDashboard({
     return Math.round((orgTotals.totalAssistantCost / orgTotals.totalSaveCost) * 100);
   }, [orgTotals]);
 
-  // Strategic Alignment: tasks that have an OKR/TIP or are tied to KR
+  // Strategic Alignment: tasks that have a TR/R/KPI link
   const strategicAlignedTasks = useMemo(() => {
     return briefs.filter((b) => {
-      const okr = b.details?.selected_okr || b.details?.okr || b.details?.kr;
+      const okr = b.details?.selected_okr || (Array.isArray((b as any).okr_links) && (b as any).okr_links[0]) || b.details?.okr || b.details?.kr;
       return Boolean(okr);
     }).length;
   }, [briefs]);
@@ -324,7 +324,7 @@ ${supportChampions.map((c, i) => `  ${i + 1}. ${c.name} (${c.unit}) ช่วย
           </div>
         </div>
 
-        {/* Metric 4: Strategic Goal Alignment (KR & TIP) */}
+        {/* Metric 4: Strategic Goal Alignment (KPI • TR • R) */}
         <div className="bg-gradient-to-br from-purple-500/10 via-purple-500/5 to-white border border-purple-200/80 rounded-3xl p-5 shadow-xs transition-all hover:shadow-md">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-purple-700 flex items-center gap-1.5">
@@ -332,12 +332,12 @@ ${supportChampions.map((c, i) => `  ${i + 1}. ${c.name} (${c.unit}) ช่วย
               เป้าหมายองค์กร
             </span>
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-100 text-purple-800 border border-purple-200">
-              สอดคล้อง
+              KPI • TR • R
             </span>
           </div>
           <div className="mt-3 flex items-baseline gap-2">
             <span className="text-3xl font-black font-mono text-purple-900">{strategicAlignmentRate}%</span>
-            <span className="text-xs text-slate-500 font-medium">เชื่อมโยง KR/TIP</span>
+            <span className="text-xs text-slate-500 font-medium">เชื่อมโยง KPI/TR/R</span>
           </div>
           <div className="mt-2 text-xs text-slate-600 leading-relaxed">
             มี {strategicAlignedTasks} งานระบุเป้าหมายตรง • กำลังดำเนินงาน {executiveAnalysis.inProgressTasks} งาน
@@ -565,7 +565,7 @@ ${supportChampions.map((c, i) => `  ${i + 1}. ${c.name} (${c.unit}) ช่วย
                 activeAnalysisView === "goals" ? "bg-surface text-foreground shadow-2xs font-bold border border-surface-border" : "text-muted hover:text-foreground"
               }`}
             >
-              2. KR/R & TIP
+              2. KPI • TR • R
             </button>
             <button
               onClick={() => setActiveAnalysisView("time")}

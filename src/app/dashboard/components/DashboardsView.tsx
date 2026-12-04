@@ -18,7 +18,13 @@ import {
   fetchOKRSettingsFromSupabase,
   computeRealtimeMetrics, 
   RealtimeOKRSummary,
-  isR3Task 
+  isR3Task,
+  isPmRevenueProject,
+  resolvePmRevenueSector,
+  isR05CmuOrRspSaveCostTask,
+  CANONICAL_TR_DEFINITIONS,
+  CANONICAL_R_DEFINITIONS,
+  CANONICAL_KPIS
 } from "@/utils/okrSettings";
 import { resolveTaskCode } from "@/utils/taskCodeService";
 import { MemberProfile, parseMemberRecord, getMemberOfficialEmail, isExecutive, isOperationalAssignee, ensureCoreOperationalAssignees } from "@/utils/memberProfile";
@@ -798,50 +804,64 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
     return unitStats.filter((u) => u.unit.toLowerCase() === unitFilter.toLowerCase());
   }, [unitFilter, unitStats]);
 
-  // Unit Goal & OKR Breakdown (Tab: 🎯 KR/R , KPI/TIP)
+  // Unit Goal & TR/R Breakdown (Tab: 🎯 KPI / TR / R)
   const unitGoalStats = useMemo(() => {
     const list = PREDEFINED_UNITS.map((pu) => {
       const uKey = pu.key;
       const unitBriefs = effectiveBriefs.filter((b) => (b.unit?.toLowerCase() || "") === uKey);
       const completedUnitBriefs = unitBriefs.filter((b) => b.status === "completed");
 
-      // R1: งานบริการภายใน (สอดคล้องกับ KR1 รวมทีม)
-      const r1Tasks = completedUnitBriefs.filter((b) => !isR3Task(b)).length;
-
-      // R3: งานบริการภายนอก มช. และ RSP (สอดคล้องกับ KR2 รวมทีม)
-      const r3Tasks = completedUnitBriefs.filter((b) => isR3Task(b)).length;
-
-      // R7 & R8: PM Profit (สอดคล้องกับ KR4 และ TIP1 รวมทีม - คิดเฉพาะงานส่งมอบแล้วจริง ส่วนงานกำลังทำเป็น Pipeline)
-      let pmGovProfit = 0;
-      let pmPrivProfit = 0;
-      let pmPipelineGov = 0;
-      let pmPipelinePriv = 0;
+      let r04StepSaveCost = 0;
+      let r04Pipeline = 0;
+      let r05CmuRspSaveCost = 0;
+      let r05Pipeline = 0;
+      let pmRevenueRealized = 0;
+      let pmRevenuePipeline = 0;
+      let pmProfitRealized = 0;
+      let pmProfitPipeline = 0;
       let pmTasksCount = 0;
       let pmPipelineCount = 0;
+      let r1Tasks = 0;
+      let r3Tasks = 0;
 
       unitBriefs.forEach((b) => {
         if (b.status === "cancelled") return;
-        if (!isCcPmProject(b)) return;
-        const details = b.details || {};
-        const profitVal = Number(details.profit) !== undefined && details.profit !== null
-          ? Number(details.profit)
-          : (Number(details.revenue || 0) - Number(details.cost || 0));
-        if (profitVal > 0) {
-          const sec = (details.client_sector || details.sector || "").toLowerCase().trim();
-          const isPrivate = sec === "private" || sec === "เอกชน" || sec === "ภาคเอกชน";
-          if (b.status === "completed") {
+        const isComp = b.status === "completed";
+        if (isCcPmProject(b)) {
+          const details = b.details || {};
+          const revVal = Math.max(0, Number(details.revenue) || 0);
+          const costVal = Math.max(0, Number(details.cost) || 0);
+          const profitVal = details.profit !== undefined && details.profit !== null && details.profit !== ""
+            ? Math.max(0, Number(details.profit))
+            : Math.max(0, revVal - costVal);
+          if (isComp) {
             pmTasksCount++;
-            if (isPrivate) pmPrivProfit += profitVal;
-            else pmGovProfit += profitVal;
+            pmRevenueRealized += revVal;
+            pmProfitRealized += profitVal;
           } else {
             pmPipelineCount++;
-            if (isPrivate) pmPipelinePriv += profitVal;
-            else pmPipelineGov += profitVal;
+            pmRevenuePipeline += revVal;
+            pmProfitPipeline += profitVal;
+          }
+        } else {
+          const saveVal = getBriefSaveCost(b);
+          const isExt = isR05CmuOrRspSaveCostTask(b);
+          if (isComp) {
+            if (isExt) {
+              r3Tasks++;
+              r05CmuRspSaveCost += saveVal;
+            } else {
+              r1Tasks++;
+              r04StepSaveCost += saveVal;
+            }
+          } else {
+            if (isExt) r05Pipeline += saveVal;
+            else r04Pipeline += saveVal;
           }
         }
       });
 
-      // Satisfaction score for this unit (Unify with computeRealtimeMetrics)
+      // Satisfaction score for this unit (5-Dimension Quality Index)
       let satSum = 0;
       let satCount = 0;
       completedUnitBriefs.forEach((b) => {
@@ -880,13 +900,16 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
         unassignedCount,
         r1Tasks,
         r3Tasks,
+        r04StepSaveCost,
+        r04Pipeline,
+        r05CmuRspSaveCost,
+        r05Pipeline,
         pmTasksCount,
-        pmGovProfit,
-        pmPrivProfit,
-        pmPipelineGov,
-        pmPipelinePriv,
         pmPipelineCount,
-        totalPmProfit: pmGovProfit + pmPrivProfit,
+        pmRevenueRealized,
+        pmRevenuePipeline,
+        totalPmProfit: pmProfitRealized,
+        pmProfitPipeline,
         avgSatisfaction,
         evaluatedCount: satCount,
         members: membersInUnit.sort((a, b) => b.totalSaveCost - a.totalSaveCost)
@@ -897,7 +920,7 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
     return list.filter((u) => u.unit.toLowerCase() === unitFilter.toLowerCase());
   }, [PREDEFINED_UNITS, effectiveBriefs, operationalAssignees, unitMemberStatsMap, unitFilter]);
 
-  // Member OKR Contribution Stats for Tab 2 (Goals)
+  // Member KPI • TR • R Contribution Stats for Tab 2 (Goals)
   const memberGoalStats = useMemo(() => {
     return filteredMembers.map((member) => {
       const memberTasks = effectiveBriefs.filter((b) => {
@@ -909,50 +932,68 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
 
       const completed = memberTasks.filter((b) => b.status === "completed");
 
-      // R1 tasks (สอดคล้องกับ KR1 รวมทีม)
-      const r1Count = completed.filter((b) => !isR3Task(b)).length;
-
-      // R3 tasks (สอดคล้องกับ KR2 รวมทีม)
-      const r3Count = completed.filter((b) => isR3Task(b)).length;
-
-      // PM Profit Share (คำนวณเฉพาะโครงการ PM ที่ส่งมอบเสร็จสิ้นจริง สอดคล้องกับ KR4)
+      let r04Share = 0;
+      let r04PipelineShare = 0;
+      let r05Share = 0;
+      let r05PipelineShare = 0;
+      let pmRevenueShare = 0;
+      let pmRevenuePipelineShare = 0;
       let pmProfitShare = 0;
       let pmPipelineShare = 0;
       let pmCompletedCount = 0;
       let pmPipelineCount = 0;
+
       memberTasks.forEach((b) => {
-        if (!isCcPmProject(b)) return;
         const details = b.details || {};
-        const profit = Number(details.profit) !== undefined && details.profit !== null
-          ? Number(details.profit)
-          : (Number(details.revenue || 0) - Number(details.cost || 0));
-        if (profit > 0) {
-          const isOwner = b.assignee_id === member.assignee_id;
-          const assistants = (details.assistants || []).filter((a: any) => a.assignee_id && Number(a.percentage) > 0);
-          let sharePct = 100;
-          if (assistants.length > 0) {
-            if (isOwner) {
-              const totalAst = assistants.reduce((s: number, a: any) => s + (Number(a.percentage) || 0), 0);
-              sharePct = Math.max(0, 100 - totalAst);
-            } else {
-              const ast = assistants.find((a: any) => a.assignee_id === member.assignee_id);
-              sharePct = Number(ast?.percentage) || 0;
-            }
-          } else if (!isOwner) {
-            sharePct = 0;
+        const isOwner = b.assignee_id === member.assignee_id;
+        const assistants = (details.assistants || []).filter((a: any) => a.assignee_id && Number(a.percentage) > 0);
+        let sharePct = 100;
+        if (assistants.length > 0) {
+          if (isOwner) {
+            const totalAst = assistants.reduce((s: number, a: any) => s + (Number(a.percentage) || 0), 0);
+            sharePct = Math.max(0, 100 - totalAst);
+          } else {
+            const ast = assistants.find((a: any) => a.assignee_id === member.assignee_id);
+            sharePct = Number(ast?.percentage) || 0;
           }
-          const shareVal = Math.round((profit * sharePct) / 100);
-          if (b.status === "completed") {
+        } else if (!isOwner) {
+          sharePct = 0;
+        }
+
+        const isComp = b.status === "completed";
+
+        if (isCcPmProject(b)) {
+          const rev = Math.max(0, Number(details.revenue) || 0);
+          const cost = Math.max(0, Number(details.cost) || 0);
+          const profit = details.profit !== undefined && details.profit !== null && details.profit !== ""
+            ? Math.max(0, Number(details.profit))
+            : Math.max(0, rev - cost);
+          const revShare = Math.round((rev * sharePct) / 100);
+          const profShare = Math.round((profit * sharePct) / 100);
+          if (isComp) {
             pmCompletedCount++;
-            pmProfitShare += shareVal;
+            pmRevenueShare += revShare;
+            pmProfitShare += profShare;
           } else {
             pmPipelineCount++;
-            pmPipelineShare += shareVal;
+            pmRevenuePipelineShare += revShare;
+            pmPipelineShare += profShare;
+          }
+        } else {
+          const saveVal = getBriefSaveCost(b);
+          const saveShare = Math.round((saveVal * sharePct) / 100);
+          const isExt = isR05CmuOrRspSaveCostTask(b);
+          if (isComp) {
+            if (isExt) r05Share += saveShare;
+            else r04Share += saveShare;
+          } else {
+            if (isExt) r05PipelineShare += saveShare;
+            else r04PipelineShare += saveShare;
           }
         }
       });
 
-      // Average satisfaction score for this member (Unify with computeRealtimeMetrics)
+      // Average satisfaction score for this member
       let satSum = 0;
       let satCnt = 0;
       completed.forEach((b) => {
@@ -973,14 +1014,17 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
       });
       const avgSat = satCnt > 0 ? Math.round(satSum / satCnt) : 0;
 
-      // Total goal-aligned tasks (completed tasks only: every completed task is either R1 or R3)
-      const totalGoalTasks = r1Count + r3Count;
+      const totalGoalTasks = completed.length;
 
       return {
         ...member,
-        r1Count,
-        r3Count,
+        r04Share,
+        r04PipelineShare,
+        r05Share,
+        r05PipelineShare,
         pmCount: pmCompletedCount,
+        pmRevenueShare,
+        pmRevenuePipelineShare,
         pmProfitShare,
         pmPipelineShare,
         pmPipelineCount,
@@ -1940,12 +1984,12 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
             className={`flex-1 justify-center px-1 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm font-semibold rounded-xl transition-all flex flex-col sm:flex-row items-center gap-0.5 sm:gap-2 cursor-pointer text-center ${
               activeTab === "goals" ? "bg-[#E03131] text-white shadow-xs font-bold" : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 hover:bg-white/80"
             }`}
-            title="KR/R , KPI/TIP"
+            title="KPI • TR • R"
           >
             <Target size={15} className="shrink-0" />
             <span className="truncate w-full sm:w-auto">
-              <span className="sm:hidden">KR/KPI</span>
-              <span className="hidden sm:inline">🎯 KR/R , KPI/TIP</span>
+              <span className="sm:hidden">KPI/TR/R</span>
+              <span className="hidden sm:inline">🎯 KPI • TR • R</span>
             </span>
           </button>
           <button
@@ -3322,15 +3366,15 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
           )}
 
           {/* ========================================================================= */}
-          {/* TAB 2: GOALS (KR / R / TIP) */}
+          {/* TAB 2: GOALS (KPI • TR01–TR03 • R01–R08) */}
           {activeTab === "goals" && (
             <div className="space-y-6 printable-report animate-in fade-in duration-150">
               
               {/* PRINT-ONLY FORMAL HEADER (แสดงตามรูปแบบทางการเมื่อ Save PDF / Print) */}
               <div className="hidden print:block print-only mb-6 border-b-2 border-slate-900 pb-3">
                 <h1 className="text-2xl font-black text-slate-950 leading-tight">
-                  <div>รายงานสรุปตัวชี้วัดความสำเร็จ</div>
-                  <div className="text-base font-bold text-slate-600 mt-1">(Strategic Goals: KR/R & KPI/TIP)</div>
+                  <div>รายงานสรุปเป้าหมายและตัวชี้วัดความสำเร็จ</div>
+                  <div className="text-base font-bold text-slate-600 mt-1">(Strategic Goals: KPI • TR01–TR03 • R01–R08)</div>
                 </h1>
                 <div className="flex justify-between items-center text-sm font-bold text-slate-800 mt-2">
                   <span>ประจำเดือน {new Date().toLocaleDateString('th-TH', { month: 'long', year: 'numeric' })}</span>
@@ -3342,428 +3386,418 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
               <div className="flex items-center justify-between gap-2 bg-surface px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-2xl border border-surface-border shadow-2xs print:hidden">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-xs font-bold text-slate-700 dark:text-zinc-200 shrink-0">รายงาน:</span>
-                  <span className="text-xs font-semibold text-slate-500 dark:text-zinc-400 truncate">ตัวชี้วัดความสำเร็จ (KR/R & KPI/TIP)</span>
+                  <span className="text-xs font-semibold text-slate-500 dark:text-zinc-400 truncate">เป้าหมายและตัวชี้วัดความสำเร็จ (KPI • TR01–TR03 • R01–R08)</span>
                 </div>
               </div>
 
-              {/* Feature 5 & Feature 3: Proactive OKR Booster Hub (R5/R6 Cut-off Reminder + Pending Survey Follow-up Hub) */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 print:hidden">
-                {/* Feature 5: R5 (Reach) & R6 (Engagement) Monthly Cut-off Reminder Banner */}
-                <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs transition-all ${
-                  systemHealthReport.needsR5R6Update
-                    ? "bg-gradient-to-r from-indigo-50 via-purple-50/70 to-white border-indigo-300 ring-1 ring-indigo-200/60"
-                    : "bg-gradient-to-r from-slate-50 to-white border-slate-200"
-                }`}>
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
-                        systemHealthReport.needsR5R6Update
-                          ? "bg-indigo-600 text-white animate-pulse"
-                          : "bg-emerald-100 text-emerald-800 border border-emerald-200"
-                      }`}>
-                        {systemHealthReport.needsR5R6Update ? "📢 แจ้งเตือนก่อนตัดรอบรายงาน" : "✅ ข้อมูล R5 & R6 ล่าสุด"}
-                      </span>
-                      <span className="text-xs font-black text-slate-900">
-                        KR3: ยอดการเข้าถึง (R5) & การมีส่วนร่วม (R6)
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-600 leading-relaxed">
-                      {systemHealthReport.r5R6DaysSinceUpdate !== null
-                        ? `อัปเดตล่าสุดเมื่อ ${systemHealthReport.r5R6DaysSinceUpdate} วันที่แล้ว • แบ่งสัดส่วนอัตโนมัติ Content 50% / PR 50%`
-                        : "กรุณาอัปเดตยอด Reach (R5) และ Engagement (R6) รายเดือน/ไตรมาส เพื่อให้รายงานผู้บริหารแม่นยำ 100%"}
-                    </p>
+              {/* Service Quality & Pending Survey Follow-up Hub Banner */}
+              <div className="p-4 rounded-2xl border border-amber-200/90 bg-gradient-to-r from-amber-50/90 via-orange-50/40 to-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs print:hidden">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-500 text-white">
+                      ⭐ ดัชนีคุณภาพบริการ 5 มิติ ({realtimeMetrics.averageSatisfactionRate}% • ประเมินแล้ว {realtimeMetrics.totalEvaluatedBriefs} งาน)
+                    </span>
+                    <span className="text-xs font-black text-slate-900">
+                      ศูนย์ติดตามแบบประเมินความพึงพอใจและความคาดหวังผู้รับบริการ
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowReachEngageModal(true)}
-                    className="shrink-0 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                  >
-                    <TrendingUp size={13} />
-                    <span>อัปเดตยอด R5 & R6</span>
-                  </button>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    ส่งแบบประเมินกลับมาแล้ว <strong className="text-emerald-700">{systemHealthReport.evaluatedSurveyCount} งาน</strong> จากงานส่งมอบสำเร็จ {systemHealthReport.completedTasksCount} งาน • รอติดตามผลอีก <strong className="text-amber-700">{systemHealthReport.pendingSurveyCount} งาน</strong>
+                  </p>
                 </div>
-
-                {/* Feature 3: Pending Survey Follow-up Hub Banner */}
-                <div className="p-4 rounded-2xl border border-amber-200/90 bg-gradient-to-r from-amber-50/90 via-orange-50/40 to-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-500 text-white">
-                        ⭐ R2 • R4 • R9 • TIP10
-                      </span>
-                      <span className="text-xs font-black text-slate-900">
-                        ศูนย์ติดตามแบบประเมินความพึงพอใจลูกค้า
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-600 leading-relaxed">
-                      ประเมินแล้ว <strong className="text-emerald-700">{systemHealthReport.evaluatedSurveyCount} งาน</strong> จากงานส่งมอบสำเร็จ {systemHealthReport.completedTasksCount} งาน • รอติดตามผลอีก <strong className="text-amber-700">{systemHealthReport.pendingSurveyCount} งาน</strong>
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowSurveyHubModal(true)}
-                    className="shrink-0 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-xs transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                  >
-                    <Star size={13} className="fill-white" />
-                    <span>ติดตามผลประเมิน ({systemHealthReport.pendingSurveyCount})</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSurveyHubModal(true)}
+                  className="shrink-0 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-xs transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Star size={13} className="fill-white" />
+                  <span>ติดตามผลประเมิน ({systemHealthReport.pendingSurveyCount})</span>
+                </button>
               </div>
 
               {/* Top Overview & Summary KPI Badges */}
-              <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm space-y-4">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+              <div className="bg-white dark:bg-zinc-900 p-5 rounded-3xl border border-slate-200 dark:border-zinc-800 shadow-sm space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 dark:border-zinc-800 pb-4">
                   <div>
-                    <h3 className="text-lg font-black text-slate-800 flex items-center gap-2">
+                    <h3 className="text-lg font-black text-slate-800 dark:text-zinc-100 flex items-center gap-2">
                       <Target className="text-[#E03131]" size={22} />
-                      ตัวชี้วัดความสำเร็จ KR / R และ KPI / TIP ทีม CC
+                      เป้าหมายและตัวชี้วัดความสำเร็จ KPI • TR (TR01–TR03) • R (R01–R08) ทีม CC
                     </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      ประมวลผลความคืบหน้าจริงจากบรีฟงาน (Auto-calculated) สัมพันธ์กับงานภายใน, งานภายนอก มช./RSP, กำไรโครงการ PM และคะแนนความพึงพอใจ 5 มิติ
+                    <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                      ยอดสำเร็จจริง (Actual Achieved) คำนวณเฉพาะใบงานที่ส่งมอบสำเร็จ (Completed) เท่านั้น และแสดงใบงานที่กำลังดำเนินการควบคู่เป็นยอด Pipeline
                     </p>
                   </div>
                   
-                  {/* Filter buttons for KR / TIP */}
-                  <div className="flex items-center gap-1.5 bg-slate-100 p-1.5 rounded-2xl border border-slate-200 self-start lg:self-auto">
+                  {/* Filter buttons for View Mode */}
+                  <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 dark:bg-zinc-800 p-1.5 rounded-2xl border border-slate-200 dark:border-zinc-700 self-start lg:self-auto">
                     <button
                       onClick={() => setGoalTypeFilter("all")}
                       className={`px-3.5 py-1.5 text-xs font-bold rounded-xl transition-all ${
-                        goalTypeFilter === "all" ? "bg-white text-slate-900 shadow-2xs font-black" : "text-slate-600 hover:text-slate-900"
+                        goalTypeFilter === "all" ? "bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 shadow-2xs font-black" : "text-slate-600 dark:text-zinc-400 hover:text-slate-900"
                       }`}
                     >
-                      ทั้งหมด ({realtimeMetrics.krs.length + realtimeMetrics.tips.length})
+                      ทั้งหมด (KPI • TR • R)
                     </button>
                     <button
                       onClick={() => setGoalTypeFilter("KR")}
                       className={`px-3.5 py-1.5 text-xs font-bold rounded-xl transition-all ${
-                        goalTypeFilter === "KR" ? "bg-white text-blue-700 shadow-2xs font-black" : "text-slate-600 hover:text-slate-900"
+                        goalTypeFilter === "KR" ? "bg-white dark:bg-zinc-900 text-emerald-700 dark:text-emerald-400 shadow-2xs font-black" : "text-slate-600 dark:text-zinc-400 hover:text-slate-900"
                       }`}
                     >
-                      🎯 KR & R ({realtimeMetrics.krs.length} กลุ่ม)
+                      📊 ตารางสรุป KPI • TR • R
                     </button>
                     <button
                       onClick={() => setGoalTypeFilter("TIP")}
                       className={`px-3.5 py-1.5 text-xs font-bold rounded-xl transition-all ${
-                        goalTypeFilter === "TIP" ? "bg-white text-amber-700 shadow-2xs font-black" : "text-slate-600 hover:text-slate-900"
+                        goalTypeFilter === "TIP" ? "bg-white dark:bg-zinc-900 text-blue-700 dark:text-blue-400 shadow-2xs font-black" : "text-slate-600 dark:text-zinc-400 hover:text-slate-900"
                       }`}
                     >
-                      ✨ KPI & TIP ({realtimeMetrics.tips.length} ตัว)
+                      🎯 การ์ดความคืบหน้า TR01–TR03
                     </button>
                   </div>
                 </div>
 
-                {/* KPI Metrics Summary Ribbon */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/60 p-3 rounded-2xl">
-                    <div className="text-[10px] text-blue-600 dark:text-blue-400 font-bold uppercase">KR ความสำเร็จรวม</div>
-                    <div className="text-xl font-mono font-black text-blue-900 dark:text-blue-200 mt-0.5">{realtimeMetrics.overallKRScore}%</div>
-                    <div className="text-[10px] text-blue-700 dark:text-blue-300 font-medium">ถ่วงน้ำหนัก 4 KR</div>
-                  </div>
-
-                  <div className="bg-amber-50/70 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 p-3 rounded-2xl">
-                    <div className="text-[10px] text-amber-600 dark:text-amber-400 font-bold uppercase">TIP ความสำเร็จรวม</div>
-                    <div className="text-xl font-mono font-black text-amber-900 dark:text-amber-200 mt-0.5">{realtimeMetrics.overallTIPScore}%</div>
-                    <div className="text-[10px] text-amber-700 dark:text-amber-300 font-medium">ถ่วงน้ำหนัก 4 ตัวชี้วัด</div>
-                  </div>
-
-                  <div className="bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/60 p-3 rounded-2xl">
-                    <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold uppercase">ความพึงพอใจเฉลี่ย</div>
-                    <div className="text-xl font-mono font-black text-emerald-900 dark:text-emerald-200 mt-0.5 flex items-center gap-1">
-                      <Star size={16} className="fill-amber-400 text-amber-500" />
-                      {realtimeMetrics.averageSatisfactionRate}%
+                {/* 4 Executive Summary KPI Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                  {/* Card 1: TR01 Revenue */}
+                  <div className="bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/60 p-3.5 rounded-2xl space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-black uppercase">TR01 รายได้บริการทีม (R01–R03)</span>
+                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">KPI 1, 2, 4</span>
                     </div>
-                    <div className="text-[10px] text-emerald-700 dark:text-emerald-300 font-medium">ประเมินแล้ว {realtimeMetrics.totalEvaluatedBriefs} งาน</div>
+                    <div className="text-xl font-mono font-black text-emerald-950 dark:text-emerald-100 truncate">
+                      ฿{realtimeMetrics.totalRevenueAll.toLocaleString()}
+                    </div>
+                    <div className="text-[10.5px] text-emerald-800 dark:text-emerald-300 font-medium flex items-center justify-between gap-1 flex-wrap">
+                      <span>เป้า ฿{(realtimeMetrics.trs.find(t => t.kr.code === "TR01")?.activeTarget || 10500000).toLocaleString()}</span>
+                      {realtimeMetrics.pipelineRevenueAll > 0 && (
+                        <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                          Pipeline ฿{realtimeMetrics.pipelineRevenueAll.toLocaleString()}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/60 p-3 rounded-2xl">
-                    <div className="text-[10px] text-indigo-600 dark:text-indigo-400 font-bold uppercase">กำไร PM รวม (R7+R8)</div>
-                    <div className="text-lg font-mono font-black text-indigo-900 dark:text-indigo-200 mt-0.5 truncate">
-                      ฿{(realtimeMetrics.totalProfitGov + realtimeMetrics.totalProfitPrivate).toLocaleString()}
+                  {/* Card 2: TR02 Save Cost */}
+                  <div className="bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/60 p-3.5 rounded-2xl space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] text-blue-700 dark:text-blue-400 font-black uppercase">TR02 รายจ่ายที่ลดลง (R04–R05)</span>
+                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-800">KPI 5</span>
                     </div>
-                    <div className="text-[10px] text-indigo-700 dark:text-indigo-300 font-medium truncate">
-                      {((realtimeMetrics.pipelineProfitGov || 0) + (realtimeMetrics.pipelineProfitPrivate || 0)) > 0 ? (
-                        <span>เสร็จแล้ว ฿{(realtimeMetrics.totalProfitGov + realtimeMetrics.totalProfitPrivate).toLocaleString()} | กำลังทำ ฿{((realtimeMetrics.pipelineProfitGov || 0) + (realtimeMetrics.pipelineProfitPrivate || 0)).toLocaleString()}</span>
-                      ) : (
-                        <span>ภาครัฐ ฿{realtimeMetrics.totalProfitGov.toLocaleString()} | เอกชน ฿{realtimeMetrics.totalProfitPrivate.toLocaleString()}</span>
+                    <div className="text-xl font-mono font-black text-blue-950 dark:text-blue-100 truncate">
+                      ฿{realtimeMetrics.totalSaveCostAll.toLocaleString()}
+                    </div>
+                    <div className="text-[10.5px] text-blue-800 dark:text-blue-300 font-medium flex items-center justify-between gap-1 flex-wrap">
+                      <span>เป้า ฿{(realtimeMetrics.trs.find(t => t.kr.code === "TR02")?.activeTarget || 5000000).toLocaleString()}</span>
+                      {realtimeMetrics.pipelineSaveCostAll > 0 && (
+                        <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                          Pipeline ฿{realtimeMetrics.pipelineSaveCostAll.toLocaleString()}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Card 3: TR03 Team Profit */}
+                  <div className="bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/60 p-3.5 rounded-2xl space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] text-indigo-700 dark:text-indigo-400 font-black uppercase">TR03 กำไรบริการทีม (R06–R08)</span>
+                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800">KPI 14</span>
+                    </div>
+                    <div className="text-xl font-mono font-black text-indigo-950 dark:text-indigo-100 truncate">
+                      ฿{realtimeMetrics.totalProfitAll.toLocaleString()}
+                    </div>
+                    <div className="text-[10.5px] text-indigo-800 dark:text-indigo-300 font-medium flex items-center justify-between gap-1 flex-wrap">
+                      <span>เป้า ฿{(realtimeMetrics.trs.find(t => t.kr.code === "TR03")?.activeTarget || 500000).toLocaleString()}</span>
+                      {realtimeMetrics.pipelineProfitAll > 0 && (
+                        <span className="font-mono font-bold text-amber-700 dark:text-amber-300">
+                          Pipeline ฿{realtimeMetrics.pipelineProfitAll.toLocaleString()}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Card 4: KPI 14 Profit Per Person */}
+                  <div className="bg-amber-50/70 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 p-3.5 rounded-2xl space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] text-amber-700 dark:text-amber-400 font-black uppercase">KPI 14 กำไรเฉลี่ย/คน</span>
+                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">{realtimeMetrics.activeMembersCount} คน</span>
+                    </div>
+                    <div className="text-xl font-mono font-black text-amber-950 dark:text-amber-100 truncate">
+                      ฿{realtimeMetrics.profitPerPersonActual.toLocaleString()} <span className="text-xs font-normal">/คน</span>
+                    </div>
+                    <div className="text-[10.5px] text-amber-800 dark:text-amber-300 font-medium flex items-center justify-between gap-1 flex-wrap">
+                      <span>เป้า ฿{realtimeMetrics.profitPerPersonTarget.toLocaleString()}/คน</span>
+                      {realtimeMetrics.profitPerPersonPipeline > 0 && (
+                        <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                          Pipeline ฿{realtimeMetrics.profitPerPersonPipeline.toLocaleString()}/คน
+                        </span>
                       )}
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Satisfaction Survey Analytics Chart */}
-              <SatisfactionSurveyChart briefs={effectiveBriefs} />
-
-              {/* SECTION 1: KR & R METRICS */}
+              {/* SECTION 1: OFFICIAL KPI • TR • R MASTER LIVE TABLE */}
               {(goalTypeFilter === "all" || goalTypeFilter === "KR") && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-sm font-black text-slate-800 flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-blue-600"></span>
-                      ตัวชี้วัดผลงานหลักของทีม (Key Results & R-Metrics)
-                    </h4>
-                    <span className="text-xs text-slate-500">
-                      เป้าหมายปรับลดอัตโนมัติตามขนาดทีม (ไม่เพิ่มภาระให้สมาชิก)
+                <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 shadow-sm overflow-hidden">
+                  <div className="px-5 py-3.5 bg-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Award size={16} className="text-amber-400" />
+                      <h4 className="text-xs sm:text-sm font-black tracking-wide">
+                        ตารางสรุปความคืบหน้าเป้าหมายหลัก KPI • TR (TR01–TR03) • R (R01–R08)
+                      </h4>
+                    </div>
+                    <span className="text-[11px] text-slate-300 font-mono">
+                      ความสำเร็จถ่วงน้ำหนักรวม: {realtimeMetrics.overallTRScore}%
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {realtimeMetrics.krs.map((krResult) => {
-                      const { kr, actualAchieved, target, activeTarget, percentage, rResults } = krResult;
-                      return (
-                        <div 
-                          key={kr.code}
-                          className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-5 shadow-sm hover:shadow-md transition-all space-y-4"
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="flex items-center gap-2.5">
-                              <span className="px-2.5 py-1 rounded-xl bg-slate-900 dark:bg-zinc-800 text-white font-mono font-black text-xs border dark:border-zinc-700">
-                                {kr.code}
-                              </span>
-                              <div>
-                                <h5 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-zinc-100">
-                                  {kr.name}
-                                </h5>
-                              </div>
-                            </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left border-collapse">
+                      <thead className="bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 font-black border-b-2 border-slate-300 dark:border-zinc-700">
+                        <tr>
+                          <th className="px-4 py-3 border-r border-slate-200 dark:border-zinc-700 text-blue-700 dark:text-blue-400 min-w-[200px]">KPI</th>
+                          <th className="px-3 py-3 border-r border-slate-200 dark:border-zinc-700 text-center text-emerald-700 dark:text-emerald-400 w-18">TR</th>
+                          <th className="px-3.5 py-3 border-r border-slate-200 dark:border-zinc-700 text-right text-emerald-700 dark:text-emerald-400 w-28">เป้า TR (บาท)</th>
+                          <th className="px-4 py-3 border-r border-slate-200 dark:border-zinc-700 text-emerald-800 dark:text-emerald-300 min-w-[185px]">หัวข้อ</th>
+                          <th className="px-3 py-3 border-r border-slate-200 dark:border-zinc-700 text-center text-orange-600 dark:text-orange-400 w-16">R</th>
+                          <th className="px-3.5 py-3 border-r border-slate-200 dark:border-zinc-700 text-right text-orange-600 dark:text-orange-400 w-28">เป้า R (บาท)</th>
+                          <th className="px-4 py-3 border-r border-slate-200 dark:border-zinc-700 text-orange-700 dark:text-orange-300 min-w-[220px]">หัวข้อ R</th>
+                          <th className="px-3.5 py-3 border-r border-slate-200 dark:border-zinc-700 text-right text-emerald-800 dark:text-emerald-300 w-32">สำเร็จจริง (บาท)</th>
+                          <th className="px-3.5 py-3 border-r border-slate-200 dark:border-zinc-700 text-right text-indigo-700 dark:text-indigo-300 w-32">Pipeline กำลังทำ</th>
+                          <th className="px-3 py-3 text-center text-slate-800 dark:text-zinc-200 w-20">% สำเร็จ</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-zinc-800">
+                        {realtimeMetrics.trs.map((trRes) => {
+                          const { kr: tr, actualAchieved, pipelineAmount, activeTarget, percentage, rResults } = trRes;
+                          const kpiLines = tr.kpiLines && tr.kpiLines.length > 0
+                            ? tr.kpiLines
+                            : CANONICAL_TR_DEFINITIONS.find(d => d.code === tr.code)?.kpiLines || [];
 
-                            <span className={`text-xs font-mono font-black px-2.5 py-1 rounded-full border ${
-                              percentage >= 80 
-                                ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-700/60" 
-                                : percentage >= 40 
-                                ? "bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-700/60" 
-                                : "bg-slate-50 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-700"
-                            }`}>
-                              {percentage}%
-                            </span>
-                          </div>
-
-                          {/* Prominent Target & Actual Dual Ribbon */}
-                          <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 p-3.5 rounded-2xl bg-gradient-to-r from-slate-50 to-blue-50/40 dark:from-zinc-800/90 dark:to-zinc-850/90 border border-slate-200 dark:border-zinc-700">
-                            <div>
-                              <span className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider block">ผลงานจริงสะสม</span>
-                              <span className="text-xl sm:text-2xl font-black font-mono text-slate-900 dark:text-zinc-100 leading-tight">
-                                {kr.isCurrency ? `฿${actualAchieved.toLocaleString()}` : `${actualAchieved.toLocaleString()} ${kr.unit}`}
-                              </span>
-                            </div>
-                            <div className="sm:text-right">
-                              <span className="text-[10px] font-bold text-emerald-800 dark:text-emerald-400 uppercase tracking-wider block">เป้าหมายทีม</span>
-                              <span className="text-xl sm:text-2xl font-black font-mono text-emerald-600 dark:text-emerald-400 leading-tight">
-                                {kr.isCurrency ? `฿${activeTarget.toLocaleString()}` : `${activeTarget.toLocaleString()} ${kr.unit}`}
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Progress Bar */}
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between text-xs font-mono font-bold text-slate-600 dark:text-zinc-300">
-                              <span>ความคืบหน้ารวม</span>
-                              <span className="text-sm font-black text-slate-900 dark:text-zinc-100">{percentage}%</span>
-                            </div>
-                            <div className="h-2.5 w-full bg-slate-200 dark:bg-zinc-700/80 rounded-full overflow-hidden border border-slate-300/40 dark:border-zinc-600/50">
-                              <div 
-                                className={`h-full rounded-full transition-all ${
-                                  percentage >= 80 ? "bg-emerald-500" : percentage >= 40 ? "bg-amber-500" : "bg-blue-600"
-                                }`}
-                                style={{ width: `${Math.max(percentage > 0 ? 3 : 0, Math.min(100, percentage))}%` }}
-                              />
-                            </div>
-                          </div>
-
-                          {/* Special KR2: External CMU & RSP Pipeline & Scope Notice */}
-                          {kr.code === "KR2" && (
-                            <div className="p-3 bg-purple-50/70 dark:bg-purple-950/40 rounded-2xl border border-purple-200/80 dark:border-purple-800/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                              <div className="text-xs text-purple-950 dark:text-purple-200">
-                                <div className="font-bold flex items-center gap-1.5">
-                                  <span className="w-2 h-2 rounded-full bg-purple-500 animate-pulse"></span>
-                                  <span>ภาระงาน มช. & RSP (KR2 Pipeline)</span>
-                                </div>
-                                <div className="text-[11px] text-purple-800 dark:text-purple-300 font-medium mt-0.5">
-                                  ส่งมอบแล้ว <strong className="font-mono text-emerald-700 dark:text-emerald-400">{actualAchieved}</strong> งาน 
-                                  • อยู่ระหว่างดำเนินงาน (Pipeline) <strong className="font-mono text-purple-700 dark:text-purple-300">{realtimeMetrics.externalPipelineCount || 0}</strong> งาน
-                                </div>
-                              </div>
-                              <div className="px-2.5 py-1 rounded-xl bg-purple-100 dark:bg-purple-900/60 border border-purple-200 dark:border-purple-700/60 text-[11px] font-mono font-bold text-purple-800 dark:text-purple-300 shrink-0 self-start sm:self-auto">
-                                รวมในระบบ {actualAchieved + (realtimeMetrics.externalPipelineCount || 0)} งาน
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Special KR3: 50:50 Content & PR split notice and button */}
-                          {kr.code === "KR3" && (
-                            <div className="p-3 bg-blue-50/60 dark:bg-blue-950/40 rounded-2xl border border-blue-200/80 dark:border-blue-800/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                              <div className="text-xs text-blue-900 dark:text-blue-200">
-                                <div className="font-bold flex items-center gap-1.5">
-                                  <span>📢 สัดส่วนแบ่งปัน 50:50</span>
-                                  <span className="text-[10px] font-normal text-blue-700 dark:text-blue-300">(Content 50% / PR 50%)</span>
-                                </div>
-                                <div className="text-[11px] text-blue-700 dark:text-blue-300 font-mono mt-0.5">
-                                  Reach & Engagement ที่กรอกจะถูกกระจายให้ทีม Content และ PR ในจำนวนเท่าๆ กัน
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setShowReachEngageModal(true)}
-                                className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 shrink-0 cursor-pointer"
-                              >
-                                <TrendingUp size={14} />
-                                <span>บันทึก Reach & Eng.</span>
-                              </button>
-                            </div>
-                          )}
-
-                          {/* Special KR4: PM Projects Realized vs Pipeline Profit Notice */}
-                          {kr.code === "KR4" && (
-                            <div className="p-3 bg-emerald-50/70 dark:bg-emerald-950/40 rounded-2xl border border-emerald-200/80 dark:border-emerald-800/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                              <div className="text-xs text-emerald-950 dark:text-emerald-200">
-                                <div className="font-bold flex items-center gap-1.5">
-                                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                                  <span>สถานะโครงการบริหารจัดการ (CC PM Projects)</span>
-                                </div>
-                                <div className="text-[11px] text-emerald-800 dark:text-emerald-300 font-medium mt-0.5">
-                                  กำไรรับรู้จริง (ส่งมอบเสร็จ) <strong className="font-mono text-emerald-700 dark:text-emerald-400">฿{actualAchieved.toLocaleString()}</strong>
-                                  {" "}• อยู่ระหว่างดำเนินงาน (Pipeline) <strong className="font-mono text-indigo-700 dark:text-indigo-300">฿{((realtimeMetrics.pipelineProfitGov || 0) + (realtimeMetrics.pipelineProfitPrivate || 0)).toLocaleString()}</strong>
-                                  {" "}({realtimeMetrics.pipelinePmCount || 0} โครงการ)
-                                </div>
-                              </div>
-                              <div className="px-2.5 py-1 rounded-xl bg-emerald-100 dark:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-700/60 text-[11px] font-mono font-bold text-emerald-800 dark:text-emerald-300 shrink-0 self-start sm:self-auto">
-                                รวมมูลค่าโครงการ ฿{(actualAchieved + (realtimeMetrics.pipelineProfitGov || 0) + (realtimeMetrics.pipelineProfitPrivate || 0)).toLocaleString()}
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Nested R-Metrics Breakdown */}
-                          <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 space-y-2">
-                            <div className="text-[11px] font-bold text-slate-600 dark:text-zinc-400 uppercase tracking-wide">
-                              ตัวชี้วัดย่อย (R-Metrics):
-                            </div>
-                            <div className="space-y-2">
-                              {rResults.map((r) => {
-                                // Condense display name if it matches old verbose pattern
-                                const displayName = r.name
-                                  .replace("กำไรที่เกิดจากการให้บริการภาครัฐ", "กำไรบริการภาครัฐ")
-                                  .replace("กำไรที่เกิดจากการให้บริการภาคเอกชน", "กำไรบริการภาคเอกชน")
-                                  .replace("จำนวนผลงานที่สนับสนุนการให้บริการภายในองค์กร", "ผลงานบริการภายในองค์กร")
-                                  .replace("จำนวนผลงานภายนอกที่สนับสนุนการทำงานของ มช. และ RSP", "ผลงานบริการภายนอก (มช. & RSP)");
-
-                                return (
-                                  <div 
-                                    key={r.code}
-                                    className="p-3 rounded-2xl bg-white dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700/80 hover:border-slate-300 dark:hover:border-zinc-600 transition-all text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs"
-                                  >
-                                    <div className="flex flex-col min-w-0 flex-1">
-                                      <div className="flex items-center gap-2.5">
-                                        <span className="px-2 py-0.5 rounded-lg bg-blue-100 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-700/60 font-mono font-black text-xs text-blue-800 dark:text-blue-300 shrink-0">
-                                          {r.code}
-                                        </span>
-                                        <span className="font-bold text-slate-800 dark:text-zinc-100 text-xs sm:text-sm leading-snug whitespace-normal" title={r.name}>
-                                          {displayName}
-                                        </span>
-                                      </div>
-                                      {r.breakdownDetail && (
-                                        <div className="text-[10.5px] text-slate-500 dark:text-zinc-400 font-medium mt-1 pl-8">
-                                          {r.breakdownDetail}
-                                        </div>
-                                      )}
+                          return rResults.map((r, idx) => (
+                            <tr key={`${tr.code}-${r.code}`} className="hover:bg-slate-50/70 dark:hover:bg-zinc-800/40 transition-colors">
+                              {idx === 0 && (
+                                <>
+                                  <td rowSpan={rResults.length} className="px-4 py-3 border-r border-slate-200 dark:border-zinc-700 align-middle bg-slate-50/50 dark:bg-zinc-800/30 font-semibold text-slate-800 dark:text-zinc-200 space-y-1">
+                                    {kpiLines.map((line, i) => (
+                                      <div key={i} className="text-[11px] leading-snug">{line}</div>
+                                    ))}
+                                  </td>
+                                  <td rowSpan={rResults.length} className="px-3 py-3 border-r border-slate-200 dark:border-zinc-700 align-middle text-center font-mono font-black text-slate-900 dark:text-zinc-100 bg-emerald-50/30 dark:bg-emerald-950/20">
+                                    <div>{tr.code}</div>
+                                    <span className="inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300">
+                                      {percentage}%
+                                    </span>
+                                  </td>
+                                  <td rowSpan={rResults.length} className="px-3.5 py-3 border-r border-slate-200 dark:border-zinc-700 align-middle text-right font-mono bg-emerald-50/30 dark:bg-emerald-950/20">
+                                    <div className="font-black text-sm text-emerald-700 dark:text-emerald-400">
+                                      {activeTarget.toLocaleString()}
                                     </div>
-
-                                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-1.5 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-zinc-700/60">
-                                      <div className="text-left sm:text-right font-mono">
-                                        <span className="text-[9.5px] text-slate-400 dark:text-zinc-400 block font-semibold leading-none mb-1">
-                                          ผลงานจริง / เป้าหมาย
-                                        </span>
-                                        <div className="text-xs sm:text-sm font-black flex items-center justify-start sm:justify-end gap-1.5">
-                                          <span className="font-black text-slate-900 dark:text-zinc-100">
-                                            {r.isCurrency ? `฿${r.actual.toLocaleString()}` : r.isPercentage ? `${r.actual}%` : r.actual.toLocaleString()}
-                                          </span>
-                                          <span className="text-slate-300 dark:text-zinc-600 font-light">/</span>
-                                          <span className="font-black text-emerald-700 dark:text-emerald-400">
-                                            {r.isCurrency ? `฿${r.activeTarget.toLocaleString()}` : r.isPercentage ? `${r.activeTarget}%` : `${r.activeTarget.toLocaleString()} ${r.unit}`}
-                                          </span>
-                                        </div>
-                                      </div>
-                                      <span className={`text-xs font-black px-2.5 py-1 rounded-xl shadow-2xs font-mono shrink-0 min-w-[50px] text-center ${
-                                        r.status === 'on_track' ? 'bg-emerald-500 text-white' : 'bg-amber-500 text-white'
-                                      }`}>
-                                        {r.percentage}%
-                                      </span>
+                                    <div className="text-[10px] text-slate-600 dark:text-zinc-400 mt-0.5">
+                                      จริง: ฿{actualAchieved.toLocaleString()}
                                     </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                        </div>
-                      );
-                    })}
+                                    {pipelineAmount > 0 && (
+                                      <div className="text-[10px] text-indigo-600 dark:text-indigo-400">
+                                        กำลังทำ: ฿{pipelineAmount.toLocaleString()}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td rowSpan={rResults.length} className="px-4 py-3 border-r border-slate-200 dark:border-zinc-700 align-middle font-bold text-slate-800 dark:text-zinc-100 bg-emerald-50/15 dark:bg-emerald-950/10">
+                                    <div>{tr.name}</div>
+                                    {tr.code === "TR03" && (
+                                      <div className="text-[10px] font-mono text-amber-700 dark:text-amber-400 mt-1">
+                                        เฉลี่ย ฿{(trRes.perPersonActual || 0).toLocaleString()} / เป้า ฿{(trRes.perPersonTarget || 0).toLocaleString()} ต่อคน
+                                      </div>
+                                    )}
+                                  </td>
+                                </>
+                              )}
+                              <td className="px-3 py-2.5 border-r border-slate-200 dark:border-zinc-700 text-center font-mono font-black text-orange-700 dark:text-orange-300">
+                                {r.code}
+                              </td>
+                              <td className="px-3.5 py-2.5 border-r border-slate-200 dark:border-zinc-700 text-right font-mono font-bold text-slate-800 dark:text-zinc-200">
+                                {r.activeTarget.toLocaleString()}
+                              </td>
+                              <td className="px-4 py-2.5 border-r border-slate-200 dark:border-zinc-700 font-medium text-slate-800 dark:text-zinc-200">
+                                <div>{r.name}</div>
+                                <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+                                  เสร็จ {r.taskCountCompleted || 0} งาน{(r.taskCountPipeline || 0) > 0 ? ` • กำลังทำ ${r.taskCountPipeline} งาน` : ""}
+                                </div>
+                              </td>
+                              <td className="px-3.5 py-2.5 border-r border-slate-200 dark:border-zinc-700 text-right font-mono font-black text-emerald-700 dark:text-emerald-400">
+                                ฿{r.actual.toLocaleString()}
+                              </td>
+                              <td className="px-3.5 py-2.5 border-r border-slate-200 dark:border-zinc-700 text-right font-mono font-bold text-indigo-700 dark:text-indigo-400">
+                                {r.pipeline > 0 ? `฿${r.pipeline.toLocaleString()}` : "-"}
+                              </td>
+                              <td className="px-3 py-2.5 text-center font-mono">
+                                <span className={`inline-block px-2 py-0.5 rounded-lg text-[11px] font-black ${
+                                  r.percentage >= 80
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : r.percentage >= 40
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-slate-100 text-slate-700"
+                                }`}>
+                                  {r.percentage}%
+                                </span>
+                              </td>
+                            </tr>
+                          ));
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               )}
 
-              {/* SECTION 2: KPI & TIP METRICS */}
+              {/* SECTION 2: TR01 – TR03 DETAILED PROGRESS CARDS */}
               {(goalTypeFilter === "all" || goalTypeFilter === "TIP") && (
-                <div className="space-y-4 pt-2">
+                <div className="space-y-4">
                   <div className="flex items-center justify-between">
-                    <h4 className="text-sm font-black text-slate-800 flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
-                      ตัวชี้วัดเชิงยุทธศาสตร์และนวัตกรรม (KPI & TIP Metrics)
+                    <h4 className="text-sm font-black text-slate-800 dark:text-zinc-100 flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
+                      รายละเอียดความคืบหน้ารายหมวดเป้าหมายหลัก (TR01 – TR03 &amp; R01 – R08)
                     </h4>
                     <span className="text-xs text-slate-500">
-                      คำนวณ TIP1, TIP2, TIP9 (Multiplier ×5) และ TIP10 (เฉลี่ยความพึงพอใจ)
+                      แยกแสดงยอดสำเร็จจริง (Completed) ควบคู่ยอด Pipeline อยู่ระหว่างดำเนินงาน
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    {realtimeMetrics.tips.map((tipResult) => {
-                      const { tip, actual, target, activeTarget, percentage, status } = tipResult;
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                    {realtimeMetrics.trs.map((trResult) => {
+                      const { kr: tr, actualAchieved, pipelineAmount, activeTarget, percentage, portfolioPercentage, rResults } = trResult;
+                      const kpiLines = tr.kpiLines && tr.kpiLines.length > 0
+                        ? tr.kpiLines
+                        : CANONICAL_TR_DEFINITIONS.find(d => d.code === tr.code)?.kpiLines || [];
+
                       return (
                         <div 
-                          key={tip.code}
-                          className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between space-y-4"
+                          key={tr.code}
+                          className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 p-5 shadow-sm hover:shadow-md transition-all space-y-4 flex flex-col justify-between"
                         >
-                          <div>
-                            <div className="flex items-center justify-between">
-                              <span className="px-2.5 py-1 rounded-xl bg-amber-500 text-white font-mono font-black text-xs">
-                                {tip.code}
-                              </span>
-                              
-                            </div>
+                          <div className="space-y-4">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="px-2.5 py-1 rounded-xl bg-slate-900 dark:bg-zinc-800 text-white font-mono font-black text-xs border dark:border-zinc-700">
+                                    {tr.code}
+                                  </span>
+                                  {kpiLines.map((kl, idx) => (
+                                    <span key={idx} className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                                      {kl}
+                                    </span>
+                                  ))}
+                                </div>
+                                <h5 className="text-sm font-black text-slate-900 dark:text-zinc-100 pt-1">
+                                  {tr.name}
+                                </h5>
+                              </div>
 
-                            <h5 className="text-sm font-bold text-slate-800 mt-2">
-                              {tip.name}
-                            </h5>
-                            <p className="text-[11px] text-slate-500 mt-1 line-clamp-2" title={tip.description}>
-                              {tip.description}
-                            </p>
-                          </div>
-
-                          <div className="space-y-2 pt-3 border-t border-slate-100">
-                            <div className="flex items-baseline justify-between">
-                              <span className="text-lg font-mono font-black text-slate-900">
-                                {tip.isCurrency ? `฿${actual.toLocaleString()}` : tip.isPercentage ? `${actual}%` : actual.toLocaleString()}
-                              </span>
-                              <span className={`text-xs font-bold font-mono px-2 py-0.5 rounded-full ${
-                                percentage >= 80 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                              <span className={`text-xs font-mono font-black px-2.5 py-1 rounded-full border shrink-0 ${
+                                percentage >= 80 
+                                  ? "bg-emerald-50 text-emerald-800 border-emerald-200" 
+                                  : percentage >= 40 
+                                  ? "bg-amber-50 text-amber-800 border-amber-200" 
+                                  : "bg-slate-50 text-slate-700 border-slate-200"
                               }`}>
                                 {percentage}%
                               </span>
                             </div>
 
-                            <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
-                              <div 
-                                className={`h-full rounded-full ${percentage >= 80 ? 'bg-emerald-500' : 'bg-amber-500'}`}
-                                style={{ width: `${Math.min(100, percentage)}%` }}
-                              />
+                            {/* Prominent Target & Actual Dual Ribbon */}
+                            <div className="p-3.5 rounded-2xl bg-gradient-to-r from-slate-50 to-emerald-50/40 dark:from-zinc-800/90 dark:to-zinc-850/90 border border-slate-200 dark:border-zinc-700 space-y-2">
+                              <div className="flex items-baseline justify-between gap-2">
+                                <div>
+                                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">ยอดสำเร็จจริง (Completed)</span>
+                                  <span className="text-xl font-black font-mono text-slate-900 dark:text-zinc-100 leading-tight">
+                                    ฿{actualAchieved.toLocaleString()}
+                                  </span>
+                                </div>
+                                <div className="text-right">
+                                  <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">เป้า {tr.code}</span>
+                                  <span className="text-xl font-black font-mono text-emerald-700 dark:text-emerald-400 leading-tight">
+                                    ฿{activeTarget.toLocaleString()}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {pipelineAmount > 0 && (
+                                <div className="pt-1.5 border-t border-slate-200/70 dark:border-zinc-700 flex items-center justify-between text-[11px]">
+                                  <span className="text-indigo-700 dark:text-indigo-300 font-bold">Pipeline อยู่ระหว่างดำเนินงาน:</span>
+                                  <span className="font-mono font-black text-indigo-700 dark:text-indigo-300">
+                                    +฿{pipelineAmount.toLocaleString()} (รวม {portfolioPercentage}%)
+                                  </span>
+                                </div>
+                              )}
+
+                              {tr.code === "TR03" && (
+                                <div className="pt-1.5 border-t border-slate-200/70 dark:border-zinc-700 flex items-center justify-between text-[11px]">
+                                  <span className="text-amber-800 dark:text-amber-300 font-bold">KPI 14 กำไร/คน ({realtimeMetrics.activeMembersCount} คน):</span>
+                                  <span className="font-mono font-black text-amber-800 dark:text-amber-300">
+                                    ฿{(trResult.perPersonActual || 0).toLocaleString()} / ฿{(trResult.perPersonTarget || 0).toLocaleString()}
+                                  </span>
+                                </div>
+                              )}
                             </div>
 
-                            <div className="text-[10px] text-slate-400 flex items-center justify-between">
-                              <span>เป้าหมายทีม:</span>
-                              <span className="font-mono font-semibold text-slate-600">
-                                {tip.isCurrency ? `฿${activeTarget.toLocaleString()}` : tip.isPercentage ? `${activeTarget}%` : activeTarget.toLocaleString()}
-                              </span>
+                            {/* Progress Bar */}
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-xs font-mono font-bold text-slate-600 dark:text-zinc-300">
+                                <span>ความคืบหน้ารับรู้จริง</span>
+                                <span className="text-sm font-black text-slate-900 dark:text-zinc-100">{percentage}%</span>
+                              </div>
+                              <div className="h-2.5 w-full bg-slate-200 dark:bg-zinc-700/80 rounded-full overflow-hidden border border-slate-300/40">
+                                <div 
+                                  className={`h-full rounded-full transition-all ${
+                                    percentage >= 80 ? "bg-emerald-500" : percentage >= 40 ? "bg-amber-500" : "bg-blue-600"
+                                  }`}
+                                  style={{ width: `${Math.max(percentage > 0 ? 3 : 0, Math.min(100, percentage))}%` }}
+                                />
+                              </div>
+                            </div>
+
+                            {/* Nested R-Metrics Breakdown */}
+                            <div className="pt-2 border-t border-slate-100 dark:border-zinc-800 space-y-2">
+                              <div className="text-[11px] font-bold text-slate-600 dark:text-zinc-400 uppercase tracking-wide">
+                                ตัวชี้วัดย่อย ({rResults.map(r => r.code).join(", ")}):
+                              </div>
+                              <div className="space-y-2">
+                                {rResults.map((r) => (
+                                  <div 
+                                    key={r.code}
+                                    className="p-3 rounded-2xl bg-slate-50/70 dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700/80 text-xs space-y-1.5"
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <span className="px-2 py-0.5 rounded-lg bg-orange-100 dark:bg-orange-950/60 border border-orange-200 font-mono font-black text-xs text-orange-800 dark:text-orange-300 shrink-0">
+                                          {r.code}
+                                        </span>
+                                        <span className="font-bold text-slate-800 dark:text-zinc-100 truncate" title={r.name}>
+                                          {r.name}
+                                        </span>
+                                      </div>
+                                      <span className={`text-[11px] font-black px-2 py-0.5 rounded-lg font-mono shrink-0 ${
+                                        r.status === 'on_track' ? 'bg-emerald-500 text-white' : r.status === 'warning' ? 'bg-amber-500 text-white' : 'bg-slate-200 text-slate-800'
+                                      }`}>
+                                        {r.percentage}%
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-between font-mono text-[11px] pt-1 border-t border-slate-200/60 dark:border-zinc-700">
+                                      <span className="text-slate-600 dark:text-zinc-300">
+                                        จริง <strong className="text-emerald-700 dark:text-emerald-400">฿{r.actual.toLocaleString()}</strong> / เป้า ฿{r.activeTarget.toLocaleString()}
+                                      </span>
+                                      {r.pipeline > 0 && (
+                                        <span className="text-indigo-700 dark:text-indigo-300 font-bold">
+                                          Pipeline ฿{r.pipeline.toLocaleString()}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
                             </div>
                           </div>
-
                         </div>
                       );
                     })}
@@ -3771,8 +3805,11 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                 </div>
               )}
 
+              {/* Satisfaction Survey Analytics Chart (5-Dimension Quality Index) */}
+              <SatisfactionSurveyChart briefs={effectiveBriefs} />
+
               {/* ========================================================= */}
-              {/* 1. มุมมองยูนิตย่อย (SUB-UNIT GOALS & OKR OVERVIEW)        */}
+              {/* 1. มุมมองยูนิตย่อย (SUB-UNIT GOALS & STRATEGIC OUTPUT)     */}
               {/* ========================================================= */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -3780,8 +3817,8 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                     <span className="p-1.5 rounded-lg bg-blue-600 text-white shadow-2xs">
                       <Layers size={13} />
                     </span>
-                    <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider">
-                      ผลลัพธ์ตัวชี้วัดแยกตามยูนิตย่อย (unit Goals & Strategic Output)
+                    <h4 className="text-xs font-black text-slate-800 dark:text-zinc-100 uppercase tracking-wider">
+                      ผลลัพธ์ตัวชี้วัดแยกตามยูนิตย่อย (Unit KPI • TR • R Output)
                     </h4>
                   </div>
                   <span className="text-xs text-slate-500 font-medium">
@@ -3811,48 +3848,54 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                           }`}>
                             <Star size={12} className={u.evaluatedCount > 0 ? "fill-amber-400 text-amber-500" : "text-slate-400"} />
                             <span>{u.avgSatisfaction}%</span>
-                            <span className="text-[10px] font-normal opacity-80">({u.evaluatedCount} รีวิว)</span>
+                            <span className="text-[10px] font-normal opacity-80">({u.evaluatedCount} งาน)</span>
                           </div>
                         </div>
 
-                        {/* 4 Key Goal Metrics */}
+                        {/* 4 Key Goal Metrics (R04, R05, TR01 Revenue, TR03 Profit) */}
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-                          <div className="bg-slate-50/90 p-2.5 rounded-xl border border-slate-200/70 flex flex-col justify-between items-center min-h-[72px]">
-                            <div className="text-[10px] text-slate-500 font-medium whitespace-nowrap">R1 บริการภายใน</div>
-                            <div className="text-sm sm:text-base font-black text-blue-700 font-mono my-0.5">{u.r1Tasks} งาน</div>
-                            <div className="text-[9.5px] text-slate-400 font-mono whitespace-nowrap">ตามพันธกิจ</div>
-                          </div>
-
-                          <div className="bg-slate-50/90 p-2.5 rounded-xl border border-slate-200/70 flex flex-col justify-between items-center min-h-[72px]">
-                            <div className="text-[10px] text-slate-500 font-medium whitespace-nowrap">R3 บริการภายนอก/RSP</div>
-                            <div className="text-sm sm:text-base font-black text-indigo-700 font-mono my-0.5">{u.r3Tasks} งาน</div>
-                            <div className="text-[9.5px] text-slate-400 font-mono whitespace-nowrap">เครือข่าย/มช.</div>
-                          </div>
-
-                          <div className="bg-slate-50/90 p-2.5 rounded-xl border border-slate-200/70 flex flex-col justify-between items-center min-h-[72px]">
-                            <div className="text-[10px] text-slate-500 font-medium whitespace-nowrap">กำไร PM รวม (R7+8)</div>
-                            <div className="text-sm sm:text-base font-black text-emerald-700 font-mono leading-none my-1">
-                              ฿{u.totalPmProfit.toLocaleString()}
+                          <div className="bg-slate-50/90 p-2.5 rounded-xl border border-slate-200/70 flex flex-col justify-between items-center min-h-[74px]">
+                            <div className="text-[10px] text-slate-500 font-medium whitespace-nowrap">R04 ลดจ่าย STeP</div>
+                            <div className="text-sm font-black text-blue-700 font-mono my-0.5">฿{u.r04StepSaveCost.toLocaleString()}</div>
+                            <div className="text-[9.5px] text-slate-400 font-mono whitespace-nowrap">
+                              {u.r04Pipeline > 0 ? `กำลังทำ ฿${u.r04Pipeline.toLocaleString()}` : `${u.r1Tasks} งานเสร็จ`}
                             </div>
-                            <div className="text-[9.5px] text-slate-500 font-mono flex items-center justify-center gap-1.5 flex-wrap leading-none">
-                              {u.totalPmProfit > 0 ? (
-                                <>
-                                  <span>รัฐ ฿{u.pmGovProfit.toLocaleString()}</span>
-                                  <span className="text-slate-300">|</span>
-                                  <span>เอกชน ฿{u.pmPrivProfit.toLocaleString()}</span>
-                                </>
-                              ) : (u.pmPipelineGov + u.pmPipelinePriv) > 0 ? (
-                                <span className="text-indigo-600 font-medium">Pipeline ฿{(u.pmPipelineGov + u.pmPipelinePriv).toLocaleString()}</span>
+                          </div>
+
+                          <div className="bg-slate-50/90 p-2.5 rounded-xl border border-slate-200/70 flex flex-col justify-between items-center min-h-[74px]">
+                            <div className="text-[10px] text-slate-500 font-medium whitespace-nowrap">R05 ลดจ่าย CMU/RSP</div>
+                            <div className="text-sm font-black text-indigo-700 font-mono my-0.5">฿{u.r05CmuRspSaveCost.toLocaleString()}</div>
+                            <div className="text-[9.5px] text-slate-400 font-mono whitespace-nowrap">
+                              {u.r05Pipeline > 0 ? `กำลังทำ ฿${u.r05Pipeline.toLocaleString()}` : `${u.r3Tasks} งานเสร็จ`}
+                            </div>
+                          </div>
+
+                          <div className="bg-slate-50/90 p-2.5 rounded-xl border border-slate-200/70 flex flex-col justify-between items-center min-h-[74px]">
+                            <div className="text-[10px] text-slate-500 font-medium whitespace-nowrap">TR01 รายได้ PM</div>
+                            <div className="text-sm font-black text-emerald-700 font-mono leading-none my-1">
+                              ฿{u.pmRevenueRealized.toLocaleString()}
+                            </div>
+                            <div className="text-[9.5px] text-slate-500 font-mono whitespace-nowrap">
+                              {u.pmRevenuePipeline > 0 ? (
+                                <span className="text-indigo-600 font-medium">Pipeline ฿{u.pmRevenuePipeline.toLocaleString()}</span>
                               ) : (
-                                <span>ยังไม่มีกำไร</span>
+                                <span>{u.pmTasksCount} โครงการ</span>
                               )}
                             </div>
                           </div>
 
-                          <div className="bg-slate-50/90 p-2.5 rounded-xl border border-slate-200/70 flex flex-col justify-between items-center min-h-[72px]">
-                            <div className="text-[10px] text-slate-500 font-medium whitespace-nowrap">งานเสร็จทั้งหมด</div>
-                            <div className="text-sm sm:text-base font-black text-slate-900 font-mono my-0.5">{u.completedCount} งาน</div>
-                            <div className="text-[9.5px] text-slate-400 font-mono whitespace-nowrap">ส่งมอบสำเร็จ</div>
+                          <div className="bg-slate-50/90 p-2.5 rounded-xl border border-slate-200/70 flex flex-col justify-between items-center min-h-[74px]">
+                            <div className="text-[10px] text-slate-500 font-medium whitespace-nowrap">TR03 กำไร PM</div>
+                            <div className="text-sm font-black text-amber-700 font-mono leading-none my-1">
+                              ฿{u.totalPmProfit.toLocaleString()}
+                            </div>
+                            <div className="text-[9.5px] text-slate-500 font-mono whitespace-nowrap">
+                              {u.pmProfitPipeline > 0 ? (
+                                <span className="text-indigo-600 font-medium">Pipeline ฿{u.pmProfitPipeline.toLocaleString()}</span>
+                              ) : (
+                                <span>ส่งมอบ {u.completedCount} งาน</span>
+                              )}
+                            </div>
                           </div>
                         </div>
 
@@ -3891,7 +3934,7 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
               </div>
 
               {/* ========================================================= */}
-              {/* 2. มุมมองรายบุคคล (INDIVIDUAL MEMBER GOALS & OKRS)        */}
+              {/* 2. มุมมองรายบุคคล (INDIVIDUAL MEMBER KPI • TR • R)        */}
               {/* ========================================================= */}
               <div className="space-y-3 pt-2">
                 <div className="flex items-center justify-between">
@@ -3900,7 +3943,7 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                       <Target size={13} />
                     </span>
                     <h4 className="text-xs font-black text-slate-800 dark:text-zinc-100 uppercase tracking-wider">
-                      ผลงานตามตัวชี้วัดรายบุคคล (Individual Member Goals & Outputs)
+                      ผลงานตามตัวชี้วัดรายบุคคล (Individual Member KPI • TR • R Contributions)
                     </h4>
                   </div>
                   <span className="text-xs text-slate-500 dark:text-zinc-400 font-medium">
@@ -3951,7 +3994,7 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
 
                             <div className="text-right shrink-0">
                               <div className="text-[10px] text-slate-400 dark:text-zinc-400 font-bold uppercase tracking-wider">
-                                งานตอบโจทย์เป้าหมาย
+                                งานส่งมอบสำเร็จ
                               </div>
                               <div className="text-base font-black font-mono text-blue-700 dark:text-blue-400">
                                 {member.totalGoalTasks} งาน
@@ -3959,45 +4002,57 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                             </div>
                           </div>
 
-                          {/* 4 Mini Grid for KR / Goals */}
+                          {/* 4 Mini Grid for R04 / R05 / TR01 / TR03 */}
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-2 bg-muted/20 rounded-xl border border-surface-border/50 text-center mb-3">
                             <div className="p-1">
-                              <div className="text-[10px] text-slate-400 dark:text-zinc-400 font-medium">R1 (ภายใน)</div>
-                              <div className="text-xs font-bold font-mono text-blue-900 dark:text-blue-300 mt-0.5">
-                                {member.r1Count} งาน
+                              <div className="text-[10px] text-slate-400 dark:text-zinc-400 font-medium">R04 (STeP)</div>
+                              <div className="text-xs font-bold font-mono text-blue-900 dark:text-blue-300 mt-0.5 truncate">
+                                ฿{member.r04Share.toLocaleString()}
                               </div>
-                            </div>
-                            <div className="p-1">
-                              <div className="text-[10px] text-slate-400 dark:text-zinc-400 font-medium">R3 (ภายนอก)</div>
-                              <div className="text-xs font-bold font-mono text-indigo-900 dark:text-indigo-300 mt-0.5">
-                                {member.r3Count} งาน
-                              </div>
-                            </div>
-                            <div className="p-1">
-                              <div className="text-[10px] text-slate-400 dark:text-zinc-400 font-medium">กำไร PM (R7/8)</div>
-                              <div className="text-xs font-bold font-mono text-emerald-700 dark:text-emerald-400 mt-0.5 truncate">
-                                ฿{member.pmProfitShare.toLocaleString()}
-                              </div>
-                              {member.pmProfitShare === 0 && (member.pmPipelineShare || 0) > 0 && (
-                                <div className="text-[9px] text-indigo-600 dark:text-indigo-400 font-mono truncate">
-                                  กำลังทำ ฿{member.pmPipelineShare.toLocaleString()}
+                              {member.r04PipelineShare > 0 && (
+                                <div className="text-[9px] text-indigo-600 font-mono truncate">
+                                  +฿{member.r04PipelineShare.toLocaleString()}
                                 </div>
                               )}
                             </div>
                             <div className="p-1">
-                              <div className="text-[10px] text-slate-400 dark:text-zinc-400 font-medium">ความพึงพอใจ</div>
-                              <div className="text-xs font-bold font-mono text-amber-700 dark:text-amber-400 mt-0.5">
-                                {member.avgSat}%
+                              <div className="text-[10px] text-slate-400 dark:text-zinc-400 font-medium">R05 (CMU/RSP)</div>
+                              <div className="text-xs font-bold font-mono text-indigo-900 dark:text-indigo-300 mt-0.5 truncate">
+                                ฿{member.r05Share.toLocaleString()}
                               </div>
-                              <div className="text-[9px] font-mono opacity-80 text-slate-400 dark:text-zinc-500">
-                                ({member.evaluatedSatCount || 0} รีวิว)
+                              {member.r05PipelineShare > 0 && (
+                                <div className="text-[9px] text-indigo-600 font-mono truncate">
+                                  +฿{member.r05PipelineShare.toLocaleString()}
+                                </div>
+                              )}
+                            </div>
+                            <div className="p-1">
+                              <div className="text-[10px] text-slate-400 dark:text-zinc-400 font-medium">TR01 รายได้ PM</div>
+                              <div className="text-xs font-bold font-mono text-emerald-700 dark:text-emerald-400 mt-0.5 truncate">
+                                ฿{member.pmRevenueShare.toLocaleString()}
                               </div>
+                              {member.pmRevenuePipelineShare > 0 && (
+                                <div className="text-[9px] text-indigo-600 font-mono truncate">
+                                  กำลังทำ ฿{member.pmRevenuePipelineShare.toLocaleString()}
+                                </div>
+                              )}
+                            </div>
+                            <div className="p-1">
+                              <div className="text-[10px] text-slate-400 dark:text-zinc-400 font-medium">TR03 กำไร PM</div>
+                              <div className="text-xs font-bold font-mono text-amber-700 dark:text-amber-400 mt-0.5 truncate">
+                                ฿{member.pmProfitShare.toLocaleString()}
+                              </div>
+                              {member.pmPipelineShare > 0 && (
+                                <div className="text-[9px] text-indigo-600 font-mono truncate">
+                                  กำลังทำ ฿{member.pmPipelineShare.toLocaleString()}
+                                </div>
+                              )}
                             </div>
                           </div>
                         </div>
 
                         <div className="mt-2 pt-2 border-t border-surface-border/60 flex items-center justify-between text-[11px] text-muted-foreground group-hover:text-blue-700 dark:group-hover:text-blue-400 font-semibold">
-                          <span>ดูรายละเอียดงาน ({member.completedTasks} งานเสร็จ)</span>
+                          <span>ดูรายละเอียดงาน ({member.completedTasks} งานเสร็จ • ⭐ {member.avgSat}%)</span>
                           <ChevronRight size={14} className="group-hover:translate-x-0.5 transition-transform" />
                         </div>
                       </div>

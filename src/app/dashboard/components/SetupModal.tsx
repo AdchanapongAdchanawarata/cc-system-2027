@@ -29,6 +29,10 @@ import {
   fetchOKRSettingsFromSupabase,
   saveOKRSettingsToSupabase,
   findMemberResponsibility,
+  distributeEqualPercentages,
+  CANONICAL_KPIS,
+  CANONICAL_TR_DEFINITIONS,
+  CANONICAL_R_DEFINITIONS,
   OKRSettingsState, 
   DEFAULT_KRS, 
   DEFAULT_TIPS,
@@ -302,7 +306,7 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
       if (res.success) {
         setIsResponsibilityLocked(true);
         setCloudSyncTime(stateToSave.lastUpdated || new Date().toISOString());
-        setSaveOKRSuccess("✅ บันทึกเป้าหมาย KR/R และ TIP เรียบร้อยแล้ว (จำค่าถาวร)");
+        setSaveOKRSuccess("✅ บันทึกเป้าหมาย KPI • TR • R เรียบร้อยแล้ว (จำค่าถาวร)");
         setTimeout(() => setSaveOKRSuccess(null), 3500);
       } else {
         setSaveOKRSuccess("✅ บันทึกลงเครื่องเรียบร้อยแล้ว");
@@ -705,7 +709,7 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
               activeTab === "okr" ? "border-primary text-primary" : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
           >
-            <Target size={16} /> KR/R , TIP
+            <Target size={16} /> KPI • TR • R
           </button>
 
           <button 
@@ -1066,7 +1070,7 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
             </div>
           )}
 
-          {/* TAB 2: MANAGE KR/R , KPI/TIP */}
+          {/* TAB 2: MANAGE KPI • TR (TR01–TR03) • R (R01–R08) */}
           {activeTab === "okr" && (
             <div className="space-y-5 animate-in fade-in duration-150">
               
@@ -1076,10 +1080,10 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                   <div>
                     <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
                       <Target size={18} className="text-primary" />
-                      ระบบจัดการตัวชี้วัด KR/R , TIP
+                      ระบบจัดการเป้าหมายและตัวชี้วัด KPI • TR (TR01–TR03) • R (R01–R08)
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      กำหนดค่าเป้าหมายทีม, ผลลัพธ์ Reach/Engagement สะสม และโควตาความรับผิดชอบรายบุคคล
+                      กำหนดค่าเป้าหมายองค์กร (KPI 1, 2, 4, 5, 14), เป้าหมายทีม (TR01–TR03) และสัดส่วนความรับผิดชอบรายบุคคล (R01–R08)
                     </p>
                   </div>
 
@@ -1087,24 +1091,38 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                     <button
                       type="button"
                       onClick={() => {
-                        if (confirm("คุณต้องการคืนค่าเริ่มต้นมาตรฐานของ KR1-KR4 และ TIP1-TIP10 ใช่หรือไม่?")) {
+                        if (confirm("คุณต้องการคืนค่าเริ่มต้นมาตรฐานของ KPI • TR01–TR03 • R01–R08 และหารสัดส่วนความรับผิดชอบเท่ากันทุกคนใช่หรือไม่?")) {
+                          const ops = assignees.filter(a => a.role !== 'executive' && !(a.unit || '').includes('|executive'));
+                          const equalShares = distributeEqualPercentages(ops.length || 12);
+                          const newResp = ops.map((a, idx) => {
+                            const pct = equalShares[idx] ?? 0;
+                            const rResp: Record<string, number> = {};
+                            DEFAULT_KRS.flatMap(k => k.rMetrics).forEach(r => {
+                              rResp[r.code] = pct;
+                            });
+                            return {
+                              memberId: a.id,
+                              memberName: a.name,
+                              rResponsibilities: rResp,
+                              tipResponsibilities: {}
+                            };
+                          });
                           const resetState: OKRSettingsState = {
+                            schemaVersion: 3,
                             krs: DEFAULT_KRS,
-                            tips: DEFAULT_TIPS,
-                            memberResponsibilities: [],
+                            tips: [],
+                            memberResponsibilities: newResp,
                             manualMetrics: { r5Reach: 0, r6Engagement: 0 }
                           };
                           setOkrState(resetState);
-                          setManualR5Input("0");
-                          setManualR6Input("0");
                           saveStoredOKRSettings(resetState);
-                          setSaveOKRSuccess("คืนค่าเริ่มต้นมาตรฐานเรียบร้อยแล้ว");
+                          setSaveOKRSuccess("คืนค่าเริ่มต้นมาตรฐาน TR01–TR03 / R01–R08 เรียบร้อยแล้ว");
                           setTimeout(() => setSaveOKRSuccess(null), 3000);
                         }
                       }}
                       className="text-xs font-semibold px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center gap-1.5 transition-all"
                     >
-                      <RotateCcw size={13} /> คืนค่าเริ่มต้น
+                      <RotateCcw size={13} /> คืนค่าเริ่มต้นมาตรฐาน
                     </button>
 
                     <button
@@ -1119,7 +1137,6 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                   </div>
                 </div>
 
-
                 {saveOKRSuccess && (
                   <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 font-medium animate-in fade-in">
                     <CheckCircle2 size={15} className="text-emerald-600" />
@@ -1128,7 +1145,7 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                 )}
 
                 {/* Sub-Navigation Tabs */}
-                <div className="flex gap-2 p-1 bg-slate-100 rounded-xl w-fit">
+                <div className="flex flex-wrap gap-2 p-1 bg-slate-100 rounded-xl w-fit">
                   <button
                     type="button"
                     onClick={() => setOkrSubTab("krs")}
@@ -1138,19 +1155,7 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
-                    <span>🎯</span> 1. ตัวชี้วัด KR & R (KR1 - KR4)
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setOkrSubTab("tips")}
-                    className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 ${
-                      okrSubTab === "tips"
-                        ? "bg-white text-slate-900 shadow-2xs font-extrabold"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    <span>✨</span> 2. ตัวชี้วัด KPI & TIP (TIP1 - TIP10)
+                    <span>🎯</span> 1. ตารางเป้าหมายหลัก KPI • TR (TR01–TR03) • R (R01–R08)
                   </button>
 
                   <button
@@ -1162,7 +1167,7 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
-                    <span>👥</span> 3. กำหนด % ความรับผิดชอบรายบุคคล
+                    <span>👥</span> 2. กำหนด % ความรับผิดชอบรายบุคคล (R01–R08)
                   </button>
                 </div>
               </div>
@@ -1171,289 +1176,94 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
               <div className="bg-blue-50/80 border border-blue-200/80 p-3.5 rounded-2xl flex items-start gap-2.5 text-xs text-blue-900">
                 <Info size={16} className="text-blue-600 shrink-0 mt-0.5" />
                 <div>
-                  <span className="font-bold">ระบบปรับเป้าหมายอัตโนมัติตามขนาดทีม (Dynamic Target Scaling):</span>
+                  <span className="font-bold">หลักการคำนวณอัตโนมัติ (Single Source of Goal Integrity):</span>
                   <span className="text-blue-800 ml-1">
-                    สมาชิกผู้ปฏิบัติงานที่เปิดใช้งานอยู่ปัจจุบันมี <strong>{assignees.filter(a => a.role !== 'executive' && !(a.unit || '').includes('|executive')).length} คน</strong> จากเป้าหมายอ้างอิงเต็มทีม หากมีการลบสมาชิกออกจากระบบ ค่าเป้าหมายรวมของระบบจะลดลงตามสัดส่วนโดยอัตโนมัติ โดยไม่เพิ่มภาระเป้าหมายให้แก่สมาชิกคนอื่น
+                    ยอดสำเร็จจริง (Actual Achieved) นับเฉพาะใบงานที่สถานะ <strong>Completed (ส่งมอบสำเร็จ)</strong> เท่านั้น และแสดงใบงานที่กำลังดำเนินการควบคู่เป็นยอด <strong>Pipeline</strong> • สมาชิกผู้ปฏิบัติงานปัจจุบัน <strong>{assignees.filter(a => a.role !== 'executive' && !(a.unit || '').includes('|executive')).length} คน</strong>
                   </span>
                 </div>
               </div>
 
-              {/* SUBTAB 1: KR & R */}
+              {/* SUBTAB 1: KPI • TR01–TR03 • R01–R08 */}
               {okrSubTab === "krs" && (
                 <div className="space-y-5">
                   
-                  {/* Quarterly Recording System (บันทึกผลลัพธ์จริง R5 Reach & R6 Engagement สะสม) */}
-                  <div className="bg-gradient-to-br from-purple-50/90 via-pink-50/30 to-indigo-50/40 border border-purple-200/80 p-5 rounded-2xl shadow-sm space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-purple-100/80 pb-3">
-                      <div className="flex items-center gap-2.5">
-                        <span className="p-2.5 rounded-xl bg-purple-600 text-white shadow-2xs">
-                          <TrendingUp size={18} />
+                  {/* Official KPI • TR • R Master Structure Table */}
+                  <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                    <div className="px-5 py-3.5 bg-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Award size={16} className="text-amber-400" />
+                        <span className="text-xs sm:text-sm font-black tracking-wide">
+                          ตารางโครงสร้างความเชื่อมโยงเป้าหมายมาตรฐาน KPI ➔ TR (TR01–TR03) ➔ R (R01–R08)
                         </span>
-                        <div>
-                          <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                            บันทึกผลลัพธ์จริง R5 (Reach) และ R6 (Engagement) สะสมเป็นไตรมาส
-                            <span className="text-[10px] font-bold text-purple-700 bg-purple-100 border border-purple-200 px-2.5 py-0.5 rounded-full font-mono">
-                              ผูกกับ KR3 (฿1,000,000)
-                            </span>
-                          </h4>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            บันทึกผลลัพธ์สะสมตามไตรมาส ระบบคำนวณมูลค่าทางการเงิน และเปรียบเทียบการเติบโต QoQ % และ YoY % ให้อัตโนมัติ
-                          </p>
-                        </div>
                       </div>
+                      <span className="text-[11px] text-slate-300 font-mono">
+                        หน่วยวัดทั้งหมด: บาท (THB)
+                      </span>
                     </div>
 
-                    {/* Quarterly Entry Form */}
-                    <div className="bg-white p-4 rounded-xl border border-purple-100 shadow-2xs space-y-3">
-                      <div className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                        <Calendar size={14} className="text-purple-600" />
-                        <span>เพิ่มผลลัพธ์ไตรมาสใหม่:</span>
-                      </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left border-collapse">
+                        <thead className="bg-slate-100 text-slate-700 font-black border-b-2 border-slate-300">
+                          <tr>
+                            <th className="px-4 py-3 border-r border-slate-200 text-blue-700 min-w-[210px]">KPI</th>
+                            <th className="px-3 py-3 border-r border-slate-200 text-center text-emerald-700 w-20">TR</th>
+                            <th className="px-4 py-3 border-r border-slate-200 text-right text-emerald-700 w-32">เป้า TR (บาท)</th>
+                            <th className="px-4 py-3 border-r border-slate-200 text-emerald-800 min-w-[200px]">หัวข้อ TR</th>
+                            <th className="px-3 py-3 border-r border-slate-200 text-center text-orange-600 w-16">R</th>
+                            <th className="px-4 py-3 border-r border-slate-200 text-right text-orange-600 w-32">เป้า R (บาท)</th>
+                            <th className="px-4 py-3 text-orange-700 min-w-[240px]">หัวข้อ R</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {okrState.krs.map((tr) => {
+                            const trTotal = computeKRTargetFromR(tr);
+                            const rRows = tr.rMetrics || [];
+                            const kpiLines = tr.kpiLines && tr.kpiLines.length > 0
+                              ? tr.kpiLines
+                              : CANONICAL_TR_DEFINITIONS.find(d => d.code === tr.code)?.kpiLines || [];
 
-                      <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">ปี (พ.ศ. / ค.ศ.)</label>
-                          <input
-                            type="number"
-                            value={recordYear}
-                            onChange={(e) => setRecordYear(parseInt(e.target.value) || currentYear)}
-                            className="w-full text-xs font-mono font-bold text-slate-800 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:border-purple-500 focus:outline-none"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">ไตรมาส</label>
-                          <CustomSelect
-                            value={recordQuarter}
-                            onChange={(val) => setRecordQuarter(val as "Q1" | "Q2" | "Q3" | "Q4")}
-                            options={OKR_QUARTER_OPTIONS}
-                            triggerClassName="w-full text-left text-xs font-bold text-slate-800 border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white shadow-2xs hover:border-slate-300 transition-colors"
-                            dropdownClassName="w-48 shadow-xl border-slate-200 z-[100]"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                            R5: Reach จริงสะสม
-                          </label>
-                          <input
-                            type="number"
-                            min="0"
-                            placeholder="เช่น 1500000"
-                            value={recordReach}
-                            onChange={(e) => setRecordReach(e.target.value)}
-                            className="w-full text-xs font-mono font-bold text-purple-900 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:border-purple-500 focus:outline-none"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                            R6: Engagement สะสม
-                          </label>
-                          <input
-                            type="number"
-                            min="0"
-                            placeholder="เช่น 25000"
-                            value={recordEngagement}
-                            onChange={(e) => setRecordEngagement(e.target.value)}
-                            className="w-full text-xs font-mono font-bold text-pink-900 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:border-pink-500 focus:outline-none"
-                          />
-                        </div>
-
-                        <div className="col-span-2 sm:col-span-1">
-                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">หมายเหตุ (ถ้ามี)</label>
-                          <input
-                            type="text"
-                            placeholder="เช่น แคมเปญเปิดตัว"
-                            value={recordNote}
-                            onChange={(e) => setRecordNote(e.target.value)}
-                            className="w-full text-xs text-slate-800 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:border-purple-500 focus:outline-none"
-                          />
-                        </div>
-
-                        <div className="col-span-2 sm:col-span-1 flex items-end">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const rVal = parseFloat(recordReach.replace(/,/g, '')) || 0;
-                              const eVal = parseFloat(recordEngagement.replace(/,/g, '')) || 0;
-                              if (rVal === 0 && eVal === 0) {
-                                alert("กรุณาระบุค่า Reach หรือ Engagement อย่างน้อย 1 ค่า");
-                                return;
-                              }
-
-                              const targetR5 = okrState.krs.find(k => k.code === "KR3")?.rMetrics.find(r => r.code === "R5")?.targetValue || 6000000;
-                              const targetR6 = okrState.krs.find(k => k.code === "KR3")?.rMetrics.find(r => r.code === "R6")?.targetValue || 60000;
-
-                              const calc = computeReachEngagementValues(rVal, eVal, targetR5, targetR6);
-                              const existingRecords = okrState.quarterlyRecords || [];
-
-                              const newRec: QuarterlyRecord = {
-                                id: `${recordYear}-${recordQuarter}-${Date.now()}`,
-                                year: recordYear,
-                                quarter: recordQuarter,
-                                reach: rVal,
-                                engagement: eVal,
-                                reachValueBaht: calc.reachValueBaht,
-                                engagementValueBaht: calc.engagementValueBaht,
-                                totalValueBaht: calc.totalValueBaht,
-                                recordedAt: new Date().toISOString(),
-                                note: recordNote.trim() || undefined
-                              };
-
-                              // Replace if exists for same year + quarter, or append
-                              const filtered = existingRecords.filter(r => !(r.year === recordYear && r.quarter === recordQuarter));
-                              const updatedRecords = [...filtered, newRec].sort((a, b) => {
-                                if (a.year !== b.year) return a.year - b.year;
-                                return a.quarter.localeCompare(b.quarter);
-                              });
-
-                              const updatedState: OKRSettingsState = {
-                                ...okrState,
-                                quarterlyRecords: updatedRecords,
-                                manualMetrics: {
-                                  r5Reach: rVal,
-                                  r6Engagement: eVal
-                                }
-                              };
-
-                              setOkrState(updatedState);
-                              setManualR5Input(rVal.toString());
-                              setManualR6Input(eVal.toString());
-                              saveStoredOKRSettings(updatedState);
-                              setRecordReach("");
-                              setRecordEngagement("");
-                              setRecordNote("");
-                              setSaveOKRSuccess(`บันทึกผลลัพธ์สะสมไตรมาส ${recordQuarter}/${recordYear} เรียบร้อยแล้ว`);
-                              setTimeout(() => setSaveOKRSuccess(null), 3000);
-                            }}
-                            className="w-full text-xs font-bold py-1.5 px-3 rounded-lg bg-purple-600 hover:bg-purple-700 text-white flex items-center justify-center gap-1 shadow-xs transition-all"
-                          >
-                            <Save size={13} /> บันทึกไตรมาส
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Historical Quarterly Records Table */}
-                    {okrState.quarterlyRecords && okrState.quarterlyRecords.length > 0 && (
-                      <div className="bg-white rounded-xl border border-purple-100 shadow-2xs overflow-hidden">
-                        <div className="px-4 py-2.5 bg-purple-50/50 border-b border-purple-100 flex items-center justify-between text-xs font-bold text-slate-700">
-                          <span className="flex items-center gap-1.5">
-                            <History size={14} className="text-purple-600" />
-                            ประวัติผลลัพธ์และอัตราเติบโตแต่ละไตรมาส ({okrState.quarterlyRecords.length} รายการ)
-                          </span>
-                          <span className="text-[11px] text-slate-400 font-normal">
-                            *เทียบ QoQ (ไตรมาสก่อนหน้า) และ YoY (ไตรมาสเดียวกันปีที่แล้ว)
-                          </span>
-                        </div>
-
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-xs text-left">
-                            <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-100 uppercase text-[10px]">
-                              <tr>
-                                <th className="px-3.5 py-2.5">ไตรมาส</th>
-                                <th className="px-3.5 py-2.5 text-right">R5 (Reach)</th>
-                                <th className="px-3.5 py-2.5 text-center">เติบโต QoQ / YoY</th>
-                                <th className="px-3.5 py-2.5 text-right">R6 (Engagement)</th>
-                                <th className="px-3.5 py-2.5 text-center">เติบโต QoQ / YoY</th>
-                                <th className="px-3.5 py-2.5 text-right">มูลค่ารวม (KR3)</th>
-                                <th className="px-3.5 py-2.5">หมายเหตุ</th>
-                                <th className="px-3 py-2.5 text-center w-12">จัดการ</th>
+                            return rRows.map((r, rIdx) => (
+                              <tr key={`${tr.code}-${r.code}`} className="hover:bg-slate-50/70 transition-colors">
+                                {rIdx === 0 && (
+                                  <>
+                                    <td rowSpan={rRows.length} className="px-4 py-3 border-r border-slate-200 align-middle bg-slate-50/40 font-semibold text-slate-800 space-y-1">
+                                      {kpiLines.map((line, i) => (
+                                        <div key={i} className="text-[11.5px] leading-snug">{line}</div>
+                                      ))}
+                                    </td>
+                                    <td rowSpan={rRows.length} className="px-3 py-3 border-r border-slate-200 align-middle text-center font-mono font-black text-slate-900 bg-emerald-50/30">
+                                      {tr.code}
+                                    </td>
+                                    <td rowSpan={rRows.length} className="px-4 py-3 border-r border-slate-200 align-middle text-right font-mono font-black text-sm text-emerald-700 bg-emerald-50/30">
+                                      {trTotal.toLocaleString()}
+                                    </td>
+                                    <td rowSpan={rRows.length} className="px-4 py-3 border-r border-slate-200 align-middle font-bold text-slate-800 bg-emerald-50/20">
+                                      {tr.name}
+                                    </td>
+                                  </>
+                                )}
+                                <td className="px-3 py-2.5 border-r border-slate-200 text-center font-mono font-bold text-slate-800">
+                                  {r.code}
+                                </td>
+                                <td className="px-4 py-2.5 border-r border-slate-200 text-right font-mono font-bold text-slate-900">
+                                  {Number(r.targetValue || 0).toLocaleString()}
+                                </td>
+                                <td className="px-4 py-2.5 font-medium text-slate-800">
+                                  {r.name}
+                                </td>
                               </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                              {okrState.quarterlyRecords.map((qRec) => {
-                                const growth = calculateQuarterGrowth(qRec, okrState.quarterlyRecords || []);
-                                return (
-                                  <tr key={qRec.id} className="hover:bg-purple-50/30 transition-colors">
-                                    <td className="px-3.5 py-2.5 font-bold font-mono text-purple-900">
-                                      {qRec.quarter}/{qRec.year}
-                                    </td>
-                                    <td className="px-3.5 py-2.5 text-right font-mono font-bold text-slate-800">
-                                      {qRec.reach.toLocaleString()}
-                                      <div className="text-[10px] text-slate-400 font-normal">
-                                        ≈ ฿{qRec.reachValueBaht.toLocaleString()}
-                                      </div>
-                                    </td>
-                                    <td className="px-3.5 py-2.5 text-center font-mono text-[11px]">
-                                      <div className="flex items-center justify-center gap-1.5">
-                                        <span className={`inline-flex items-center font-bold ${
-                                          growth.qoqReachPercent === null ? 'text-slate-400' :
-                                          growth.qoqReachPercent >= 0 ? 'text-emerald-600' : 'text-rose-600'
-                                        }`}>
-                                          {growth.qoqReachPercent === null ? '-' : `${growth.qoqReachPercent >= 0 ? '+' : ''}${growth.qoqReachPercent}%`}
-                                        </span>
-                                        <span className="text-slate-300">/</span>
-                                        <span className={`inline-flex items-center ${
-                                          growth.yoyReachPercent === null ? 'text-slate-400' :
-                                          growth.yoyReachPercent >= 0 ? 'text-emerald-600' : 'text-rose-600'
-                                        }`}>
-                                          {growth.yoyReachPercent === null ? '-' : `${growth.yoyReachPercent >= 0 ? '+' : ''}${growth.yoyReachPercent}%`}
-                                        </span>
-                                      </div>
-                                    </td>
-                                    <td className="px-3.5 py-2.5 text-right font-mono font-bold text-slate-800">
-                                      {qRec.engagement.toLocaleString()}
-                                      <div className="text-[10px] text-slate-400 font-normal">
-                                        ≈ ฿{qRec.engagementValueBaht.toLocaleString()}
-                                      </div>
-                                    </td>
-                                    <td className="px-3.5 py-2.5 text-center font-mono text-[11px]">
-                                      <div className="flex items-center justify-center gap-1.5">
-                                        <span className={`inline-flex items-center font-bold ${
-                                          growth.qoqEngagePercent === null ? 'text-slate-400' :
-                                          growth.qoqEngagePercent >= 0 ? 'text-emerald-600' : 'text-rose-600'
-                                        }`}>
-                                          {growth.qoqEngagePercent === null ? '-' : `${growth.qoqEngagePercent >= 0 ? '+' : ''}${growth.qoqEngagePercent}%`}
-                                        </span>
-                                        <span className="text-slate-300">/</span>
-                                        <span className={`inline-flex items-center ${
-                                          growth.yoyEngagePercent === null ? 'text-slate-400' :
-                                          growth.yoyEngagePercent >= 0 ? 'text-emerald-600' : 'text-rose-600'
-                                        }`}>
-                                          {growth.yoyEngagePercent === null ? '-' : `${growth.yoyEngagePercent >= 0 ? '+' : ''}${growth.yoyEngagePercent}%`}
-                                        </span>
-                                      </div>
-                                    </td>
-                                    <td className="px-3.5 py-2.5 text-right font-mono font-black text-purple-700">
-                                      ฿{qRec.totalValueBaht.toLocaleString()}
-                                    </td>
-                                    <td className="px-3.5 py-2.5 text-slate-500 text-[11px]">
-                                      {qRec.note || "-"}
-                                    </td>
-                                    <td className="px-3 py-2.5 text-center">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (confirm(`คุณต้องการลบข้อมูลไตรมาส ${qRec.quarter}/${qRec.year} หรือไม่?`)) {
-                                            const filtered = (okrState.quarterlyRecords || []).filter(r => r.id !== qRec.id);
-                                            const updatedState = { ...okrState, quarterlyRecords: filtered };
-                                            setOkrState(updatedState);
-                                            saveStoredOKRSettings(updatedState);
-                                          }
-                                        }}
-                                        className="text-slate-400 hover:text-rose-600 p-1 rounded hover:bg-rose-50 transition-colors"
-                                        title="ลบรายการไตรมาสนี้"
-                                      >
-                                        <Trash2 size={13} />
-                                      </button>
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    )}
+                            ));
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
 
-                  {/* Add KR Action Bar */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
+                  {/* Save Action Bar */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
                     <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wide flex items-center gap-1.5">
                       <Target size={15} className="text-primary" />
-                      รายการเป้าหมาย KR และ R-Metrics ทั้งหมด ({okrState.krs.length} KRs)
+                      ปรับแต่งค่าเป้าหมายรายตัวชี้วัด ({okrState.krs.length} กลุ่มเป้าหมายหลัก TR01–TR03)
                     </h3>
                     <div className="flex items-center gap-2">
                       <button
@@ -1461,42 +1271,31 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                         disabled={isSavingOKR}
                         onClick={() => handleSaveAllOKRSettings()}
                         className="text-xs font-bold px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-all hover:scale-[1.02] disabled:opacity-50 cursor-pointer"
-                        title="บันทึกค่าเป้าหมาย KR และ R ทั้งหมดลงระบบถาวร"
+                        title="บันทึกค่าเป้าหมาย TR01–TR03 และ R01–R08 ลงฐานข้อมูลถาวร"
                       >
                         {isSavingOKR ? <RefreshCw size={13} className="animate-spin" /> : <Save size={13} />}
-                        <span>{isSavingOKR ? "กำลังบันทึก..." : "💾 บันทึกเป้าหมาย KR & R"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNewKRForm({
-                            code: `KR${okrState.krs.length + 1}`,
-                            name: "",
-                            unit: "งาน",
-                            isCurrency: false
-                          });
-                          setShowAddKRModal(true);
-                        }}
-                        className="text-xs font-bold px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white flex items-center gap-1.5 shadow-xs transition-all"
-                      >
-                        <Plus size={13} /> เพิ่ม KR ใหม่
+                        <span>{isSavingOKR ? "กำลังบันทึก..." : "💾 บันทึกเป้าหมาย KPI • TR • R"}</span>
                       </button>
                     </div>
                   </div>
 
-                  {/* KR Cards */}
+                  {/* Editable TR01 - TR03 Cards */}
                   <div className="space-y-4">
                     {okrState.krs.map((kr, krIndex) => {
                       const calculatedTarget = computeKRTargetFromR(kr);
+                      const kpiLines = kr.kpiLines && kr.kpiLines.length > 0
+                        ? kr.kpiLines
+                        : CANONICAL_TR_DEFINITIONS.find(d => d.code === kr.code)?.kpiLines || [];
+
                       return (
                         <div 
                           key={kr.code} 
                           className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"
                         >
-                          {/* KR Header */}
+                          {/* TR Header */}
                           <div className="px-5 py-3.5 bg-slate-50/80 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div className="flex items-center gap-2.5">
-                              <span className="px-2.5 py-1 rounded-xl bg-slate-900 text-white font-mono font-black text-xs">
+                            <div className="flex items-start sm:items-center gap-2.5">
+                              <span className="px-2.5 py-1 rounded-xl bg-slate-900 text-white font-mono font-black text-xs shrink-0 mt-0.5 sm:mt-0">
                                 {kr.code}
                               </span>
                               <div>
@@ -1510,83 +1309,41 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                                     setOkrState(updatedState);
                                     saveStoredOKRSettings(updatedState);
                                   }}
-                                  className="text-xs sm:text-sm font-bold text-slate-800 bg-transparent border-0 border-b border-transparent hover:border-slate-300 focus:border-primary px-1 py-0.5 rounded focus:bg-white focus:outline-none"
+                                  className="text-xs sm:text-sm font-bold text-slate-800 bg-transparent border-0 border-b border-transparent hover:border-slate-300 focus:border-primary px-1 py-0.5 rounded focus:bg-white focus:outline-none w-full sm:w-auto min-w-[260px]"
                                 />
-                                <div className="text-xs text-slate-500 mt-1 flex items-center gap-2.5 flex-wrap">
+                                <div className="text-xs text-slate-500 mt-1 flex items-center gap-2 flex-wrap">
                                   <span className="flex items-baseline gap-1.5 bg-emerald-50/80 border border-emerald-200/80 px-3 py-1 rounded-xl shadow-2xs">
-                                    <span className="text-slate-600 font-bold text-xs">เป้าหมายทีม:</span>
+                                    <span className="text-slate-600 font-bold text-xs">เป้า {kr.code}:</span>
                                     <strong className="text-emerald-700 font-mono text-base sm:text-lg font-black tracking-tight">
-                                      {kr.isCurrency ? `฿${calculatedTarget.toLocaleString()}` : `${calculatedTarget.toLocaleString()} ${kr.unit}`}
+                                      ฿{calculatedTarget.toLocaleString()}
                                     </strong>
                                   </span>
-                                  <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100/70 border border-emerald-200 px-2 py-0.5 rounded-lg flex items-center gap-1">
-                                    <span>🔗</span> ผูกกับค่า R (คำนวณอัตโนมัติ)
-                                  </span>
+                                  {kpiLines.map((kLine, idx) => (
+                                    <span key={idx} className="text-[10.5px] font-bold text-blue-800 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-lg">
+                                      {kLine}
+                                    </span>
+                                  ))}
                                 </div>
                               </div>
                             </div>
-
-                            <div className="flex items-center gap-2">
-                              {/* Add R Button */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const nextRNum = (kr.rMetrics.length > 0)
-                                    ? parseInt(kr.rMetrics[kr.rMetrics.length - 1].code.replace(/\D/g, '') || "0") + 1
-                                    : krIndex * 2 + 1;
-                                  setTargetKRForR(kr.code);
-                                  setNewRForm({
-                                    code: `R${nextRNum}`,
-                                    name: "",
-                                    targetValue: 100,
-                                    unit: kr.unit || "งาน",
-                                    isCurrency: !!kr.isCurrency,
-                                    isPercentage: false,
-                                    manualInput: false
-                                  });
-                                  setShowAddRModal(true);
-                                }}
-                                className="text-xs font-semibold px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex items-center gap-1 transition-all"
-                              >
-                                <Plus size={12} /> เพิ่ม R ย่อย
-                              </button>
-
-                              {/* Delete KR button if custom or confirmed */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (confirm(`คุณต้องการลบเป้าหมาย ${kr.code} และ R ย่อยทั้งหมดใช่หรือไม่?`)) {
-                                    const updated = okrState.krs.filter((_, i) => i !== krIndex);
-                                    const updatedState = { ...okrState, krs: updated };
-                                    setOkrState(updatedState);
-                                    saveStoredOKRSettings(updatedState);
-                                  }
-                                }}
-                                className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition-colors"
-                                title="ลบ KR นี้"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </div>
                           </div>
 
-                          {/* Nested R-Metrics Table without 'เกณฑ์เป้าหมาย' */}
+                          {/* Nested R01-R08 Table */}
                           <div className="overflow-x-auto">
                             <table className="w-full text-xs text-left">
-                              <thead className="bg-slate-50/50 text-slate-400 font-semibold border-b border-slate-100 uppercase text-[10px]">
+                              <thead className="bg-slate-50/50 text-slate-500 font-semibold border-b border-slate-100 uppercase text-[10px]">
                                 <tr>
-                                  <th className="px-4 py-2.5 w-16 text-center">รหัส</th>
-                                  <th className="px-4 py-2.5">ชื่อตัวชี้วัดย่อย (R-Metric)</th>
-                                  <th className="px-4 py-2.5 w-44 text-right">เป้าหมาย (Target)</th>
-                                  <th className="px-4 py-2.5 w-48 text-center">ประเภทการคำนวณ / สูตร</th>
-                                  <th className="px-3 py-2.5 w-12 text-center">จัดการ</th>
+                                  <th className="px-4 py-2.5 w-20 text-center">รหัส R</th>
+                                  <th className="px-4 py-2.5">หัวข้อตัวชี้วัดย่อย (R-Metric)</th>
+                                  <th className="px-4 py-2.5 w-48 text-right">เป้า R (บาท)</th>
+                                  <th className="px-4 py-2.5 w-64 text-center">แหล่งข้อมูลเชื่อมโยงจากใบงาน</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100">
                                 {kr.rMetrics.map((r, rIndex) => (
                                   <tr key={r.code} className="hover:bg-slate-50/60 transition-colors">
                                     <td className="px-4 py-3 text-center">
-                                      <span className="px-2 py-0.5 rounded-lg bg-blue-50 text-blue-700 font-mono font-bold text-[11px] border border-blue-200">
+                                      <span className="px-2.5 py-0.5 rounded-lg bg-orange-50 text-orange-700 font-mono font-bold text-[11px] border border-orange-200">
                                         {r.code}
                                       </span>
                                     </td>
@@ -1605,79 +1362,44 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                                       />
                                     </td>
                                     <td className="px-4 py-3 text-right">
-                                      <div className="flex items-center justify-end gap-1">
+                                      <div className="flex items-center justify-end gap-1.5">
+                                        <span className="text-slate-400 font-bold text-xs">฿</span>
                                         <input
                                           type="number"
-                                          step={r.isPercentage ? "0.1" : "1"}
+                                          step="10000"
                                           value={r.targetValue}
                                           onChange={(e) => {
                                             const val = parseFloat(e.target.value) || 0;
                                             const updated = [...okrState.krs];
                                             updated[krIndex].rMetrics[rIndex].targetValue = val;
+                                            updated[krIndex].baseTarget = computeKRTargetFromR(updated[krIndex]);
                                             const updatedState = { ...okrState, krs: updated };
                                             setOkrState(updatedState);
                                             saveStoredOKRSettings(updatedState);
                                           }}
-                                          className="w-28 px-2 py-1 text-xs font-mono font-bold text-slate-800 border border-slate-200 rounded-lg text-right focus:outline-none focus:border-primary"
+                                          className="w-32 px-2.5 py-1 text-xs font-mono font-bold text-slate-900 border border-slate-200 rounded-lg text-right focus:outline-none focus:border-primary"
                                         />
-                                        <span className="text-[10px] text-slate-400 min-w-[28px] text-left">{r.unit}</span>
+                                        <span className="text-[10px] text-slate-400">บาท</span>
                                       </div>
                                     </td>
                                     <td className="px-4 py-3 text-center">
-                                      <div className="flex flex-col items-center gap-1">
-                                        {/* Distinct calculation badge */}
-                                        {r.code === "R1" || r.code === "R3" ? (
-                                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
-                                            <span>⚡</span> นับจากงานจริง
-                                          </span>
-                                        ) : r.code === "R2" || r.code === "R4" || r.code === "R9" ? (
-                                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap">
-                                            <span>⭐</span> เฉลี่ยแบบประเมิน
-                                          </span>
-                                        ) : r.code === "R5" || r.code === "R6" ? (
-                                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 whitespace-nowrap">
-                                            <span>📊</span> บันทึกสะสมไตรมาส
-                                          </span>
-                                        ) : r.code === "R7" || r.code === "R8" ? (
-                                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">
-                                            <span>💰</span> กำไรโครงการ PM
-                                          </span>
-                                        ) : (
-                                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-slate-50 text-slate-700 border border-slate-200 whitespace-nowrap">
-                                            <span>⚙️</span> {r.manualInput ? "กรอกเอง" : "คำนวณอัตโนมัติ"}
-                                          </span>
-                                        )}
-
-                                        {/* Formula preview for R5 & R6 with dynamic rates */}
-                                        {r.code === "R5" && (
-                                          <span className="text-[10px] font-mono text-purple-700 bg-purple-50 px-2 py-0.5 rounded-lg border border-purple-200 whitespace-nowrap shadow-2xs">
-                                            สูตร: Reach × (700,000 ÷ {r.targetValue.toLocaleString()}) ≈ {(r.targetValue > 0 ? 700000 / r.targetValue : 0).toFixed(4)} ฿
-                                          </span>
-                                        )}
-                                        {r.code === "R6" && (
-                                          <span className="text-[10px] font-mono text-pink-700 bg-pink-50 px-2 py-0.5 rounded-lg border border-pink-200 whitespace-nowrap shadow-2xs">
-                                            สูตร: Engagement × (300,000 ÷ {r.targetValue.toLocaleString()}) = {(r.targetValue > 0 ? 300000 / r.targetValue : 0).toFixed(2)} ฿
-                                          </span>
-                                        )}
-                                      </div>
-                                    </td>
-                                    <td className="px-3 py-3 text-center">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (confirm(`คุณต้องการลบตัวชี้วัด ${r.code} ใช่หรือไม่?`)) {
-                                            const updated = [...okrState.krs];
-                                            updated[krIndex].rMetrics = updated[krIndex].rMetrics.filter((_, i) => i !== rIndex);
-                                            const updatedState = { ...okrState, krs: updated };
-                                            setOkrState(updatedState);
-                                            saveStoredOKRSettings(updatedState);
-                                          }
-                                        }}
-                                        className="text-slate-400 hover:text-rose-600 p-1 rounded hover:bg-rose-50 transition-colors"
-                                        title="ลบ R นี้"
-                                      >
-                                        <Trash2 size={13} />
-                                      </button>
+                                      {r.code === "R01" || r.code === "R02" || r.code === "R03" ? (
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+                                          <span>💰</span> รายรับโครงการ PM ({r.code === "R01" ? "ภาคเอกชน" : r.code === "R02" ? "ภาครัฐ" : "มช."})
+                                        </span>
+                                      ) : r.code === "R04" ? (
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-800 border border-blue-200 whitespace-nowrap">
+                                          <span>📉</span> Save Cost งานบริการภายใน STeP
+                                        </span>
+                                      ) : r.code === "R05" ? (
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 whitespace-nowrap">
+                                          <span>📉</span> Save Cost งานบริการ CMU &amp; RSP (รวม NMCO)
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
+                                          <span>🏆</span> กำไรสุทธิโครงการ PM ({r.code === "R06" ? "ภาคเอกชน" : r.code === "R07" ? "ภาครัฐ" : "มช."})
+                                        </span>
+                                      )}
                                     </td>
                                   </tr>
                                 ))}
@@ -1692,152 +1414,12 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                 </div>
               )}
 
-              {/* SUBTAB 2: KPI & TIP */}
-              {okrSubTab === "tips" && (
-                <div className="space-y-4">
-                  <div className="bg-amber-50/70 border border-amber-200/80 p-3.5 rounded-2xl text-xs text-amber-900 space-y-1">
-                    <div className="font-bold flex items-center gap-1.5">
-                      <span>✨</span> สูตรการคำนวณตัวชี้วัดเชิงยุทธศาสตร์ TIP:
-                    </div>
-                    <ul className="list-disc list-inside space-y-0.5 text-amber-800 text-[11px] ml-1">
-                      <li><strong>TIP1 (Total Value Creation):</strong> นำกำไร/มูลค่าของ R7 (ภาครัฐ) และ R8 (ภาคเอกชน) มารวมกัน</li>
-                      <li><strong>TIP2 (Industrial Income):</strong> ใช้ผลงานจริงจาก R8 (ภาคเอกชน) ค่าเดียว</li>
-                      <li><strong>TIP9 (Economic Impact):</strong> คำนวณจาก TIP1 × 5 เท่า Multiplier (มาตรฐานตัวคูณผลกระทบทางเศรษฐกิจของอุทยานฯ)</li>
-                      <li><strong>TIP10 (Satisfaction):</strong> ค่าเฉลี่ยคะแนนความพึงพอใจ 5 มิติของงานทั้งหมดที่ได้รับการประเมินแล้ว</li>
-                    </ul>
-                  </div>
-
-                  {/* Add TIP Button */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                      รายการตัวชี้วัดเชิงยุทธศาสตร์ ({okrState.tips.length} TIPs)
-                    </h4>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={isSavingOKR}
-                        onClick={() => handleSaveAllOKRSettings()}
-                        className="text-xs font-bold px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-all hover:scale-[1.02] disabled:opacity-50 cursor-pointer"
-                        title="บันทึกค่าเป้าหมาย TIP ทั้งหมดลงระบบถาวร"
-                      >
-                        {isSavingOKR ? <RefreshCw size={13} className="animate-spin" /> : <Save size={13} />}
-                        <span>{isSavingOKR ? "กำลังบันทึก..." : "💾 บันทึกเป้าหมาย TIP"}</span>
-                      </button>
-                      <button
-                      type="button"
-                      onClick={() => {
-                        setNewTIPForm({
-                          code: `TIP${okrState.tips.length + 1}`,
-                          name: "",
-                          description: "",
-                          baseTarget: 1000000,
-                          unit: "บาท",
-                          isCurrency: true,
-                          isPercentage: false
-                        });
-                        setShowAddTIPModal(true);
-                      }}
-                      className="text-xs font-bold px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1.5 shadow-xs transition-all"
-                    >
-                      <Plus size={13} /> เพิ่ม KPI/TIP ใหม่
-                    </button>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {okrState.tips.map((tip, idx) => (
-                      <div 
-                        key={tip.code}
-                        className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3 relative group"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="px-2.5 py-1 rounded-xl bg-amber-500 text-white font-mono font-black text-xs">
-                            {tip.code}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (confirm(`คุณต้องการลบตัวชี้วัด ${tip.code} ใช่หรือไม่?`)) {
-                                const updated = okrState.tips.filter((_, i) => i !== idx);
-                                const updatedState = { ...okrState, tips: updated };
-                                setOkrState(updatedState);
-                                saveStoredOKRSettings(updatedState);
-                              }
-                            }}
-                            className="text-slate-300 hover:text-rose-600 p-1 rounded hover:bg-rose-50 transition-colors"
-                            title="ลบ TIP นี้"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-
-                        <div>
-                          <input
-                            type="text"
-                            value={tip.name}
-                            onChange={(e) => {
-                              const updated = [...okrState.tips];
-                              updated[idx].name = e.target.value;
-                              const updatedState = { ...okrState, tips: updated };
-                              setOkrState(updatedState);
-                              saveStoredOKRSettings(updatedState);
-                            }}
-                            className="text-sm font-bold text-slate-800 w-full bg-transparent border-0 border-b border-transparent hover:border-slate-200 focus:border-amber-500 px-1 py-0.5 rounded focus:bg-white focus:outline-none"
-                          />
-                          <textarea
-                            value={tip.description}
-                            onChange={(e) => {
-                              const updated = [...okrState.tips];
-                              updated[idx].description = e.target.value;
-                              const updatedState = { ...okrState, tips: updated };
-                              setOkrState(updatedState);
-                              saveStoredOKRSettings(updatedState);
-                            }}
-                            rows={2}
-                            className="text-xs text-slate-500 mt-1 leading-relaxed w-full bg-transparent border-0 border-b border-transparent hover:border-slate-200 focus:border-amber-500 px-1 py-0.5 rounded focus:bg-white focus:outline-none resize-none"
-                          />
-                        </div>
-
-                        <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-                          <div className="text-xs text-slate-400 font-semibold">
-                            เป้าหมายทีม (Target):
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="number"
-                              step={tip.isPercentage ? "0.1" : "1000"}
-                              value={tip.baseTarget}
-                              onChange={(e) => {
-                                const val = parseFloat(e.target.value) || 0;
-                                const updated = [...okrState.tips];
-                                updated[idx].baseTarget = val;
-                                const updatedState = { ...okrState, tips: updated };
-                                setOkrState(updatedState);
-                                saveStoredOKRSettings(updatedState);
-                              }}
-                              className="w-32 px-3 py-1.5 text-xs font-mono font-bold text-slate-900 border border-slate-200 rounded-xl text-right focus:outline-none focus:border-amber-500"
-                            />
-                            <span className="text-xs text-slate-600 font-semibold">{tip.unit}</span>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* SUBTAB 3: MEMBER RESPONSIBILITY % (ครบทุก R และทุก TIP) */}
+              {/* SUBTAB 2: MEMBER RESPONSIBILITY % (R01 – R08) */}
               {okrSubTab === "responsibility" && (
                 <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden space-y-3 p-4 sm:p-5">
                   {(() => {
-                    // Extract all R metrics and all TIP metrics dynamically
                     const allRMetrics = okrState.krs.flatMap(kr => kr.rMetrics);
-                    const allTIPMetrics = okrState.tips;
                     const ops = assignees.filter(a => a.role !== 'executive' && !(a.unit || '').includes('|executive'));
-
-                    const isSatMetric = (code: string, unit?: string, isPercentage?: boolean) => {
-                      return isPercentage || unit === '%' || ['R2', 'R4', 'R9', 'TIP10'].includes(code);
-                    };
 
                     return (
                       <>
@@ -1846,10 +1428,10 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                             <div>
                               <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
                                 <Users size={16} className="text-primary" />
-                                กำหนด % สัดส่วนความรับผิดชอบค่า R และ TIP ของสมาชิกแต่ละคน (ครบทุกตัวชี้วัด)
+                                กำหนด % สัดส่วนความรับผิดชอบรายบุคคล R01 – R08 (เชื่อมโยง TR01–TR03)
                               </h4>
                               <p className="text-xs text-slate-500 mt-0.5">
-                                แสดงครบทุก R ({allRMetrics.map(r => r.code).join(", ")}) และทุก TIP ({allTIPMetrics.map(t => t.code).join(", ")}) พร้อมโควตาเป้าหมายที่คำนวณตามสัดส่วน % (เกณฑ์ความพึงพอใจเป็นมาตรฐานทุกคน ≥ 85%)
+                                แสดงครบทุกตัวชี้วัด ({allRMetrics.map(r => r.code).join(", ")}) ค่าเริ่มต้นหารเฉลี่ยเท่ากันทุกคนในทีมปฏิบัติการรวม 100% พอดี และปรับแต่งรายคนได้ตามต้องการ
                               </p>
                             </div>
 
@@ -1858,33 +1440,21 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                               disabled={isResponsibilityLocked}
                               onClick={() => {
                                 if (ops.length === 0) return;
-                                if (!confirm(`คุณต้องการจัดสรรสัดส่วนให้ทุกคนเท่ากัน (100% ÷ ${ops.length}) ใช่หรือไม่?\n⚠️ การกระทำนี้จะเขียนทับค่าสัดส่วนที่บันทึกไว้เดิมทั้งหมด`)) {
+                                if (!confirm(`คุณต้องการจัดสรรสัดส่วน R01–R08 ให้ทุกคนเท่ากัน (100% ÷ ${ops.length} คน = รวมครบ 100% พอดี) ใช่หรือไม่?\n⚠️ การกระทำนี้จะเขียนทับค่าสัดส่วนที่บันทึกไว้เดิมทั้งหมด`)) {
                                   return;
                                 }
-                                const equalPct = Math.round((100 / ops.length) * 10) / 10;
-                                
-                                const newResp = ops.map(a => {
+                                const equalShares = distributeEqualPercentages(ops.length);
+                                const newResp = ops.map((a, idx) => {
+                                  const pct = equalShares[idx] ?? 0;
                                   const rResp: Record<string, number> = {};
                                   allRMetrics.forEach(r => {
-                                    if (isSatMetric(r.code, r.unit, r.isPercentage)) {
-                                      rResp[r.code] = 100;
-                                    } else {
-                                      rResp[r.code] = equalPct;
-                                    }
-                                  });
-                                  const tipResp: Record<string, number> = {};
-                                  allTIPMetrics.forEach(t => {
-                                    if (isSatMetric(t.code, t.unit, t.isPercentage)) {
-                                      tipResp[t.code] = 100;
-                                    } else {
-                                      tipResp[t.code] = equalPct;
-                                    }
+                                    rResp[r.code] = pct;
                                   });
                                   return {
                                     memberId: a.id,
                                     memberName: a.name,
                                     rResponsibilities: rResp,
-                                    tipResponsibilities: tipResp
+                                    tipResponsibilities: {}
                                   };
                                 });
 
@@ -1989,7 +1559,7 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
 
                         {/* Responsive horizontal & vertical scrollable table */}
                         <div className="overflow-x-auto overflow-y-auto max-h-[calc(96vh-240px)] border border-slate-200 rounded-xl shadow-xs custom-scrollbar">
-                          <table className="min-w-[1500px] w-full text-xs text-left border-collapse">
+                          <table className="min-w-[1380px] w-full text-xs text-left border-collapse">
                             <thead className="bg-slate-50 text-slate-600 uppercase text-[10px] font-bold border-b border-slate-200 sticky top-0 z-20 shadow-xs">
                               <tr>
                                 <th className="px-4 py-3 min-w-[170px] sticky left-0 bg-slate-50 z-30 border-r border-slate-200 shadow-xs">
@@ -1999,90 +1569,39 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                                   สายงาน
                                 </th>
                                 
-                                {/* Dynamic R Columns */}
+                                {/* Dynamic R01-R08 Columns */}
                                 {allRMetrics.map(r => {
-                                  const isSat = isSatMetric(r.code, r.unit, r.isPercentage);
                                   const colSum = ops.reduce((sum, m) => {
                                     const resp = findMemberResponsibility(okrState.memberResponsibilities, m.id, m.name);
                                     const val = (typeof resp?.rResponsibilities?.[r.code] === 'number') ? resp.rResponsibilities[r.code] : 0;
                                     return sum + (typeof val === 'number' ? val : 0);
                                   }, 0);
-                                  const roundedColSum = Math.round(colSum * 10) / 10;
-                                  const diff = Math.round((100 - roundedColSum) * 10) / 10;
-                                  const isFull = Math.abs(diff) < 0.05;
+                                  const roundedColSum = Math.round(colSum * 100) / 100;
+                                  const diff = Math.round((100 - roundedColSum) * 100) / 100;
+                                  const isFull = Math.abs(diff) <= 0.15;
 
                                   return (
-                                    <th key={r.code} className="px-3 py-3 text-center min-w-[150px] bg-blue-50/50 border-l border-slate-200">
-                                      <div className="font-mono text-blue-700 font-bold text-xs">{r.code}</div>
-                                      <div className="text-[10px] text-slate-600 font-medium truncate max-w-[140px] mx-auto mt-0.5" title={r.name}>
+                                    <th key={r.code} className="px-3 py-3 text-center min-w-[155px] bg-blue-50/40 border-l border-slate-200">
+                                      <div className="flex items-center justify-center gap-1">
+                                        <span className="font-mono text-slate-900 font-black text-xs">{r.code}</span>
+                                        <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                          {r.trCode || r.krCode}
+                                        </span>
+                                      </div>
+                                      <div className="text-[10px] text-slate-600 font-medium truncate max-w-[145px] mx-auto mt-0.5" title={r.name}>
                                         {r.name}
                                       </div>
 
                                       {/* Target Highlight */}
                                       <div className="my-1">
-                                        <span className="text-xs sm:text-sm font-black text-emerald-700 bg-emerald-100/80 px-2.5 py-0.5 rounded-lg border border-emerald-300/80 inline-block shadow-2xs font-mono">
-                                          เป้า: {isSat ? `≥ ${r.targetValue.toLocaleString()}%` : r.isCurrency ? `฿${r.targetValue.toLocaleString()}` : `${r.targetValue.toLocaleString()} ${r.unit}`}
+                                        <span className="text-xs font-black text-emerald-700 bg-emerald-100/80 px-2.5 py-0.5 rounded-lg border border-emerald-300/80 inline-block shadow-2xs font-mono">
+                                          เป้า: ฿{r.targetValue.toLocaleString()}
                                         </span>
                                       </div>
 
                                       {/* 100% Allocation Status Indicator */}
                                       <div className="mt-1">
-                                        {isSat ? (
-                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200 shadow-2xs whitespace-nowrap">
-                                            <Users size={10} /> มาตรฐานทุกคน (≥85%)
-                                          </span>
-                                        ) : isFull ? (
-                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-2xs whitespace-nowrap">
-                                            <CheckCircle2 size={11} className="text-emerald-600" /> แบ่งครบ 100% ✅
-                                          </span>
-                                        ) : diff > 0 ? (
-                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs whitespace-nowrap">
-                                            <AlertCircle size={11} className="text-amber-600" /> ขาด {diff}% (รวม {roundedColSum}%)
-                                          </span>
-                                        ) : (
-                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-900 border border-rose-300 shadow-2xs whitespace-nowrap">
-                                            <AlertTriangle size={11} className="text-rose-600" /> เกิน {Math.abs(diff)}% (รวม {roundedColSum}%)
-                                          </span>
-                                        )}
-                                      </div>
-                                    </th>
-                                  );
-                                })}
-
-                                {/* Dynamic TIP Columns */}
-                                {allTIPMetrics.map(t => {
-                                  const isSat = isSatMetric(t.code, t.unit, t.isPercentage);
-                                  const colSum = ops.reduce((sum, m) => {
-                                    const resp = findMemberResponsibility(okrState.memberResponsibilities, m.id, m.name);
-                                    const val = (typeof resp?.tipResponsibilities?.[t.code] === 'number') ? resp.tipResponsibilities[t.code] : 0;
-                                    return sum + (typeof val === 'number' ? val : 0);
-                                  }, 0);
-
-                                  const roundedColSum = Math.round(colSum * 10) / 10;
-                                  const diff = Math.round((100 - roundedColSum) * 10) / 10;
-                                  const isFull = Math.abs(diff) < 0.05;
-
-                                  return (
-                                    <th key={t.code} className="px-3 py-3 text-center min-w-[150px] bg-amber-50/50 border-l border-slate-200">
-                                      <div className="font-mono text-amber-700 font-bold text-xs">{t.code}</div>
-                                      <div className="text-[10px] text-slate-600 font-medium truncate max-w-[140px] mx-auto mt-0.5" title={t.name}>
-                                        {t.name}
-                                      </div>
-
-                                      {/* Target Highlight */}
-                                      <div className="my-1">
-                                        <span className="text-xs sm:text-sm font-black text-amber-800 bg-amber-100/80 px-2.5 py-0.5 rounded-lg border border-amber-300/80 inline-block shadow-2xs font-mono">
-                                          เป้า: {isSat ? `≥ ${t.baseTarget.toLocaleString()}%` : t.isCurrency ? `฿${t.baseTarget.toLocaleString()}` : `${t.baseTarget.toLocaleString()} ${t.unit}`}
-                                        </span>
-                                      </div>
-
-                                      {/* 100% Allocation Status Indicator */}
-                                      <div className="mt-1">
-                                        {isSat ? (
-                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200 shadow-2xs whitespace-nowrap">
-                                            <Users size={10} /> มาตรฐานทุกคน (≥85%)
-                                          </span>
-                                        ) : isFull ? (
+                                        {isFull ? (
                                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-2xs whitespace-nowrap">
                                             <CheckCircle2 size={11} className="text-emerald-600" /> แบ่งครบ 100% ✅
                                           </span>
@@ -2130,26 +1649,6 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                                   setOkrState({ ...okrState, memberResponsibilities: curList });
                                 };
 
-                                const updateTIPPct = (metricCode: string, val: number) => {
-                                  const curList = okrState.memberResponsibilities ? [...okrState.memberResponsibilities] : [];
-                                  const existingIdx = curList.findIndex(r => r.memberId === m.id || (r.memberName || "").trim() === (m.name || "").trim());
-                                  if (existingIdx !== -1) {
-                                    curList[existingIdx].memberId = m.id;
-                                    curList[existingIdx].tipResponsibilities = {
-                                      ...curList[existingIdx].tipResponsibilities,
-                                      [metricCode]: val
-                                    };
-                                  } else {
-                                    curList.push({
-                                      memberId: m.id,
-                                      memberName: m.name,
-                                      rResponsibilities: {},
-                                      tipResponsibilities: { [metricCode]: val }
-                                    });
-                                  }
-                                  setOkrState({ ...okrState, memberResponsibilities: curList });
-                                };
-
                                 return (
                                   <tr key={m.id} className="hover:bg-slate-50/70 transition-colors">
                                     <td className="px-4 py-3 font-bold text-slate-800 sticky left-0 bg-white z-10 border-r border-slate-200 shadow-xs">
@@ -2161,22 +1660,8 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                                       </span>
                                     </td>
 
-                                    {/* R Metric Inputs */}
+                                    {/* R01-R08 Metric Inputs */}
                                     {allRMetrics.map(r => {
-                                      const isSat = isSatMetric(r.code, r.unit, r.isPercentage);
-                                      if (isSat) {
-                                        return (
-                                          <td key={r.code} className="px-2.5 py-3 text-center border-l border-slate-100 bg-blue-50/20">
-                                            <div className="inline-flex flex-col items-center justify-center">
-                                              <span className="px-2.5 py-1 rounded-lg bg-emerald-100/80 border border-emerald-300 text-emerald-800 font-bold text-xs font-mono shadow-2xs">
-                                                ≥ 85.0%
-                                              </span>
-                                              <span className="text-[9px] text-slate-400 mt-0.5 font-medium">มาตรฐานทุกคน</span>
-                                            </div>
-                                          </td>
-                                        );
-                                      }
-
                                       const pct = (typeof resp.rResponsibilities?.[r.code] === 'number') ? resp.rResponsibilities[r.code] : 0;
                                       const quota = Math.round((r.targetValue * pct) / 100);
 
@@ -2187,11 +1672,11 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                                               type="number"
                                               min="0"
                                               max="100"
-                                              step="0.1"
+                                              step="0.01"
                                               disabled={isResponsibilityLocked}
                                               value={pct}
                                               onChange={(e) => updateRPct(r.code, parseFloat(e.target.value) || 0)}
-                                              className={`w-14 px-1 py-0.5 text-xs font-mono font-bold text-center border rounded-lg transition-colors ${
+                                              className={`w-16 px-1 py-0.5 text-xs font-mono font-bold text-center border rounded-lg transition-colors ${
                                                 isResponsibilityLocked
                                                   ? "bg-slate-100/80 text-slate-600 border-slate-200 cursor-not-allowed"
                                                   : "border-blue-400 focus:border-blue-600 bg-white text-slate-900 shadow-2xs"
@@ -2200,57 +1685,11 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                                             <span className="text-[10px] text-slate-400">%</span>
                                           </div>
                                           <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                                            {r.isCurrency ? `฿${quota.toLocaleString()}` : `${quota.toLocaleString()} ${r.unit}`}
+                                            ฿{quota.toLocaleString()}
                                           </div>
                                         </td>
                                       );
                                     })}
-
-                                    {/* TIP Metric Inputs */}
-                                    {allTIPMetrics.map(t => {
-                                      const isSat = isSatMetric(t.code, t.unit, t.isPercentage);
-                                      if (isSat) {
-                                        return (
-                                          <td key={t.code} className="px-2.5 py-3 text-center border-l border-slate-100 bg-amber-50/20">
-                                            <div className="inline-flex flex-col items-center justify-center">
-                                              <span className="px-2.5 py-1 rounded-lg bg-emerald-100/80 border border-emerald-300 text-emerald-800 font-bold text-xs font-mono shadow-2xs">
-                                                ≥ 85.0%
-                                              </span>
-                                              <span className="text-[9px] text-slate-400 mt-0.5 font-medium">มาตรฐานทุกคน</span>
-                                            </div>
-                                          </td>
-                                        );
-                                      }
-
-                                      const pct = (typeof resp.tipResponsibilities?.[t.code] === 'number') ? resp.tipResponsibilities[t.code] : 0;
-                                      const quota = Math.round((t.baseTarget * pct) / 100);
-
-                                      return (
-                                        <td key={t.code} className="px-2.5 py-3 text-center border-l border-slate-100">
-                                          <div className="flex items-center justify-center gap-1">
-                                            <input
-                                              type="number"
-                                              min="0"
-                                              max="100"
-                                              step="0.1"
-                                              disabled={isResponsibilityLocked}
-                                              value={pct}
-                                              onChange={(e) => updateTIPPct(t.code, parseFloat(e.target.value) || 0)}
-                                              className={`w-14 px-1 py-0.5 text-xs font-mono font-bold text-center border rounded-lg transition-colors ${
-                                                isResponsibilityLocked
-                                                  ? "bg-slate-100/80 text-slate-600 border-slate-200 cursor-not-allowed"
-                                                  : "border-amber-400 focus:border-amber-600 bg-white text-slate-900 shadow-2xs"
-                                              }`}
-                                            />
-                                            <span className="text-[10px] text-slate-400">%</span>
-                                          </div>
-                                          <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                                            {t.isCurrency ? `฿${quota.toLocaleString()}` : `${quota.toLocaleString()} ${t.unit}`}
-                                          </div>
-                                        </td>
-                                      );
-                                    })}
-
                                   </tr>
                                 );
                               })}
@@ -2264,25 +1703,15 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                                   {ops.length} คน
                                 </th>
                                 {allRMetrics.map(r => {
-                                  const isSat = isSatMetric(r.code, r.unit, r.isPercentage);
-                                  if (isSat) {
-                                    return (
-                                      <th key={`foot-${r.code}`} className="px-2.5 py-2.5 text-center border-l border-slate-200 font-normal">
-                                        <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200 whitespace-nowrap">
-                                          มาตรฐานทุกคน
-                                        </span>
-                                      </th>
-                                    );
-                                  }
                                   const colSum = ops.reduce((sum, m) => {
-                                    const resp = okrState.memberResponsibilities?.find(res => res.memberId === m.id);
+                                    const resp = findMemberResponsibility(okrState.memberResponsibilities, m.id, m.name);
                                     const val = (typeof resp?.rResponsibilities?.[r.code] === 'number') ? resp.rResponsibilities[r.code] : 0;
                                     return sum + (typeof val === 'number' ? val : 0);
                                   }, 0);
-                                  const roundedColSum = Math.round(colSum * 10) / 10;
-                                  const isFull = Math.abs(roundedColSum - 100) < 0.05;
+                                  const roundedColSum = Math.round(colSum * 100) / 100;
+                                  const isFull = Math.abs(roundedColSum - 100) <= 0.15;
                                   const quotaSum = Math.round(ops.reduce((sum, m) => {
-                                    const resp = okrState.memberResponsibilities?.find(res => res.memberId === m.id);
+                                    const resp = findMemberResponsibility(okrState.memberResponsibilities, m.id, m.name);
                                     const val = (typeof resp?.rResponsibilities?.[r.code] === 'number') ? resp.rResponsibilities[r.code] : 0;
                                     return sum + Math.round((r.targetValue * val) / 100);
                                   }, 0));
@@ -2290,45 +1719,10 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                                   return (
                                     <th key={`foot-${r.code}`} className="px-2.5 py-2.5 text-center border-l border-slate-200 font-mono font-normal">
                                       <div className={`text-xs font-black ${isFull ? 'text-emerald-700' : roundedColSum < 100 ? 'text-amber-700' : 'text-rose-700'}`}>
-                                        {roundedColSum}% {isFull ? '✅' : roundedColSum < 100 ? '⚠️' : '❌'}
+                                        {isFull ? '100%' : `${roundedColSum}%`} {isFull ? '✅' : roundedColSum < 100 ? '⚠️' : '❌'}
                                       </div>
                                       <div className="text-[9px] text-slate-500 font-medium">
-                                        {r.isCurrency ? `฿${quotaSum.toLocaleString()}` : `${quotaSum.toLocaleString()} ${r.unit}`}
-                                      </div>
-                                    </th>
-                                  );
-                                })}
-                                {allTIPMetrics.map(t => {
-                                  const isSat = isSatMetric(t.code, t.unit, t.isPercentage);
-                                  if (isSat) {
-                                    return (
-                                      <th key={`foot-${t.code}`} className="px-2.5 py-2.5 text-center border-l border-slate-200 font-normal">
-                                        <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200 whitespace-nowrap">
-                                          มาตรฐานทุกคน
-                                        </span>
-                                      </th>
-                                    );
-                                  }
-                                  const colSum = ops.reduce((sum, m) => {
-                                    const resp = okrState.memberResponsibilities?.find(res => res.memberId === m.id);
-                                    const val = (typeof resp?.tipResponsibilities?.[t.code] === 'number') ? resp.tipResponsibilities[t.code] : 0;
-                                    return sum + (typeof val === 'number' ? val : 0);
-                                  }, 0);
-                                  const roundedColSum = Math.round(colSum * 10) / 10;
-                                  const isFull = Math.abs(roundedColSum - 100) < 0.05;
-                                  const quotaSum = Math.round(ops.reduce((sum, m) => {
-                                    const resp = okrState.memberResponsibilities?.find(res => res.memberId === m.id);
-                                    const val = (typeof resp?.tipResponsibilities?.[t.code] === 'number') ? resp.tipResponsibilities[t.code] : 0;
-                                    return sum + Math.round((t.baseTarget * val) / 100);
-                                  }, 0));
-
-                                  return (
-                                    <th key={`foot-${t.code}`} className="px-2.5 py-2.5 text-center border-l border-slate-200 font-mono font-normal">
-                                      <div className={`text-xs font-black ${isFull ? 'text-amber-800' : roundedColSum < 100 ? 'text-amber-700' : 'text-rose-700'}`}>
-                                        {roundedColSum}% {isFull ? '✅' : roundedColSum < 100 ? '⚠️' : '❌'}
-                                      </div>
-                                      <div className="text-[9px] text-slate-500 font-medium">
-                                        {t.isCurrency ? `฿${quotaSum.toLocaleString()}` : `${quotaSum.toLocaleString()} ${t.unit}`}
+                                        ฿{quotaSum.toLocaleString()}
                                       </div>
                                     </th>
                                   );

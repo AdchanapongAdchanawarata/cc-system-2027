@@ -8,8 +8,9 @@
  * 4. Canonical Assignee UUID Registry & Anti-Deletion Protection (Prevents orphaned tasks and UUID drift)
  */
 
-import { isCcPmProject, isR3Task } from "./okrSettings";
+import { isCcPmProject, ALL_CANONICAL_R_CODES } from "./okrSettings";
 import { getStandardPriceForTask, shouldInternalTaskSkipEmail, isQuotationTask } from "./pricing";
+import { resolveTaskGoalMapping } from "@/config/goalFrameworkConfig";
 
 export interface CanonicalAssigneeEntry {
   id: string;
@@ -103,9 +104,9 @@ export interface BriefIntegrityOutput {
 
 /**
  * Enforces all Ironclad Data Integrity Rules on a brief payload before writing to Supabase:
- * - Rule #2 & #3: Separates Save Cost (general tasks) from Revenue/Cost/Profit (exclusively CC PM projects)
- * - Rule #6: Enforces NMCO -> RSP -> KR2 (R3, R4) and CMU/RSP -> KR2 (R3, R4) vs. STeP Internal -> KR1 (R1, R2)
- * - Rule #3 (PM): Appends KR4 + R7/R8 + R9 to PM projects
+ * - Separates Save Cost (TR02: R04/R05 for general tasks) from Revenue (TR01: R01–R03) & Profit (TR03: R06–R08) exclusively for CC PM projects
+ * - Enforces NMCO -> RSP -> TR02 (R05) and CMU/RSP -> TR02 (R05) vs. STeP Internal -> TR02 (R04)
+ * - Enforces PM Projects -> TR01 + TR03 (Private: R01+R06 | Government: R02+R07 | CMU: R03+R08)
  * - Assistant Rule: Strips 0% ghost assistants
  */
 export function enforceCanonicalBriefIntegrity(input: BriefIntegrityInput): BriefIntegrityOutput {
@@ -133,12 +134,12 @@ export function enforceCanonicalBriefIntegrity(input: BriefIntegrityInput): Brie
     rawDetails.organization = "STeP";
   }
 
-  // 3. Determine R3 (External CMU/RSP/NMCO) vs R1 (Internal STeP)
-  // Build a probe object without stale okr_links so organization/team changes take effect cleanly
-  const orgCheckProbe = {
+  // 3. Resolve canonical KPI / TR / R mapping from goalFrameworkConfig
+  const mapping = resolveTaskGoalMapping({
     unit,
     project_name: projectName,
     decision_maker: decisionMaker,
+    okr_links: [],
     details: {
       ...rawDetails,
       selected_okr: undefined,
@@ -146,45 +147,18 @@ export function enforceCanonicalBriefIntegrity(input: BriefIntegrityInput): Brie
       r_metrics: undefined,
       okr_links: undefined,
     },
-    okr_links: [],
-  };
-  const isExternalR3 = isR3Task(orgCheckProbe);
-
-  // 4. Determine if this task is a CC PM Project (Ironclad Rule #3)
-  const isPM = isCcPmProject({
-    unit,
-    project_name: projectName,
-    details: rawDetails,
   });
 
-  // 5. Build canonical OKR & R tags
-  const primaryKr = isExternalR3 ? "KR2" : "KR1";
-  const baseRMetrics = isExternalR3 ? ["R3", "R4"] : ["R1", "R2"];
+  rawDetails.selected_okr = mapping.primaryTr;
+  rawDetails.okr_kr = mapping.primaryTr;
+  rawDetails.r_metrics = mapping.rCodes;
 
-  // Preserve optional R5/R6 if explicitly linked
-  const existingR: string[] = Array.isArray(rawDetails.r_metrics) ? rawDetails.r_metrics : [];
-  const extraCommR = existingR.filter((r) => r === "R5" || r === "R6");
-
-  const finalRMetrics = Array.from(new Set([...baseRMetrics, ...extraCommR]));
-  const finalOkrLinks = Array.from(new Set([primaryKr, ...finalRMetrics]));
-
-  if (isPM) {
-    const pmProfitR = rawDetails.client_sector === "private" ? "R8" : "R7";
-    if (!finalRMetrics.includes(pmProfitR)) finalRMetrics.push(pmProfitR);
-    if (!finalRMetrics.includes("R9")) finalRMetrics.push("R9");
-    if (!finalOkrLinks.includes("KR4")) finalOkrLinks.push("KR4");
-    if (!finalOkrLinks.includes(pmProfitR)) finalOkrLinks.push(pmProfitR);
-    if (!finalOkrLinks.includes("R9")) finalOkrLinks.push("R9");
-  }
-
-  rawDetails.selected_okr = primaryKr;
-  rawDetails.okr_kr = primaryKr;
-  rawDetails.r_metrics = finalRMetrics;
-
-  // 6. Enforce strict financial field separation (Save Cost vs. PM Revenue/Cost/Profit)
+  // 4. Enforce strict financial field separation (TR02 Save Cost vs. TR01 Revenue & TR03 Profit)
+  const isPM = mapping.isPmProject;
   const category = rawDetails.category || rawDetails.type || rawDetails.service || "";
   if (isPM) {
     rawDetails.is_pm_project = true;
+    rawDetails.client_sector = mapping.pmSector || rawDetails.client_sector || "government";
     const rev = Math.max(0, Number(rawDetails.revenue) || 0);
     const cost = Math.max(0, Number(rawDetails.cost) || 0);
     const profit =
@@ -223,7 +197,7 @@ export function enforceCanonicalBriefIntegrity(input: BriefIntegrityInput): Brie
 
   return {
     decision_maker: decisionMaker,
-    okr_links: finalOkrLinks,
+    okr_links: mapping.okrLinks,
     details: rawDetails,
   };
 }
@@ -258,18 +232,26 @@ export async function runAutomatedDatabaseIntegrityHeal(
       const isPM = isCcPmProject(b);
       const hasGhostAst = Array.isArray(d.assistants) && d.assistants.some((a: any) => !a?.assignee_id || Number(a?.percentage) <= 0);
       const hasStrayPmFields = !isPM && ("revenue" in d || "cost" in d || "profit" in d);
-      const missingOkr = !d.selected_okr || !d.okr_kr || !Array.isArray(d.r_metrics) || d.r_metrics.length === 0 || !Array.isArray(b.okr_links) || b.okr_links.length === 0;
+      const hasLegacyOkrTags =
+        !d.selected_okr ||
+        !String(d.selected_okr).startsWith("TR0") ||
+        !Array.isArray(d.r_metrics) ||
+        d.r_metrics.length === 0 ||
+        !String(d.r_metrics[0]).startsWith("R0") ||
+        !Array.isArray(b.okr_links) ||
+        b.okr_links.length === 0 ||
+        !b.okr_links.some((l: string) => String(l).startsWith("TR0"));
 
-      // Also check if NMCO task was misclassified as KR1
+      // Also check if NMCO task was misclassified (must be R05 under TR02)
       const isNmco =
         (b.decision_maker || "").toUpperCase().includes("NMCO") ||
         (d.team || "").toUpperCase().includes("NMCO") ||
         (d.organization || "").toUpperCase().includes("NMCO");
-      const misclassifiedNmco = isNmco && (d.selected_okr !== "KR2" || !Array.isArray(b.okr_links) || !b.okr_links.includes("KR2"));
+      const misclassifiedNmco = isNmco && !isPM && (!Array.isArray(b.okr_links) || !b.okr_links.includes("R05"));
 
       const hasQtTaskCode = (d.task_code || "").toString().startsWith("QT");
 
-      if (hasGhostAst || hasStrayPmFields || missingOkr || misclassifiedNmco || hasQtTaskCode) {
+      if (hasGhostAst || hasStrayPmFields || hasLegacyOkrTags || misclassifiedNmco || hasQtTaskCode) {
         const cleanedDetails = {
           ...d,
           ...(hasQtTaskCode ? { task_code: d.task_code.replace(/^QT/, "IT") } : {}),
@@ -415,7 +397,7 @@ export function appendTaskRevisionSnapshot(
     assignee_id: previousBrief.assignee_id || null,
     deadline: previousBrief.deadline || null,
     decision_maker: previousBrief.decision_maker || prevDetails.team || "CC",
-    okr_links: Array.isArray(previousBrief.okr_links) ? [...previousBrief.okr_links] : ["KR1", "R1", "R2"],
+    okr_links: Array.isArray(previousBrief.okr_links) ? [...previousBrief.okr_links] : ["TR02", "R04", "KPI5"],
     category: prevDetails.category,
     organization: prevDetails.organization,
     team: prevDetails.team,
@@ -583,17 +565,22 @@ export function computeSystemIntegrityReport(
     return !d.is_deleted && !d.is_permanently_deleted && !d.is_test;
   });
 
-  // 1. OKR Tagging Check
+  // 1. TR & R Tagging Check
   const missingOkrTasks = validBriefs.filter((b) => {
     const d = b.details || {};
-    return !d.selected_okr || !d.okr_kr || !Array.isArray(d.r_metrics) || d.r_metrics.length === 0;
+    return (
+      !d.selected_okr ||
+      !String(d.selected_okr).startsWith("TR0") ||
+      !Array.isArray(d.r_metrics) ||
+      d.r_metrics.length === 0
+    );
   });
 
   // 2. Financial Separation Check
   const financialAnomalies = validBriefs.filter((b) => {
     const d = b.details || {};
     const isPM = isCcPmProject(b);
-    if (!isPM && ((Number(d.revenue) || 0) > 0 || (Number(d.profit) || 0) > 0)) return true;
+    if (!isPM && ((Number(d.revenue) || 0) > 0 || (Number(d.profit) || 0) > 0) && !isQuotationTask(b)) return true;
     return false;
   });
 
@@ -606,12 +593,13 @@ export function computeSystemIntegrityReport(
     return hasZero || totalPct > 100;
   });
 
-  // 4. Member UUID & Quota Check
+  // 4. Member UUID & Quota Check (R01–R08 sums = 100%)
   const respList = okrSettings?.memberResponsibilities || [];
-  const r1Sum = respList.reduce((s: number, m: any) => s + (Number(m?.rResponsibilities?.R1) || 0), 0);
-  const r3Sum = respList.reduce((s: number, m: any) => s + (Number(m?.rResponsibilities?.R3) || 0), 0);
-  const r7Sum = respList.reduce((s: number, m: any) => s + (Number(m?.rResponsibilities?.R7) || 0), 0);
-  const memberQuotaOk = respList.length >= 12 && r1Sum === 100 && r3Sum === 100 && r7Sum === 100;
+  const rSumsOk = ALL_CANONICAL_R_CODES.every((rCode) => {
+    const sum = respList.reduce((s: number, m: any) => s + (Number(m?.rResponsibilities?.[rCode]) || 0), 0);
+    return Math.abs(100 - sum) <= 0.5;
+  });
+  const memberQuotaOk = respList.length >= 10 && rSumsOk;
 
   // 5. SLA & Survey Counts
   const completedTasks = validBriefs.filter((b) => b.status === "completed");
@@ -632,38 +620,23 @@ export function computeSystemIntegrityReport(
     }
   });
 
-  // 6. R5/R6 Freshness Check (Remind in last 7 days of month or if > 14 days stale)
-  const now = new Date();
-  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  const isEndOfMonthWindow = now.getDate() >= daysInMonth - 6;
-  const records = Array.isArray(okrSettings?.quarterlyRecords) ? okrSettings.quarterlyRecords : [];
-  let r5R6DaysSinceUpdate: number | null = null;
-  if (records.length > 0) {
-    const latestRec = records[records.length - 1];
-    if (latestRec?.updatedAt) {
-      const diff = Math.floor((now.getTime() - new Date(latestRec.updatedAt).getTime()) / (1000 * 60 * 60 * 24));
-      if (!isNaN(diff)) r5R6DaysSinceUpdate = diff;
-    }
-  }
-  const needsR5R6Update =
-    records.length === 0 ||
-    (isEndOfMonthWindow && (r5R6DaysSinceUpdate === null || r5R6DaysSinceUpdate > 7)) ||
-    (r5R6DaysSinceUpdate !== null && r5R6DaysSinceUpdate > 21);
+  const needsR5R6Update = false;
+  const r5R6DaysSinceUpdate: number | null = null;
 
   const checks: SystemHealthCheckItem[] = [
     {
       id: "okr_tags",
-      title: "การเชื่อมโยง Task ↔ KR1/KR2/KR4 & R1–R9",
+      title: "การเชื่อมโยง Task ↔ KPI • TR01–TR03 • R01–R08",
       passed: missingOkrTasks.length === 0,
       statusText: missingOkrTasks.length === 0 ? `สมบูรณ์ 100% (${validBriefs.length} งาน)` : `รอซ่อมแซม ${missingOkrTasks.length} งาน`,
-      detailText: "ตรวจสอบการผูกแท็ก OKR, กฎเหล็ก NMCO = RSP (KR2/R3/R4) และโครงการ PM (KR4)",
+      detailText: "ตรวจสอบการผูกแท็ก TR01 (รายได้), TR02 (ลดรายจ่าย STeP/CMU/RSP) และ TR03 (กำไร)",
     },
     {
       id: "financial_sep",
-      title: "การแยกฟิลด์ Save Cost vs. รายได้/กำไร PM",
+      title: "การแยกฟิลด์ Save Cost (TR02) vs. รายได้/กำไร (TR01/TR03)",
       passed: financialAnomalies.length === 0,
       statusText: financialAnomalies.length === 0 ? "แยกเด็ดขาด 100%" : `พบข้อมูลปะปน ${financialAnomalies.length} งาน`,
-      detailText: "งานบริการทั่วไปคิดเฉพาะ Save Cost ส่วน Revenue/Profit สงวนไว้เฉพาะงาน PM โครงการของ CC",
+      detailText: "งานบริการทั่วไปคิดเฉพาะ Save Cost (R04/R05) ส่วน Revenue (R01–R03) และ Profit (R06–R08) เฉพาะงาน PM",
     },
     {
       id: "assistant_guard",
@@ -674,14 +647,14 @@ export function computeSystemIntegrityReport(
     },
     {
       id: "member_quota",
-      title: "ทะเบียน UUID สมาชิก 12 คน & สัดส่วน KR/R รายบุคคล",
+      title: "ทะเบียนสมาชิกปฏิบัติการ & สัดส่วน R01–R08 รายบุคคล",
       passed: memberQuotaOk,
-      statusText: memberQuotaOk ? `ครบ 12 คน (R1=${r1Sum}%, R3=${r3Sum}%, R7=${r7Sum}%)` : "กรุณาตรวจสอบสัดส่วนสมาชิก",
-      detailText: "ล็อก UUID มาตรฐานตรงกับตาราง assignees และตรวจผลรวมสัดส่วนความรับผิดชอบครบ 100%",
+      statusText: memberQuotaOk ? `ครบ ${respList.length} คน (R01–R08 แบ่งครบ 100%)` : "กรุณาตรวจสอบสัดส่วนสมาชิก",
+      detailText: "ล็อก UUID มาตรฐานตรงกับตาราง assignees และตรวจผลรวมสัดส่วน R01–R08 ครบ 100%",
     },
     {
       id: "survey_tracking",
-      title: "การติดตามผลประเมินความพึงพอใจ (R2 • R4 • R9 • TIP10)",
+      title: "การติดตามผลประเมินความพึงพอใจคุณภาพบริการ",
       passed: true,
       statusText: `ประเมินแล้ว ${evaluatedTasks.length}/${completedTasks.length} งาน (รอตามผล ${pendingSurveyCount} งาน)`,
       detailText: "แสดงจำนวนงานที่ส่งแบบประเมินจริงควบคู่กับ % ความพึงพอใจเสมอตามกฎเหล็กข้อที่ 4",

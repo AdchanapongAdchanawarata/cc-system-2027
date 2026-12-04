@@ -907,30 +907,21 @@ ${targetUrl}
           ? `(ส่งมอบเสร็จสิ้น ${completedPmCount} โครงการ)`
           : '';
 
-        const okrSummary = computeRealtimeMetrics(allValidBriefs, okrConfig, 10, 10);
+        const teamHeadcount = 12;
+        const okrSummary = computeRealtimeMetrics(allValidBriefs, okrConfig, teamHeadcount, teamHeadcount);
         const rMap: Record<string, any> = {};
-        (okrSummary.krs || []).forEach((k: any) => {
+        (okrSummary.trs || okrSummary.krs || []).forEach((k: any) => {
           (k.rResults || []).forEach((r: any) => {
             rMap[r.code] = r;
           });
         });
 
-        const targetR1 = rMap['R1']?.target || 1200;
-        const targetR2 = rMap['R2']?.target || 85;
-        const targetR3 = rMap['R3']?.target || 350;
-        const targetR4 = rMap['R4']?.target || 85;
-        const actualR5 = rMap['R5']?.actual || 0;
-        const targetR5 = rMap['R5']?.target || 6000000;
-        const actualR6 = rMap['R6']?.actual || 0;
-        const targetR6 = rMap['R6']?.target || 60000;
-        const targetR7 = rMap['R7']?.target || 3000000;
-        const targetR8 = rMap['R8']?.target || 1000000;
-        const targetR9 = rMap['R9']?.target || 85;
-        const totalKR4Target = targetR7 + targetR8;
+        const tr01Target = okrSummary.trs.find((t: any) => t.kr.code === 'TR01')?.activeTarget || 10500000;
+        const tr02Target = okrSummary.trs.find((t: any) => t.kr.code === 'TR02')?.activeTarget || 5000000;
+        const tr03Target = okrSummary.trs.find((t: any) => t.kr.code === 'TR03')?.activeTarget || 500000;
 
         const totalTasksCount = allValidBriefs.length;
         const activeTasksCount = activeBriefs.length;
-        const teamHeadcount = 12;
 
         const roundLabel = 'รอบ 16:30 น. (บ่าย 4 โมงครึ่ง • สรุปสิ้นสัปดาห์)';
         let lineMsg = `📊 [CC TEAM • รายงานสรุปผลการดำเนินงานประจำสัปดาห์]\n`;
@@ -942,8 +933,8 @@ ${targetUrl}
         lineMsg += `• ⚙️ **งานที่อยู่ระหว่างดำเนินการ (In Progress):** ${inProgressTasks.length} งาน\n`;
         lineMsg += `• 📋 **งานในคิวรอเริ่ม (To-Do List):** ${todoTasks.length} งาน\n`;
         lineMsg += `• 📥 **งานรอมอบหมายผู้รับผิดชอบ (Unassigned):** ${unassignedTasks.length} งาน\n`;
-        const satAvgStr = okrSummary.totalEvaluatedBriefs > 0 ? `เฉลี่ย ${okrSummary.averageSatisfactionRate}%` : 'ยังไม่มีการประเมินจริง (0%)';
-        lineMsg += `• 🌟 **งานที่ได้รับการประเมินความพึงพอใจแล้ว:** ${evaluatedBriefs.length} งาน (${satAvgStr})\n\n`;
+        const satAvgStr = okrSummary.totalEvaluatedBriefs > 0 ? `${okrSummary.averageSatisfactionRate}% (ประเมินแล้ว ${evaluatedBriefs.length} งาน • เป้าหมาย ≥ 85%)` : 'ยังไม่มีการประเมินจริง (0%)';
+        lineMsg += `• 🌟 **ผลประเมินความพึงพอใจคุณภาพบริการ:** ${satAvgStr}\n\n`;
 
         if (completedThisWeek.length > 0) {
           lineMsg += `📌 **ไฮไลต์งานส่งมอบสำเร็จสัปดาห์นี้ (${completedThisWeek.length} งาน):**\n`;
@@ -983,47 +974,29 @@ ${targetUrl}
         lineMsg += `• ⚡ **ความเร็วส่งมอบเฉลี่ย:** ${avgTurnaroundDays} วัน/งาน | ส่งมอบตรงเวลา ${teamOnTimeRate}%\n`;
         lineMsg += `• 🛡️ **ดัชนีงานหลังบ้านและการมีส่วนร่วม (BOH):** ${avgBohScore} / 100 คะแนน\n\n`;
 
-        lineMsg += `💼 **โครงการที่มีเงินเข้าของ CC (PM โครงการ):**\n`;
+        lineMsg += `💼 **โครงการบริหารจัดการสร้างรายได้ของ CC (PM Projects):**\n`;
         lineMsg += `• โครงการบริหารจัดการ: ${pmProjects.length} โครงการ ${pmStatusText}\n`;
         lineMsg += `• รายรับรวม: ฿${totalPmRevenue.toLocaleString()} บาท | ต้นทุนรวม: ฿${totalPmCost.toLocaleString()} บาท\n`;
-        lineMsg += `• 📈 **กำไรโครงการรวม (PM Profit):** ฿${totalPmProfit.toLocaleString()} บาท (Margin ${pmMarginPct}% • ${activePmCount > 0 ? 'รอรับรู้เมื่อส่งมอบเสร็จสิ้น' : 'รับรู้ตามโครงการที่ส่งมอบ'})\n\n`;
+        lineMsg += `• 📈 **กำไรโครงการรวม (PM Profit):** ฿${totalPmProfit.toLocaleString()} บาท (Margin ${pmMarginPct}% • ${activePmCount > 0 ? 'รับรู้จริงเมื่อส่งมอบสำเร็จ และแสดงส่วนที่ทำอยู่เป็น Pipeline' : 'รับรู้ตามโครงการที่ส่งมอบ'})\n\n`;
 
-        lineMsg += `🎯 **รายละเอียดตัวชี้วัดความสำเร็จ OKR & R รายตัว (Key Results):**\n\n`;
+        lineMsg += `🎯 **สรุปตัวชี้วัดเป้าหมายหลัก KPI • TR (TR01–TR03) • R (R01–R08):**\n\n`;
 
-        lineMsg += `🔹 **KR1: จำนวนผลงานภายในองค์กร (น้ำหนัก 60%)**\n`;
-        lineMsg += `• **R1 (ผลงานบริการภายใน):** สัปดาห์นี้ ${completedThisWeek.filter((b: any) => !isR3Task(b)).length} งาน | สะสม ${okrSummary.totalInternalTasks} / ${targetR1.toLocaleString()} งาน (${((okrSummary.totalInternalTasks / targetR1) * 100).toFixed(1)}%)\n`;
-        const r2Pct = okrSummary.avgInternalSatisfaction || 0;
-        const r2Cnt = okrSummary.totalInternalEvaluated || 0;
-        const r2Desc = r2Cnt > 0
-          ? `**${r2Pct}%** (ประเมินแล้ว ${r2Cnt} งาน • เป้าหมาย ≥ ${targetR2}% • ${r2Pct >= targetR2 ? 'บรรลุตามเกณฑ์' : 'ต่ำกว่าเกณฑ์'})`
-          : `**0%** (ยังไม่มีการประเมินจริง • เป้าหมาย ≥ ${targetR2}%)`;
-        lineMsg += `• **R2 (ร้อยละความพึงพอใจภายใน):** ${r2Desc}\n\n`;
+        lineMsg += `🔹 **TR01: รายได้ที่มาจากการให้บริการของทีม (เป้า ฿${tr01Target.toLocaleString()} บาท • KPI 1, 2, 4)**\n`;
+        lineMsg += `• **ยอดสำเร็จจริง (Completed):** ฿${okrSummary.totalRevenueAll.toLocaleString()} / ฿${tr01Target.toLocaleString()} บาท${okrSummary.pipelineRevenueAll > 0 ? ` (Pipeline อยู่ระหว่างดำเนินงาน ฿${okrSummary.pipelineRevenueAll.toLocaleString()} บาท)` : ''}\n`;
+        lineMsg += `• **R01 (รายได้ภาคเอกชน • KPI 1):** ฿${(rMap['R01']?.actual || 0).toLocaleString()} / ฿${(rMap['R01']?.activeTarget || 500000).toLocaleString()} บาท${(rMap['R01']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R01'].pipeline.toLocaleString()})` : ''}\n`;
+        lineMsg += `• **R02 (รายได้ภาครัฐ • KPI 2):** ฿${(rMap['R02']?.actual || 0).toLocaleString()} / ฿${(rMap['R02']?.activeTarget || 9000000).toLocaleString()} บาท${(rMap['R02']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R02'].pipeline.toLocaleString()})` : ''}\n`;
+        lineMsg += `• **R03 (รายได้จาก มช. • KPI 4):** ฿${(rMap['R03']?.actual || 0).toLocaleString()} / ฿${(rMap['R03']?.activeTarget || 1000000).toLocaleString()} บาท${(rMap['R03']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R03'].pipeline.toLocaleString()})` : ''}\n\n`;
 
-        lineMsg += `🔹 **KR2: จำนวนผลงานภายนอก มช. และ RSP (น้ำหนัก 10%)**\n`;
-        lineMsg += `• **R3 (ผลงานภายนอก มช./RSP):** สัปดาห์นี้ ${completedThisWeek.filter((b: any) => isR3Task(b)).length} งาน | สะสม ${okrSummary.totalExternalTasks} / ${targetR3.toLocaleString()} งาน (${targetR3 > 0 ? ((okrSummary.totalExternalTasks / targetR3) * 100).toFixed(1) : '0.0'}%)\n`;
-        const r4Pct = okrSummary.avgExternalSatisfaction || 0;
-        const r4Cnt = okrSummary.totalExternalEvaluated || 0;
-        const r4Desc = r4Cnt > 0
-          ? `**${r4Pct}%** (ประเมินแล้ว ${r4Cnt} งาน • เป้าหมาย ≥ ${targetR4}% • ${r4Pct >= targetR4 ? 'บรรลุตามเกณฑ์' : 'ต่ำกว่าเกณฑ์'})`
-          : `0% (ยังไม่มีงานประเมินในรอบนี้ • เป้าหมาย ≥ ${targetR4}%)`;
-        lineMsg += `• **R4 (ร้อยละความพึงพอใจภายนอก):** ${r4Desc}\n\n`;
+        lineMsg += `🔹 **TR02: รายจ่ายที่ลดลงจากการให้บริการของทีม (เป้า ฿${tr02Target.toLocaleString()} บาท • KPI 5)**\n`;
+        lineMsg += `• **ยอดสำเร็จจริง (Completed):** ฿${okrSummary.totalSaveCostAll.toLocaleString()} / ฿${tr02Target.toLocaleString()} บาท${okrSummary.pipelineSaveCostAll > 0 ? ` (Pipeline อยู่ระหว่างดำเนินงาน ฿${okrSummary.pipelineSaveCostAll.toLocaleString()} บาท)` : ''}\n`;
+        lineMsg += `• **R04 (ลดรายจ่ายภายใน STeP):** ฿${(rMap['R04']?.actual || 0).toLocaleString()} / ฿${(rMap['R04']?.activeTarget || 4000000).toLocaleString()} บาท${(rMap['R04']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R04'].pipeline.toLocaleString()})` : ''}\n`;
+        lineMsg += `• **R05 (ลดรายจ่ายภายใน CMU & RSP):** ฿${(rMap['R05']?.actual || 0).toLocaleString()} / ฿${(rMap['R05']?.activeTarget || 1000000).toLocaleString()} บาท${(rMap['R05']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R05'].pipeline.toLocaleString()})` : ''}\n\n`;
 
-        lineMsg += `🔹 **KR3: มูลค่าการรับรู้ที่องค์กรได้รับ (น้ำหนัก 10%)**\n`;
-        lineMsg += `• **R5 (จำนวน Reach สะสม):** ${actualR5.toLocaleString()} / ${targetR5.toLocaleString()} Reach (${targetR5 > 0 ? ((actualR5 / targetR5) * 100).toFixed(1) : '0.0'}%)\n`;
-        lineMsg += `• **R6 (จำนวน Engagement สะสม):** ${actualR6.toLocaleString()} / ${targetR6.toLocaleString()} Engagements (${targetR6 > 0 ? ((actualR6 / targetR6) * 100).toFixed(1) : '0.0'}%)\n\n`;
-
-        const realizedProfit = (okrSummary.totalProfitGov || 0) + (okrSummary.totalProfitPrivate || 0);
-        const pipelineProfit = (okrSummary.pipelineProfitGov || 0) + (okrSummary.pipelineProfitPrivate || 0);
-        lineMsg += `🔹 **KR4: กำไรที่เกิดจากการให้บริการของทีม (เป้าหมายรวม ฿${totalKR4Target.toLocaleString()} บาท • น้ำหนัก 20%)**\n`;
-        lineMsg += `• **ผลงานรับรู้จริงสะสม:** ฿${realizedProfit.toLocaleString()} / ฿${totalKR4Target.toLocaleString()} บาท${pipelineProfit > 0 ? ` (กำลังดำเนินงาน Pipeline ฿${pipelineProfit.toLocaleString()} บาท จาก ${pmProjects.length} โครงการ PM)` : ''}\n`;
-        lineMsg += `• **R7 (กำไรบริการภาครัฐ):** ฿${(okrSummary.totalProfitGov || 0).toLocaleString()} / ฿${targetR7.toLocaleString()} บาท${(okrSummary.pipelineProfitGov || 0) > 0 ? ` (อยู่ระหว่างดำเนินงาน ฿${(okrSummary.pipelineProfitGov || 0).toLocaleString()} บาท)` : ''}\n`;
-        lineMsg += `• **R8 (กำไรบริการภาคเอกชน):** ฿${(okrSummary.totalProfitPrivate || 0).toLocaleString()} / ฿${targetR8.toLocaleString()} บาท${(okrSummary.pipelineProfitPrivate || 0) > 0 ? ` (อยู่ระหว่างดำเนินงาน ฿${(okrSummary.pipelineProfitPrivate || 0).toLocaleString()} บาท)` : ''}\n`;
-        const r9Pct = okrSummary.avgServiceSatisfaction || 0;
-        const r9Cnt = okrSummary.totalServiceEvaluated || 0;
-        const r9Desc = r9Cnt > 0
-          ? `**${r9Pct}%** (ประเมินแล้ว ${r9Cnt} งาน • เป้าหมาย ≥ ${targetR9}% • ${r9Pct >= targetR9 ? 'บรรลุตามเกณฑ์' : 'ต่ำกว่าเกณฑ์'})`
-          : `0% (ยังไม่มีงานประเมินในรอบนี้ • เป้าหมาย ≥ ${targetR9}%)`;
-        lineMsg += `• **R9 (ร้อยละความพึงพอใจงานสร้างรายได้):** ${r9Desc}\n\n`;
+        lineMsg += `🔹 **TR03: กำไรที่มาจากการให้บริการของทีม (เป้า ฿${tr03Target.toLocaleString()} บาท • KPI 14 กำไร/คน)**\n`;
+        lineMsg += `• **ยอดสำเร็จจริง (Completed):** ฿${okrSummary.totalProfitAll.toLocaleString()} / ฿${tr03Target.toLocaleString()} บาท (เฉลี่ย ฿${okrSummary.profitPerPersonActual.toLocaleString()} / เป้า ฿${okrSummary.profitPerPersonTarget.toLocaleString()} ต่อคน)${okrSummary.pipelineProfitAll > 0 ? ` • Pipeline ฿${okrSummary.pipelineProfitAll.toLocaleString()} บาท` : ''}\n`;
+        lineMsg += `• **R06 (กำไรจากภาคเอกชน):** ฿${(rMap['R06']?.actual || 0).toLocaleString()} / ฿${(rMap['R06']?.activeTarget || 100000).toLocaleString()} บาท${(rMap['R06']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R06'].pipeline.toLocaleString()})` : ''}\n`;
+        lineMsg += `• **R07 (กำไรจากภาครัฐ):** ฿${(rMap['R07']?.actual || 0).toLocaleString()} / ฿${(rMap['R07']?.activeTarget || 300000).toLocaleString()} บาท${(rMap['R07']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R07'].pipeline.toLocaleString()})` : ''}\n`;
+        lineMsg += `• **R08 (กำไรจาก มช.):** ฿${(rMap['R08']?.actual || 0).toLocaleString()} / ฿${(rMap['R08']?.activeTarget || 100000).toLocaleString()} บาท${(rMap['R08']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R08'].pipeline.toLocaleString()})` : ''}\n\n`;
 
         if (evaluatedBriefs.length > 0) {
           lineMsg += `🌟 **ไฮไลต์ผลประเมินความพึงพอใจ (${evaluatedBriefs.length} งานที่ประเมินแล้ว):**\n`;
@@ -1247,30 +1220,21 @@ ${targetUrl}
       const activePmCount = pmProjects.length - completedPmCount;
       const pmMarginPct = totalPmRevenue > 0 ? Math.round((totalPmProfit / totalPmRevenue) * 100) : 0;
 
-      const okrSummary = computeRealtimeMetrics(allValidBriefs, okrConfig, 10, 10);
+      const teamHeadcount = 12;
+      const okrSummary = computeRealtimeMetrics(allValidBriefs, okrConfig, teamHeadcount, teamHeadcount);
       const rMap: Record<string, any> = {};
-      (okrSummary.krs || []).forEach((k: any) => {
+      (okrSummary.trs || okrSummary.krs || []).forEach((k: any) => {
         (k.rResults || []).forEach((r: any) => {
           rMap[r.code] = r;
         });
       });
 
-      const targetR1 = rMap['R1']?.target || 1200;
-      const targetR2 = rMap['R2']?.target || 85;
-      const targetR3 = rMap['R3']?.target || 350;
-      const targetR4 = rMap['R4']?.target || 85;
-      const actualR5 = rMap['R5']?.actual || 0;
-      const targetR5 = rMap['R5']?.target || 6000000;
-      const actualR6 = rMap['R6']?.actual || 0;
-      const targetR6 = rMap['R6']?.target || 60000;
-      const targetR7 = rMap['R7']?.target || 3000000;
-      const targetR8 = rMap['R8']?.target || 1000000;
-      const targetR9 = rMap['R9']?.target || 85;
-      const totalKR4Target = targetR7 + targetR8;
+      const tr01Target = okrSummary.trs.find((t: any) => t.kr.code === 'TR01')?.activeTarget || 10500000;
+      const tr02Target = okrSummary.trs.find((t: any) => t.kr.code === 'TR02')?.activeTarget || 5000000;
+      const tr03Target = okrSummary.trs.find((t: any) => t.kr.code === 'TR03')?.activeTarget || 500000;
 
       const totalTasksCount = allValidBriefs.length;
       const activeTasksCount = activeBriefs.length;
-      const teamHeadcount = 12;
 
       let lineMsg = `🏆 [CC TEAM • สรุปผลการดำเนินงานประจำเดือน ${monthNameThai} ${yearThai}]\n`;
       lineMsg += `เรียน คณะผู้บริหารและทีมสร้างสรรค์และการสื่อสาร (CC) ทุกท่าน 🌸✨\n\n`;
@@ -1284,7 +1248,10 @@ ${targetUrl}
       if (cancelledTasks.length > 0) {
         lineMsg += `• 🚫 **งานยกเลิก (Cancelled):** ${cancelledTasks.length} งาน\n`;
       }
-      lineMsg += `\n`;
+      const monthSatStr = okrSummary.totalEvaluatedBriefs > 0
+        ? `${okrSummary.averageSatisfactionRate}% (ประเมินแล้ว ${evaluatedBriefs.length} งาน • เป้าหมาย ≥ 85%)`
+        : 'ยังไม่มีการประเมินจริง (0%)';
+      lineMsg += `• 🌟 **ผลประเมินความพึงพอใจคุณภาพบริการ:** ${monthSatStr}\n\n`;
 
       lineMsg += `📊 **สัดส่วนภาระงานแยกตามสายงาน (Active ${activeTasksCount} งาน):**\n`;
       lineMsg += `• 🎨 Creative Design: ${creativeCount} งาน\n`;
@@ -1303,47 +1270,29 @@ ${targetUrl}
       lineMsg += `• ⚡ **ความเร็วส่งมอบเฉลี่ย:** ${avgTurnaroundDays} วัน/งาน | ส่งมอบตรงเวลา ${teamOnTimeRate}%\n`;
       lineMsg += `• 🛡️ **ดัชนีงานหลังบ้านและการมีส่วนร่วม (BOH):** ${avgBohScore} / 100 คะแนน\n\n`;
 
-      lineMsg += `💼 **โครงการที่มีเงินเข้าของ CC (PM โครงการ):**\n`;
+      lineMsg += `💼 **โครงการบริหารจัดการสร้างรายได้ของ CC (PM Projects):**\n`;
       lineMsg += `• โครงการบริหารจัดการ: ${pmProjects.length} โครงการ\n`;
       lineMsg += `• รายรับรวม: ฿${totalPmRevenue.toLocaleString()} บาท | ต้นทุนรวม: ฿${totalPmCost.toLocaleString()} บาท\n`;
-      lineMsg += `• 📈 **กำไรโครงการรวม (PM Profit):** ฿${totalPmProfit.toLocaleString()} บาท (Margin ${pmMarginPct}% • ${activePmCount > 0 ? 'รอรับรู้เมื่อส่งมอบเสร็จสิ้น' : 'รับรู้ตามโครงการที่ส่งมอบ'})\n\n`;
+      lineMsg += `• 📈 **กำไรโครงการรวม (PM Profit):** ฿${totalPmProfit.toLocaleString()} บาท (Margin ${pmMarginPct}% • ${activePmCount > 0 ? 'รับรู้จริงเมื่อส่งมอบสำเร็จ และแสดงส่วนที่ทำอยู่เป็น Pipeline' : 'รับรู้ตามโครงการที่ส่งมอบ'})\n\n`;
 
-      lineMsg += `🎯 **รายละเอียดตัวชี้วัดความสำเร็จ OKR & R รายตัว (Key Results):**\n\n`;
+      lineMsg += `🎯 **สรุปตัวชี้วัดเป้าหมายหลัก KPI • TR (TR01–TR03) • R (R01–R08):**\n\n`;
 
-      lineMsg += `🔹 **KR1: จำนวนผลงานภายในองค์กร (น้ำหนัก 60%)**\n`;
-      lineMsg += `• **R1 (ผลงานบริการภายใน):** เดือนนี้ ${completedThisMonth.filter((b: any) => !isR3Task(b)).length} งาน | สะสม ${okrSummary.totalInternalTasks} / ${targetR1.toLocaleString()} งาน (${((okrSummary.totalInternalTasks / targetR1) * 100).toFixed(1)}%)\n`;
-      const monthR2Pct = okrSummary.avgInternalSatisfaction || 0;
-      const monthR2Cnt = okrSummary.totalInternalEvaluated || 0;
-      const monthR2Desc = monthR2Cnt > 0
-        ? `**${monthR2Pct}%** (ประเมินแล้ว ${monthR2Cnt} งาน • เป้าหมาย ≥ ${targetR2}% • ${monthR2Pct >= targetR2 ? 'บรรลุตามเกณฑ์' : 'ต่ำกว่าเกณฑ์'})`
-        : `**0%** (ยังไม่มีการประเมินจริง • เป้าหมาย ≥ ${targetR2}%)`;
-      lineMsg += `• **R2 (ร้อยละความพึงพอใจภายใน):** ${monthR2Desc}\n\n`;
+      lineMsg += `🔹 **TR01: รายได้ที่มาจากการให้บริการของทีม (เป้า ฿${tr01Target.toLocaleString()} บาท • KPI 1, 2, 4)**\n`;
+      lineMsg += `• **ยอดสำเร็จจริงสะสม:** ฿${okrSummary.totalRevenueAll.toLocaleString()} / ฿${tr01Target.toLocaleString()} บาท${okrSummary.pipelineRevenueAll > 0 ? ` (Pipeline อยู่ระหว่างดำเนินงาน ฿${okrSummary.pipelineRevenueAll.toLocaleString()} บาท)` : ''}\n`;
+      lineMsg += `• **R01 (รายได้ภาคเอกชน • KPI 1):** ฿${(rMap['R01']?.actual || 0).toLocaleString()} / ฿${(rMap['R01']?.activeTarget || 500000).toLocaleString()} บาท${(rMap['R01']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R01'].pipeline.toLocaleString()})` : ''}\n`;
+      lineMsg += `• **R02 (รายได้ภาครัฐ • KPI 2):** ฿${(rMap['R02']?.actual || 0).toLocaleString()} / ฿${(rMap['R02']?.activeTarget || 9000000).toLocaleString()} บาท${(rMap['R02']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R02'].pipeline.toLocaleString()})` : ''}\n`;
+      lineMsg += `• **R03 (รายได้จาก มช. • KPI 4):** ฿${(rMap['R03']?.actual || 0).toLocaleString()} / ฿${(rMap['R03']?.activeTarget || 1000000).toLocaleString()} บาท${(rMap['R03']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R03'].pipeline.toLocaleString()})` : ''}\n\n`;
 
-      lineMsg += `🔹 **KR2: จำนวนผลงานภายนอก มช. และ RSP (น้ำหนัก 10%)**\n`;
-      lineMsg += `• **R3 (ผลงานภายนอก มช./RSP):** เดือนนี้ ${completedThisMonth.filter((b: any) => isR3Task(b)).length} งาน | สะสม ${okrSummary.totalExternalTasks} / ${targetR3.toLocaleString()} งาน (${targetR3 > 0 ? ((okrSummary.totalExternalTasks / targetR3) * 100).toFixed(1) : '0.0'}%)\n`;
-      const monthR4Pct = okrSummary.avgExternalSatisfaction || 0;
-      const monthR4Cnt = okrSummary.totalExternalEvaluated || 0;
-      const monthR4Desc = monthR4Cnt > 0
-        ? `**${monthR4Pct}%** (ประเมินแล้ว ${monthR4Cnt} งาน • เป้าหมาย ≥ ${targetR4}% • ${monthR4Pct >= targetR4 ? 'บรรลุตามเกณฑ์' : 'ต่ำกว่าเกณฑ์'})`
-        : `0% (ยังไม่มีงานประเมินในรอบนี้ • เป้าหมาย ≥ ${targetR4}%)`;
-      lineMsg += `• **R4 (ร้อยละความพึงพอใจภายนอก):** ${monthR4Desc}\n\n`;
+      lineMsg += `🔹 **TR02: รายจ่ายที่ลดลงจากการให้บริการของทีม (เป้า ฿${tr02Target.toLocaleString()} บาท • KPI 5)**\n`;
+      lineMsg += `• **ยอดสำเร็จจริงสะสม:** ฿${okrSummary.totalSaveCostAll.toLocaleString()} / ฿${tr02Target.toLocaleString()} บาท${okrSummary.pipelineSaveCostAll > 0 ? ` (Pipeline อยู่ระหว่างดำเนินงาน ฿${okrSummary.pipelineSaveCostAll.toLocaleString()} บาท)` : ''}\n`;
+      lineMsg += `• **R04 (ลดรายจ่ายภายใน STeP):** ฿${(rMap['R04']?.actual || 0).toLocaleString()} / ฿${(rMap['R04']?.activeTarget || 4000000).toLocaleString()} บาท${(rMap['R04']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R04'].pipeline.toLocaleString()})` : ''}\n`;
+      lineMsg += `• **R05 (ลดรายจ่ายภายใน CMU & RSP):** ฿${(rMap['R05']?.actual || 0).toLocaleString()} / ฿${(rMap['R05']?.activeTarget || 1000000).toLocaleString()} บาท${(rMap['R05']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R05'].pipeline.toLocaleString()})` : ''}\n\n`;
 
-      lineMsg += `🔹 **KR3: มูลค่าการรับรู้ที่องค์กรได้รับ (น้ำหนัก 10%)**\n`;
-      lineMsg += `• **R5 (จำนวน Reach สะสม):** ${actualR5.toLocaleString()} / ${targetR5.toLocaleString()} Reach (${targetR5 > 0 ? ((actualR5 / targetR5) * 100).toFixed(1) : '0.0'}%)\n`;
-      lineMsg += `• **R6 (จำนวน Engagement สะสม):** ${actualR6.toLocaleString()} / ${targetR6.toLocaleString()} Engagements (${targetR6 > 0 ? ((actualR6 / targetR6) * 100).toFixed(1) : '0.0'}%)\n\n`;
-
-      const monthRealizedProfit = (okrSummary.totalProfitGov || 0) + (okrSummary.totalProfitPrivate || 0);
-      const monthPipelineProfit = (okrSummary.pipelineProfitGov || 0) + (okrSummary.pipelineProfitPrivate || 0);
-      lineMsg += `🔹 **KR4: กำไรที่เกิดจากการให้บริการของทีม (เป้าหมายรวม ฿${totalKR4Target.toLocaleString()} บาท • น้ำหนัก 20%)**\n`;
-      lineMsg += `• **ผลงานรับรู้จริงสะสม:** ฿${monthRealizedProfit.toLocaleString()} / ฿${totalKR4Target.toLocaleString()} บาท${monthPipelineProfit > 0 ? ` (กำลังดำเนินงาน Pipeline ฿${monthPipelineProfit.toLocaleString()} บาท จาก ${pmProjects.length} โครงการ PM)` : ''}\n`;
-      lineMsg += `• **R7 (กำไรบริการภาครัฐ):** ฿${(okrSummary.totalProfitGov || 0).toLocaleString()} / ฿${targetR7.toLocaleString()} บาท${(okrSummary.pipelineProfitGov || 0) > 0 ? ` (อยู่ระหว่างดำเนินงาน ฿${(okrSummary.pipelineProfitGov || 0).toLocaleString()} บาท)` : ''}\n`;
-      lineMsg += `• **R8 (กำไรบริการภาคเอกชน):** ฿${(okrSummary.totalProfitPrivate || 0).toLocaleString()} / ฿${targetR8.toLocaleString()} บาท${(okrSummary.pipelineProfitPrivate || 0) > 0 ? ` (อยู่ระหว่างดำเนินงาน ฿${(okrSummary.pipelineProfitPrivate || 0).toLocaleString()} บาท)` : ''}\n`;
-      const monthR9Pct = okrSummary.avgServiceSatisfaction || 0;
-      const monthR9Cnt = okrSummary.totalServiceEvaluated || 0;
-      const monthR9Desc = monthR9Cnt > 0
-        ? `**${monthR9Pct}%** (ประเมินแล้ว ${monthR9Cnt} งาน • เป้าหมาย ≥ ${targetR9}% • ${monthR9Pct >= targetR9 ? 'บรรลุตามเกณฑ์' : 'ต่ำกว่าเกณฑ์'})`
-        : `0% (ยังไม่มีงานประเมินในรอบนี้ • เป้าหมาย ≥ ${targetR9}%)`;
-      lineMsg += `• **R9 (ร้อยละความพึงพอใจงานสร้างรายได้):** ${monthR9Desc}\n\n`;
+      lineMsg += `🔹 **TR03: กำไรที่มาจากการให้บริการของทีม (เป้า ฿${tr03Target.toLocaleString()} บาท • KPI 14 กำไร/คน)**\n`;
+      lineMsg += `• **ยอดสำเร็จจริงสะสม:** ฿${okrSummary.totalProfitAll.toLocaleString()} / ฿${tr03Target.toLocaleString()} บาท (เฉลี่ย ฿${okrSummary.profitPerPersonActual.toLocaleString()} / เป้า ฿${okrSummary.profitPerPersonTarget.toLocaleString()} ต่อคน)${okrSummary.pipelineProfitAll > 0 ? ` • Pipeline ฿${okrSummary.pipelineProfitAll.toLocaleString()} บาท` : ''}\n`;
+      lineMsg += `• **R06 (กำไรจากภาคเอกชน):** ฿${(rMap['R06']?.actual || 0).toLocaleString()} / ฿${(rMap['R06']?.activeTarget || 100000).toLocaleString()} บาท${(rMap['R06']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R06'].pipeline.toLocaleString()})` : ''}\n`;
+      lineMsg += `• **R07 (กำไรจากภาครัฐ):** ฿${(rMap['R07']?.actual || 0).toLocaleString()} / ฿${(rMap['R07']?.activeTarget || 300000).toLocaleString()} บาท${(rMap['R07']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R07'].pipeline.toLocaleString()})` : ''}\n`;
+      lineMsg += `• **R08 (กำไรจาก มช.):** ฿${(rMap['R08']?.actual || 0).toLocaleString()} / ฿${(rMap['R08']?.activeTarget || 100000).toLocaleString()} บาท${(rMap['R08']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R08'].pipeline.toLocaleString()})` : ''}\n\n`;
 
       if (evaluatedBriefs.length > 0) {
         lineMsg += `🌟 **ไฮไลต์ผลประเมินความพึงพอใจ (${evaluatedBriefs.length} งานที่ประเมินแล้ว):**\n`;

@@ -651,15 +651,19 @@ export async function queryLineAI(
   const isAskingForKrR = (
     qClean === "kr / r" ||
     qClean === "kr/r" ||
+    qClean === "tr/r" ||
+    qClean === "tr" ||
     qClean === "kr" ||
     qClean === "r" ||
     qClean === "okr" ||
+    qClean === "kpi" ||
+    (qClean.includes("tr") && (qClean.includes("ขอ") || qClean.includes("ลิงก์") || qClean.includes("ลิ้งค์") || qClean.includes("ดู") || qClean.includes("ที่ไหน"))) ||
     (qClean.includes("kr") && (qClean.includes("ขอ") || qClean.includes("ลิงก์") || qClean.includes("ลิ้งค์") || qClean.includes("ขอลบิงก์") || qClean.includes("url") || qClean.includes("ดู") || qClean.includes("ที่ไหน"))) ||
     (qClean.includes("เป้าหมาย") && (qClean.includes("ลิงก์") || qClean.includes("ลิ้งค์") || qClean.includes("ขอลบิงก์") || qClean.includes("ขอ") || qClean.includes("ดู")))
   );
 
   if (isAskingForKrR) {
-    return `${callerLabel} สามารถเข้าดูและติดตามตัวชี้วัดเป้าหมาย OKRs & KR/R Metrics (KR1-KR4, R1-R9) ทั้งหมดของทีมได้โดยตรงที่ลิงก์นี้เลยค่ะ 🎯✨\n\n🔗 **ระบบตัวชี้วัดเป้าหมาย OKRs (KR / R):**\n${SYSTEM_PORTAL_URLS.okrGoals}\n\n*(หรือดูแดชบอร์ดภาพรวมทั้งระบบได้ที่: ${SYSTEM_PORTAL_URLS.portal})*`;
+    return `${callerLabel} สามารถเข้าดูและติดตามเป้าหมายหลักของทีม (รายได้บริการ • รายจ่ายที่ลดลง • กำไรบริการทีม) ทั้งหมดได้โดยตรงที่ลิงก์นี้เลยค่ะ 🎯✨\n\n🔗 **ระบบตัวชี้วัดเป้าหมาย KPI • TR • R:**\n${SYSTEM_PORTAL_URLS.okrGoals}\n\n*(หรือดูแดชบอร์ดภาพรวมทั้งระบบได้ที่: ${SYSTEM_PORTAL_URLS.portal})*`;
   }
 
   const isAskingForLinksGeneral = (
@@ -773,11 +777,10 @@ ${Object.entries(analytics.unitFinancials).map(([u, d], i) => `${i + 1}. ${u}: �
 - อันดับงานค้าง: ${analytics.pendingRanking.slice(0, 5).map(r => `${r.nick} (${r.pending} งาน)`).join(", ")}
 - งานที่ยังไม่ระบุผู้รับผิดชอบ: ${analytics.unassignedCount} งาน
 
-🎯 เป้าหมายตัวชี้วัดหลักของทีม CC (ปีงบประมาณ 2570):
-- ผลงานสนับสนุนภายในองค์กร (STeP): สำเร็จแล้ว ${analytics.totals.r1Completed} งาน (จากเป้าหมายทั้งปี 1,200 งาน)
-- ผลงานสนับสนุนภายนอก มช. และเครือข่าย RSP: สำเร็จแล้ว ${analytics.totals.r3Completed} งาน (จากเป้าหมายทั้งปี 350 งาน)
-- มูลค่าการประหยัดงบประมาณ (Save Cost): รวมในระบบ ฿${analytics.totals.saveCostTotal.toLocaleString()} บาท | ส่งมอบสำเร็จแล้ว ฿${analytics.totals.deliveredSaveCostTotal.toLocaleString()} บาท
-- กำไรจากการให้บริการของทีม: รับรู้จริง ฿${analytics.totals.realizedProfitTotal.toLocaleString()} บาท | Pipeline อยู่ระหว่างดำเนินงาน ฿${analytics.totals.pipelineProfitTotal.toLocaleString()} บาท (เป้าหมายทั้งปี 4,000,000 บาท)
+🎯 เป้าหมายตัวชี้วัดหลักของทีม CC (ระบบใหม่ KPI • TR • R ปีงบประมาณ 2570):
+- รายได้ที่มาจากการให้บริการของทีม (เป้าทั้งปี ฿10,500,000 บาท แบ่งเป็นภาคเอกชน ฿500,000 • ภาครัฐ ฿9,000,000 • มช. ฿1,000,000)
+- รายจ่ายที่ลดลงจากการให้บริการของทีม (เป้าทั้งปี ฿5,000,000 บาท แบ่งเป็นภายใน STeP ฿4,000,000 • ภายใน CMU และ RSP ฿1,000,000): รวมในระบบ ฿${analytics.totals.saveCostTotal.toLocaleString()} บาท | ส่งมอบสำเร็จแล้ว ฿${analytics.totals.deliveredSaveCostTotal.toLocaleString()} บาท (ภายใน STeP สำเร็จ ${analytics.totals.r1Completed} งาน • ภายใน CMU/RSP สำเร็จ ${analytics.totals.r3Completed} งาน)
+- กำไรที่มาจากการให้บริการของทีม (เป้าทั้งปี ฿500,000 บาท แบ่งเป็นภาคเอกชน ฿100,000 • ภาครัฐ ฿300,000 • มช. ฿100,000): รับรู้จริง ฿${analytics.totals.realizedProfitTotal.toLocaleString()} บาท | Pipeline อยู่ระหว่างดำเนินงาน ฿${analytics.totals.pipelineProfitTotal.toLocaleString()} บาท
 - ความพึงพอใจของผู้รับบริการ: ${analytics.totals.csatRate}% (ประเมินแล้ว ${analytics.totals.csatEvaluationsCount} งาน • เป้าหมาย ≥ 85%) | อัตราส่งมอบตรงเวลา ${analytics.totals.onTimeRate}% (จาก ${analytics.totals.deliveredCount} งานที่ปิดส่งมอบ)
 
 🌐 ลิงก์ระบบสำคัญทั้งหมดของทีม CC:
@@ -1029,26 +1032,26 @@ ${isHighLoad
 2. หากมีงานที่ยังไม่มีผู้รับผิดชอบ (${unassignedCount} งาน) แนะนำให้เร่ง Assign เพื่อให้เริ่มรันคิวได้ทันทีค่ะ ✨`;
   }
 
-  // 4. ขอละเอียดกว่านี้ / ตัวชี้วัด / ผลงาน / OKR / KPI / TIP
+  // 4. ขอละเอียดกว่านี้ / ตัวชี้วัด / ผลงาน / OKR / KPI / TR / R
   if (
     q.includes("ละเอียด") ||
+    q.includes("tr") ||
     q.includes("kr") ||
     (q.includes("r") && (q.includes("ค่า") || q.includes("ตัวชี้วัด") || q.includes("ต่าง"))) ||
     q.includes("okr") ||
     q.includes("kpi") ||
     q.includes("tip")
   ) {
-    return `สรุปความคืบหน้าตัวชี้วัดและผลงานของทีม CC (ปีงบประมาณ 2570) ให้ค่ะ 🏆
+    return `สรุปความคืบหน้าเป้าหมายหลักของทีม CC (ระบบ KPI • TR • R ปีงบประมาณ 2570) ให้ค่ะ 🏆
 
-📈 **ผลการดำเนินงานเทียบเป้าหมาย:**
-• **ผลงานสนับสนุนภายในองค์กร (STeP):** ส่งมอบสำเร็จแล้ว **${totals.r1Completed} งาน** (จากเป้าหมายทั้งปี 1,200 งาน)
-• **ผลงานสนับสนุนภายนอก มช. และเครือข่าย RSP:** ส่งมอบสำเร็จแล้ว **${totals.r3Completed} งาน** (จากเป้าหมายทั้งปี 350 งาน)
-• **มูลค่าการประหยัดงบประมาณ (Save Cost):** รวมในระบบ **฿${totals.saveCostTotal.toLocaleString()} บาท** (ส่งมอบสำเร็จแล้ว **฿${totals.deliveredSaveCostTotal.toLocaleString()} บาท**)
-• **กำไรโครงการบริหารจัดการของทีม:** รับรู้จริง **฿${totals.realizedProfitTotal.toLocaleString()} บาท** | Pipeline อยู่ระหว่างดำเนินงาน **฿${totals.pipelineProfitTotal.toLocaleString()} บาท** (เป้าหมายทั้งปี 4,000,000 บาท)
-• **ความพึงพอใจของผู้รับบริการ (CSAT):** **${totals.csatRate}%** (ประเมินแล้ว ${totals.csatEvaluationsCount} งาน • เป้าหมาย ≥ 85%)
+📈 **ผลการดำเนินงานเทียบเป้าหมายหลัก (หน่วย: บาท):**
+• **รายได้ที่มาจากการให้บริการของทีม (เป้าทั้งปี ฿10,500,000 บาท):** แบ่งเป็นภาคเอกชน ฿500,000 • ภาครัฐ ฿9,000,000 • มช. ฿1,000,000
+• **รายจ่ายที่ลดลงจากการให้บริการของทีม (เป้าทั้งปี ฿5,000,000 บาท):** รวมในระบบ **฿${totals.saveCostTotal.toLocaleString()} บาท** | ส่งมอบสำเร็จแล้ว **฿${totals.deliveredSaveCostTotal.toLocaleString()} บาท** (ภายใน STeP สำเร็จ ${totals.r1Completed} งาน • ภายใน CMU และ RSP สำเร็จ ${totals.r3Completed} งาน)
+• **กำไรที่มาจากการให้บริการของทีม (เป้าทั้งปี ฿500,000 บาท):** รับรู้จริง **฿${totals.realizedProfitTotal.toLocaleString()} บาท** | Pipeline อยู่ระหว่างดำเนินงาน **฿${totals.pipelineProfitTotal.toLocaleString()} บาท**
+• **ความพึงพอใจของผู้รับบริการ (CSAT 5 มิติ):** **${totals.csatRate}%** (ประเมินแล้ว ${totals.csatEvaluationsCount} งาน • เป้าหมาย ≥ 85%)
 • **อัตราการส่งมอบงานตรงต่อเวลา:** **${totals.onTimeRate}%** (จาก ${totals.deliveredCount} งานที่ส่งมอบสำเร็จ)
 
-🔗 **ระบบตัวชี้วัดเป้าหมาย OKRs & KR/R:**
+🔗 **ระบบตัวชี้วัดเป้าหมาย KPI • TR • R:**
 ${SYSTEM_PORTAL_URLS.okrGoals}`;
   }
 

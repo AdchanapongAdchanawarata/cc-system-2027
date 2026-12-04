@@ -24,7 +24,7 @@ import { resolveTaskCode, generateNextTaskCode, getUnitPrefix } from "@/utils/ta
 import { logActivity, getCurrentActor, getAuditLogs } from "@/utils/auditLogger";
 import { Assignee3DAvatarBadge } from "@/components/Assignee3DAvatarBadge";
 import { updateGlobalBriefsStatsCache } from "@/utils/avatarMemberStats";
-import { isOperationalAssignee, ensureCoreOperationalAssignees, getAssigneeFallbackName } from "@/utils/memberProfile";
+import { isOperationalAssignee, ensureCoreOperationalAssignees, getAssigneeFallbackName, getHistoricalMemberName } from "@/utils/memberProfile";
 import { getBriefTimeWindow } from "@/utils/teamAnalytics";
 import {
   getDesktopNotificationPermission,
@@ -2372,7 +2372,13 @@ export default function AssignmentsView() {
                             renderValue={(val) => {
                               const matched = assignees.find(a => a.id === val);
                               const resolvedName = matched?.name || getAssigneeFallbackName(val);
-                              if (!resolvedName) return "Unassigned";
+                              if (!resolvedName) {
+                                if (brief.status === "completed") {
+                                  const hist = getHistoricalMemberName(val, brief.details?.historical_owner_name);
+                                  if (hist) return <span className="truncate text-slate-500">{hist}</span>;
+                                }
+                                return "Unassigned";
+                              }
                               return (
                                 <div className="flex items-center gap-1.5 truncate">
                                   <Assignee3DAvatarBadge name={resolvedName} size={18} showBorder />
@@ -2514,7 +2520,13 @@ export default function AssignmentsView() {
                             const activeAsts = brief.details.assistants.filter((a: any) => a.assignee_id && Number(a.percentage) > 0);
                             const totalPct = activeAsts.reduce((sum: number, a: any) => sum + (Number(a.percentage) || 0), 0);
                             const firstAst = assignees.find((as: any) => as.id === activeAsts[0]?.assignee_id);
-                            const firstAstName = (firstAst as any)?.nickname || (firstAst as any)?.nick || (firstAst?.name ? firstAst.name.split(" ")[0] : "") || getAssigneeFallbackName(activeAsts[0]?.assignee_id);
+                            const rawFirstName =
+                              (firstAst as any)?.nickname ||
+                              (firstAst as any)?.nick ||
+                              (firstAst?.name ? firstAst.name.split(" ")[0] : "") ||
+                              getAssigneeFallbackName(activeAsts[0]?.assignee_id) ||
+                              getHistoricalMemberName(activeAsts[0]?.assignee_id, activeAsts[0]?.historical_name);
+                            const firstAstName = rawFirstName ? rawFirstName.split(" ")[0] : "ผู้ช่วย";
                             const astLabel = activeAsts.length === 1 
                               ? `${firstAstName} (${totalPct}%)` 
                               : `+${activeAsts.length} (${totalPct}%)`;
@@ -2533,7 +2545,11 @@ export default function AssignmentsView() {
                                   <div className="space-y-1 text-[10.5px]">
                                     {activeAsts.map((a: any, i: number) => {
                                       const m = assignees.find(as => as.id === a.assignee_id);
-                                      const astName = m?.name || getAssigneeFallbackName(a.assignee_id) || 'ผู้ช่วย';
+                                      const astName =
+                                        m?.name ||
+                                        getAssigneeFallbackName(a.assignee_id) ||
+                                        getHistoricalMemberName(a.assignee_id, a.historical_name) ||
+                                        'ผู้ช่วย';
                                       return (
                                         <div key={i} className="flex items-center justify-between gap-3 text-neutral-200">
                                           <span>{astName}</span>

@@ -93,7 +93,7 @@ const BRANCH_DATA = [
     num: "2",
     name: "ยูนิตสื่อสารองค์กร",
     sub: "Unit PR",
-    count: "2 สมาชิก",
+    count: "3 สมาชิก",
     icon: Mic,
     members: [
       {
@@ -115,6 +115,16 @@ const BRANCH_DATA = [
         role: "PR",
         phone: "090-0590926",
         email: "thitiya.kh@cmu.ac.th"
+      },
+      {
+        fullName: "นางสาวธัญชนก หน่วยเดชา",
+        firstName: "นางสาวธัญชนก",
+        lastName: "หน่วยเดชา",
+        nickname: "เตนท์",
+        code: "TC",
+        role: "PR",
+        phone: "065-0849588",
+        email: "thanchanok@step.cmu.ac.th"
       }
     ]
   },
@@ -123,7 +133,7 @@ const BRANCH_DATA = [
     num: "3",
     name: "ยูนิตผลิตสื่อสร้างสรรค์",
     sub: "Unit Content",
-    count: "3 สมาชิก",
+    count: "2 สมาชิก",
     icon: Video,
     members: [
       {
@@ -135,16 +145,6 @@ const BRANCH_DATA = [
         role: "Content Creator",
         phone: "090-3174818",
         email: "kanyakorn.a@cmu.ac.th"
-      },
-      {
-        fullName: "นางสาวสุทธิอาภา คุ้มครอง",
-        firstName: "นางสาวสุทธิอาภา",
-        lastName: "คุ้มครอง",
-        nickname: "ลูกอิน",
-        code: "STK",
-        role: "Content Creator",
-        phone: "087-1910010",
-        email: "suthiarpa.k@cmu.ac.th"
       },
       {
         fullName: "นางสาวศิริลักษณ์ กันจะนะ",

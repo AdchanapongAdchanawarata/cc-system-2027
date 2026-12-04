@@ -92,7 +92,7 @@ export const STAFF_AUTHORS = [
   { nickname: "จอย RL", name: "นางสาวรติพร กัลปพฤกษ์", unit: "ยูนิตงานออกแบบ (Creative Designer)", icon: "🎨" },
   { nickname: "พิม AC", name: "นางสาวพิมพ์ชนก อริยวรพงศ์", unit: "ยูนิตงานออกแบบ (Creative Designer)", icon: "🎨" },
   { nickname: "ก้อง IK", name: "นายก้องภพ อินต๊ะคำ", unit: "ยูนิตงานออกแบบ (Creative Designer)", icon: "🎨" },
-  { nickname: "ลูกอิน STK", name: "นางสาวสุทธิอาภา คุ้มครอง", unit: "ยูนิตสื่อสารองค์กร (PR Officer)", icon: "📢" },
+  { nickname: "เตนท์ TC", name: "นางสาวธัญชนก หน่วยเดชา", unit: "ยูนิตสื่อสารองค์กร (PR Officer)", icon: "📢" },
   { nickname: "โอ๊ต CNB", name: "นายกฤษณะ ชนะบวร", unit: "ยูนิตสื่อสารองค์กร (PR Officer)", icon: "📢" },
   { nickname: "เอ็นจอย SLR", name: "นางสาวศิริลักษณ์ กันจะนะ", unit: "ยูนิตผลิตสื่อสร้างสรรค์ (Content Creator)", icon: "🎬" },
   { nickname: "แก้ว KYK", name: "นางสาวกัลยกร คำยอง", unit: "ยูนิตผลิตสื่อสร้างสรรค์ (Content Creator)", icon: "🎬" },
@@ -232,8 +232,8 @@ export default function KmReportDetail() {
     switch (nickname) {
       case "จอย RL":
         return "นางสาวรติพร กัลปพฤกษ์";
-      case "ลูกอิน STK":
-        return "นางสาวสุทธิอาภา คุ้มครอง";
+      case "เตนท์ TC":
+        return "นางสาวธัญชนก หน่วยเดชา";
       case "เอ็นจอย SLR":
         return "นางสาวศิริลักษณ์ กันจะนะ";
       case "พิม AC":
@@ -258,7 +258,7 @@ export default function KmReportDetail() {
       case "จอย RL":
       case "พิม AC":
         return "ยูนิตงานออกแบบ (Creative Designer)";
-      case "ลูกอิน STK":
+      case "เตนท์ TC":
       case "โอ๊ต CNB":
         return "ยูนิตสื่อสารองค์กร (PR Officer)";
       case "เอ็นจอย SLR":
@@ -1155,7 +1155,7 @@ export default function KmReportDetail() {
                 >
                   <option value="Admin">👑 Admin (สิทธิ์ผู้ดูแลระบบ)</option>
                   <option value="จอย RL">🎨 จอย RL (ยูนิตงานออกแบบ • เขียนบทความ 1)</option>
-                  <option value="ลูกอิน STK">📢 ลูกอิน STK (ยูนิตสื่อสารองค์กร • เขียนบทความ 2)</option>
+                  <option value="เตนท์ TC">📢 เตนท์ TC (ยูนิตสื่อสารองค์กร • เขียนบทความ 2)</option>
                   <option value="เอ็นจอย SLR">🎬 เอ็นจอย SLR (ยูนิตผลิตสื่อสร้างสรรค์ • เขียนบทความ 3)</option>
                   <option value="พิม AC">🎨 พิม AC (ยูนิตงานออกแบบ)</option>
                   <option value="โอ๊ต CNB">📢 โอ๊ต CNB (ยูนิตสื่อสารองค์กร)</option>
@@ -1400,7 +1400,7 @@ export default function KmReportDetail() {
                   <option value="ก้อง IK">🎨 ก้อง IK (อัปโหลด Fonts_Pack.zip)</option>
                   <option value="วา WK">📋 วา WK (อัปโหลด Brief_Standard_Checklist.docx)</option>
                   <option value="จอย RL">🎨 จอย RL</option>
-                  <option value="ลูกอิน STK">📢 ลูกอิน STK</option>
+                  <option value="เตนท์ TC">📢 เตนท์ TC</option>
                   <option value="เอ็นจอย SLR">🎬 เอ็นจอย SLR</option>
                   <option value="โอ๊ต CNB">📢 โอ๊ต CNB</option>
                   <option value="แก้ว KYK">🎬 แก้ว KYK</option>
@@ -2532,7 +2532,7 @@ export default function KmReportDetail() {
                   <option value="ก้อง IK">ก้อง IK (ยูนิตงานออกแบบ)</option>
                   <option value="วา WK">วา WK (ผู้ช่วยหัวหน้าทีม CC)</option>
                   <option value="จอย RL">จอย RL (ยูนิตงานออกแบบ)</option>
-                  <option value="ลูกอิน STK">ลูกอิน STK (ยูนิตสื่อสารองค์กร)</option>
+                  <option value="เตนท์ TC">เตนท์ TC (ยูนิตสื่อสารองค์กร)</option>
                   <option value="โอ๊ต CNB">โอ๊ต CNB (ยูนิตสื่อสารองค์กร)</option>
                   <option value="เอ็นจอย SLR">เอ็นจอย SLR (ยูนิตผลิตสื่อสร้างสรรค์)</option>
                   <option value="แก้ว KYK">แก้ว KYK (ยูนิตผลิตสื่อสร้างสรรค์)</option>

@@ -729,7 +729,7 @@ export function exportTrainingReport(format: "pdf" | "csv") {
   if (!records || records.length === 0) {
     records = [
       { id: "tr-1", courseName: "Generative AI Prompt Engineering for Media Production", institution: "CMU Digital Academy", staffNickname: "จอย RL", staffName: "นางสาวรติพร กัลปพฤกษ์", unit: "งานออกแบบ", date: "2026-03-15", hours: 6, score: 95, category: "Digital & AI" },
-      { id: "tr-2", courseName: "Advanced Crisis Communication & PR Strategy", institution: "PRCA Thailand", staffNickname: "ลูกอิน STK", staffName: "นางสาวสุทธิอาภา คุ้มครอง", unit: "สื่อสารองค์กร", date: "2026-04-10", hours: 8, score: 92, category: "PR & Media" },
+      { id: "tr-2", courseName: "Advanced Crisis Communication & PR Strategy", institution: "PRCA Thailand", staffNickname: "เตนท์ TC", staffName: "นางสาวธัญชนก หน่วยเดชา", unit: "สื่อสารองค์กร", date: "2026-04-10", hours: 8, score: 92, category: "PR & Media" },
       { id: "tr-3", courseName: "Cinematic Lighting & DaVinci Resolve Color Grading", institution: "Bangkok Film School", staffNickname: "แก้ว KYK", staffName: "นางสาวกัลยกร คำยอง", unit: "ผลิตสื่อสร้างสรรค์", date: "2026-05-20", hours: 12, score: 96, category: "Creative Content" }
     ];
   }
@@ -1228,9 +1228,9 @@ export function exportRspPressReport(format: "pdf" | "csv") {
 
   if (!records || records.length === 0) {
     records = [
-      { id: "pr-1", title: "STeP ร่วมขับเคลื่อนระเบียงเศรษฐกิจภาคเหนือ (NEC) ด้วยงานวิจัยนวัตกรรม", date: "2026-08-15", mediaOutlets: "ไทยรัฐ, มติชน, ข่าวสด", channel: "Press Release & Digital", views: 24500, reach: 68000, author: "ลูกอิน STK" },
+      { id: "pr-1", title: "STeP ร่วมขับเคลื่อนระเบียงเศรษฐกิจภาคเหนือ (NEC) ด้วยงานวิจัยนวัตกรรม", date: "2026-08-15", mediaOutlets: "ไทยรัฐ, มติชน, ข่าวสด", channel: "Press Release & Digital", views: 24500, reach: 68000, author: "เตนท์ TC" },
       { id: "pr-2", title: "เปิดตัวโครงการบ่มเพาะสตาร์ทอัพ Deep Tech ภาคเหนือรุ่นที่ 5", date: "2026-08-28", mediaOutlets: "Techsauce, Brand Inside", channel: "Online Tech News", views: 18200, reach: 45000, author: "โอ๊ต CNB" },
-      { id: "pr-3", title: "อุทยานวิทยาศาสตร์ฯ มช. คว้ารางวัลความเป็นเลิศด้านการถ่ายทอดเทคโนโลยี", date: "2026-09-05", mediaOutlets: "สำนักข่าวแห่งชาติ (NNT)", channel: "Broadcast & Web", views: 31000, reach: 82000, author: "ลูกอิน STK" }
+      { id: "pr-3", title: "อุทยานวิทยาศาสตร์ฯ มช. คว้ารางวัลความเป็นเลิศด้านการถ่ายทอดเทคโนโลยี", date: "2026-09-05", mediaOutlets: "สำนักข่าวแห่งชาติ (NNT)", channel: "Broadcast & Web", views: 31000, reach: 82000, author: "ต้า TTY" }
     ];
   }
 

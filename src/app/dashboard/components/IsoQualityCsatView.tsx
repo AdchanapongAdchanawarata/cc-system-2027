@@ -139,7 +139,7 @@ const QUALITY_OBJECTIVES: QualityObjectiveItem[] = [
     statusLabel: "บรรลุเป้าหมาย (114.4% ของแผน)",
     achievementPercent: 114.4,
     responsibleUnit: "บูรณาการ 3 ยูนิต",
-    responsiblePerson: "ลูกอิน STK & ทีมสื่อสร้างสรรค์",
+    responsiblePerson: "โอ๊ต CNB & ทีมสื่อสร้างสรรค์",
     q1Actual: "94 ชิ้น",
     q2Actual: "102 ชิ้น",
     q3Actual: "108 ชิ้น",

@@ -45,7 +45,7 @@ export const MEMBER_COLORS = [
   "#eab308", // 2. เยียร์ LLP (Golden Amber/Yellow)
   "#9333ea", // 3. นิน MTN (Electric Purple)
   "#059669", // 4. จอย RL (Emerald Green)
-  "#ec4899", // 5. ลูกอิน STK (Hot Pink)
+  "#ec4899", // 5. เตนท์ TC (Hot Pink)
   "#06b6d4", // 6. วา WK (Cyan Sky)
   "#84cc16", // 7. เอ็นจอย SLR (Bright Lime Green)
   "#b45309", // 8. ตั๊ม TTY (Warm Copper/Bronze)
@@ -98,11 +98,11 @@ export const MEMBER_NAME_COLOR_MAP: Record<string, string> = {
   "joy": "#059669",
   "rl": "#059669",
 
-  // 6. ลูกอิน STK -> Hot Pink
-  "ลูกอิน STK": "#ec4899",
-  "ลูกอิน": "#ec4899",
-  "lookin": "#ec4899",
-  "stk": "#ec4899",
+  // 6. เตนท์ TC -> Hot Pink
+  "เตนท์ TC": "#ec4899",
+  "เตนท์": "#ec4899",
+  "tent": "#ec4899",
+  "tc": "#ec4899",
 
   // 7. วา WK -> Cyan Sky
   "วา WK": "#06b6d4",

@@ -38,7 +38,7 @@ const DEFAULT_PERSONAS: Record<string, { title: string; tagline: string }> = {
   "นิน": { title: "ครีเอทีฟพลังบวก 🌟", tagline: "แคปชั่นเด็ด ไวรัลสะเทือนโซเชียล" },
   "นิน MTN": { title: "ครีเอทีฟพลังบวก 🌟", tagline: "แคปชั่นเด็ด ไวรัลสะเทือนโซเชียล" },
   "พิม AC": { title: "ผู้ช่วยงานใจดี 💖", tagline: "ใส่ใจทุกรายละเอียด" },
-  "ลูกอิน STK": { title: "ดาวรุ่งพลังบวก 🚀", tagline: "พร้อมเรียนรู้และลุยงาน" },
+  "เตนท์ TC": { title: "ดาวรุ่งพลังบวก 🚀", tagline: "พร้อมเรียนรู้และลุยงาน" },
 };
 
 // Aliases normalization

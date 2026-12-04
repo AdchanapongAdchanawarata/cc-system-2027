@@ -42,7 +42,7 @@ const FALLBACK_MEMBERS: TeamMemberItem[] = [
   { id: "bfda3120-f5a6-455b-b935-cf27b4ae1591", name: "จอย RL", email: "ratiporn@step.cmu.ac.th", roleTitle: "พนักงานออกแบบสร้างสรรค์ (Creative Designer)" },
   { id: "47adfbc2-8d0e-4dc7-87ad-98895be82026", name: "พิม AC", email: "autcharaporn@step.cmu.ac.th", roleTitle: "พนักงานออกแบบสร้างสรรค์ (Creative Designer)" },
   { id: "7800682c-8aed-45cf-ab31-45473fd16e3d", name: "เยียร์ LLP", email: "lalipat@step.cmu.ac.th", roleTitle: "พนักงานออกแบบสร้างสรรค์ (Creative Designer)" },
-  { id: "b04669b5-6e86-4629-9e66-57d464881653", name: "ลูกอิน STK", email: "suthiarpa@step.cmu.ac.th", roleTitle: "Content Creator (Unit Content)" },
+  { id: "2971fb2a-26b3-41ce-a595-c27cfe4a3f41", name: "เตนท์ TC", email: "thanchanok@step.cmu.ac.th", roleTitle: "พนักงานสร้างสรรค์และสื่อสารองค์กร (Unit PR)" },
   { id: "82faa669-a2b6-4497-88cf-8556a867176f", name: "นิน MTN", email: "matanin@step.cmu.ac.th", roleTitle: "พนักงานออกแบบสร้างสรรค์ (Creative Designer)" },
   { id: "e2c2672d-81c4-411d-89e9-bcbb6eb374f5", name: "โอ๊ต CNB", email: "chonnikarn@step.cmu.ac.th", roleTitle: "PR (Unit PR)" },
   { id: "3ab19406-29cc-4430-b4bf-2cfe9a1c29b7", name: "แก้ว KYK", email: "kanyakorn@step.cmu.ac.th", roleTitle: "Content Creator (Unit Content)" },

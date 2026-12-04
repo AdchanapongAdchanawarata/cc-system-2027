@@ -1541,7 +1541,7 @@ function MeetingEmailModal({
       "ratiporn@step.cmu.ac.th",    // จอย RL
       "autcharaporn@step.cmu.ac.th",// พิม AC
       "lalipat@step.cmu.ac.th",     // เยียร์ LLP
-      "suthiarpa@step.cmu.ac.th",   // ลูกอิน STK
+      "thanchanok@step.cmu.ac.th",  // เตนท์ TC
       "matanin@step.cmu.ac.th",     // นิน MTN
       "chonnikarn@step.cmu.ac.th",  // โอ๊ต CNB
       "siriluk@step.cmu.ac.th",     // เอ็นจอย SLR

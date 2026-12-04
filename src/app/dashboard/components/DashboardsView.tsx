@@ -27,7 +27,7 @@ import {
   CANONICAL_KPIS
 } from "@/utils/okrSettings";
 import { resolveTaskCode } from "@/utils/taskCodeService";
-import { MemberProfile, parseMemberRecord, getMemberOfficialEmail, isExecutive, isOperationalAssignee, ensureCoreOperationalAssignees } from "@/utils/memberProfile";
+import { MemberProfile, parseMemberRecord, getMemberOfficialEmail, isExecutive, isOperationalAssignee, ensureCoreOperationalAssignees, getHistoricalMemberName } from "@/utils/memberProfile";
 import { createClient } from "@/utils/supabase/client";
 import { getCurrentActor } from "@/utils/auditLogger";
 import {
@@ -3646,7 +3646,11 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                                     <div className="mt-2 p-2 rounded-xl bg-slate-50 dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700 max-h-56 overflow-y-auto space-y-1.5 print:hidden">
                                       {linkedTasks.map((t) => {
                                         const ownerProf = t.ownerAssigneeId ? memberProfileMap.get(t.ownerAssigneeId) : undefined;
-                                        const ownerName = ownerProf?.name || assignees.find(a => a.id === t.ownerAssigneeId)?.name || "ยังไม่ระบุ";
+                                        const ownerName =
+                                          ownerProf?.name ||
+                                          assignees.find(a => a.id === t.ownerAssigneeId)?.name ||
+                                          (t.isCompleted ? getHistoricalMemberName(t.ownerAssigneeId, t.historicalOwnerName) : null) ||
+                                          "ยังไม่ระบุ";
                                         const taskCode = resolveTaskCode({ unit: t.unit, id: t.id, created_at: t.createdAt });
                                         return (
                                           <button
@@ -3892,7 +3896,11 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                                           ) : (
                                             linkedTasks.map((t) => {
                                               const ownerProf = t.ownerAssigneeId ? memberProfileMap.get(t.ownerAssigneeId) : undefined;
-                                              const ownerName = ownerProf?.name || assignees.find(a => a.id === t.ownerAssigneeId)?.name || "ยังไม่ระบุ";
+                                              const ownerName =
+                                                ownerProf?.name ||
+                                                assignees.find(a => a.id === t.ownerAssigneeId)?.name ||
+                                                (t.isCompleted ? getHistoricalMemberName(t.ownerAssigneeId, t.historicalOwnerName) : null) ||
+                                                "ยังไม่ระบุ";
                                               const taskCode = resolveTaskCode({ unit: t.unit, id: t.id, created_at: t.createdAt });
                                               return (
                                                 <button

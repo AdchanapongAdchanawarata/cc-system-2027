@@ -106,13 +106,11 @@ export const DEFAULT_MEMBER_METADATA: Record<string, {
     email: "lalipat@step.cmu.ac.th",
     cmuEmail: "lalipat.l@cmu.ac.th"
   },
-  "ลูกอิน STK": {
-    fullName: "นางสาวสุทธิอาภา คุ้มครอง",
-    position: "Content Creator (Unit Content)",
-    phone: "087-1910010",
-    enName: "Suthiarpa Koomkrong",
-    email: "suthiarpa@step.cmu.ac.th",
-    cmuEmail: "suthiarpa.k@cmu.ac.th"
+  "เตนท์ TC": {
+    fullName: "นางสาวธัญชนก หน่วยเดชา",
+    position: "พนักงานสร้างสรรค์และสื่อสารองค์กร",
+    phone: "065-0849588",
+    email: "thanchanok@step.cmu.ac.th"
   },
   "นิน MTN": {
     fullName: "นางสาวมัทนิน ยงค์ไสว",
@@ -171,7 +169,7 @@ export const MEMBER_EMAIL_MAP: Record<string, string> = {
   "จอย RL": "ratiporn@step.cmu.ac.th",
   "พิม AC": "autcharaporn@step.cmu.ac.th",
   "เยียร์ LLP": "lalipat@step.cmu.ac.th",
-  "ลูกอิน STK": "suthiarpa@step.cmu.ac.th",
+  "เตนท์ TC": "thanchanok@step.cmu.ac.th",
   "นิน MTN": "matanin@step.cmu.ac.th",
   "โอ๊ต CNB": "chonnikarn@step.cmu.ac.th",
   "เอ็นจอย SLR": "siriluk@step.cmu.ac.th",
@@ -337,14 +335,19 @@ export const CORE_OPERATIONAL_MEMBERS: ReadonlyArray<{
   { id: "d99de87a-eb50-4383-a050-1f24a52b4620", name: "จอย RL", email: "ratiporn@step.cmu.ac.th", unit: "creative|assignee" },
   { id: "47adfbc2-8d0e-4dc7-87ad-98895be82026", name: "พิม AC", email: "autcharaporn@step.cmu.ac.th", unit: "creative|assignee" },
   { id: "7800682c-8aed-45cf-ab31-45473fd16e3d", name: "เยียร์ LLP", email: "lalipat@step.cmu.ac.th", unit: "creative|assignee" },
-  { id: "b04669b5-6e86-4629-9e66-57d464881653", name: "ลูกอิน STK", email: "suthiarpa@step.cmu.ac.th", unit: "content|assignee" },
   { id: "82faa669-a2b6-4497-88cf-8556a867176f", name: "นิน MTN", email: "matanin@step.cmu.ac.th", unit: "creative|assignee" },
   { id: "e2c2672d-81c4-411d-89e9-bcbb6eb374f5", name: "โอ๊ต CNB", email: "chonnikarn@step.cmu.ac.th", unit: "pr|assignee" },
   { id: "a2cf6e47-fc1c-4c19-b080-fe4b57f4a66a", name: "เอ็นจอย SLR", email: "siriluk@step.cmu.ac.th", unit: "content|assignee" },
   { id: "3ab19406-29cc-4430-b4bf-2cfe9a1c29b7", name: "แก้ว KYK", email: "kanyakorn@step.cmu.ac.th", unit: "content|assignee" },
   { id: "6984154a-2975-4040-a557-aec9d090377f", name: "ต้า TTY", email: "thitiya@step.cmu.ac.th", unit: "pr|assignee" },
+  { id: "2971fb2a-26b3-41ce-a595-c27cfe4a3f41", name: "เตนท์ TC", email: "thanchanok@step.cmu.ac.th", unit: "pr|assignee" },
   { id: "fa87becd-45b3-4590-b381-ded430ce7975", name: "ก้อง IK", email: "itsara@step.cmu.ac.th", unit: "creative|assignee" },
 ];
+
+// ทะเบียนชื่อประวัติสำหรับอดีตสมาชิกที่ถูกลบออกจากระบบแล้ว (ใช้แสดงเฉพาะข้อความประวัติในใบงาน Completed เดิมเท่านั้น)
+export const HISTORICAL_MEMBER_NAMES: Record<string, string> = {
+  "b04669b5-6e86-4629-9e66-57d464881653": "ลูกอิน STK",
+};
 
 export const CORE_OPERATIONAL_MEMBER_IDS = new Set(CORE_OPERATIONAL_MEMBERS.map((m) => m.id));
 export const CORE_OPERATIONAL_MEMBER_NAMES = new Set(CORE_OPERATIONAL_MEMBERS.map((m) => m.name));
@@ -355,7 +358,6 @@ export const CORE_OPERATIONAL_EMAILS = new Set([
   "ratiporn.k@cmu.ac.th",
   "autcharaporn.s@cmu.ac.th",
   "lalipat.l@cmu.ac.th",
-  "suthiarpa.k@cmu.ac.th",
   "matanin.y@cmu.ac.th",
   "chonnikarn.b@cmu.ac.th",
   "siriluk.k@cmu.ac.th",
@@ -365,7 +367,7 @@ export const CORE_OPERATIONAL_EMAILS = new Set([
 ]);
 
 /**
- * Returns the official short name for a known core member ID (fallback if assignees list hasn't loaded or is filtered)
+ * Returns the official short name for a known active core member ID
  */
 export function getAssigneeFallbackName(assigneeId?: string | null): string | null {
   if (!assigneeId) return null;
@@ -374,28 +376,35 @@ export function getAssigneeFallbackName(assigneeId?: string | null): string | nu
 }
 
 /**
- * Ensures all 12 core operational CC TEAM members are always present in an assignees list
+ * คืนชื่อสำหรับแสดงในประวัติใบงานเดิม (รวมอดีตสมาชิกที่ถูกลบออกจาก Manage Team ไปแล้ว)
  */
-export function ensureCoreOperationalAssignees<T extends { id: string; name: string; email?: string; unit?: string }>(
+export function getHistoricalMemberName(
+  assigneeId?: string | null,
+  explicitHistoricalName?: string | null
+): string | null {
+  if (explicitHistoricalName && explicitHistoricalName.trim()) {
+    return explicitHistoricalName.trim();
+  }
+  if (!assigneeId) return null;
+  const active = CORE_OPERATIONAL_MEMBERS.find((m) => m.id === assigneeId);
+  if (active) return active.name;
+  return HISTORICAL_MEMBER_NAMES[assigneeId] || null;
+}
+
+/**
+ * คัดกรองเฉพาะสมาชิกสายปฏิบัติการที่ยังอยู่ในระบบจริงตามตาราง assignees ใน Supabase (is_active !== false)
+ * เมื่อลบหรือปิดการใช้งานคนใน Manage Team ชื่อจะหายไปจากทุกหน้าในระบบทันทีโดยไม่ถูกสร้างซ้ำกลับมาอีก
+ */
+export function ensureCoreOperationalAssignees<T extends { id: string; name: string; email?: string; unit?: string; is_active?: boolean; isActive?: boolean }>(
   rawAssignees: T[] | null | undefined
 ): T[] {
-  const list = (rawAssignees || []).filter((a) => isOperationalAssignee(a));
-  const existingIds = new Set(list.map((a) => a.id));
-  const existingNames = new Set(list.map((a) => (a.name || "").trim()));
-
-  const result = [...list];
-  for (const core of CORE_OPERATIONAL_MEMBERS) {
-    if (!existingIds.has(core.id) && !existingNames.has(core.name)) {
-      result.push({
-        id: core.id,
-        name: core.name,
-        email: core.email,
-        unit: core.unit,
-        is_active: true,
-      } as unknown as T);
-    }
+  if (!rawAssignees || rawAssignees.length === 0) {
+    return [];
   }
-  return result;
+  return rawAssignees.filter((a) => {
+    if (a.is_active === false || a.isActive === false) return false;
+    return isOperationalAssignee(a);
+  });
 }
 
 /**

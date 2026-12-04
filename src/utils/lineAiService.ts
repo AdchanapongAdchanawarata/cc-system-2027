@@ -36,7 +36,7 @@ export const TEAM_MEMBERS_MAP: Record<string, TeamMemberInfo> = {
   "พิม": { fullName: "อัจฉราพร ชูศรี", code: "AC", role: "Creative Designer", unit: "Design" },
   "เยียร์": { fullName: "ลลิตภัทร ปัญญา", code: "LLP", role: "Creative Designer", unit: "Design" },
   "นิน": { fullName: "มทานินทร์ นันตา", code: "MTN", role: "Creative Designer", unit: "Design" },
-  "ลูกอิน": { fullName: "สุทธิอาภา คุ้มครอง", code: "STK", role: "Content Creator", unit: "Content" },
+  "เตนท์": { fullName: "ธัญชนก หน่วยเดชา", code: "TC", role: "PR", unit: "PR" },
   "โอ๊ต": { fullName: "ชนนิกานต์ บุญแก้ว", code: "CNB", role: "PR", unit: "PR" },
   "เอ็นจอย": { fullName: "ศิริลักษณ์ กันจะนะ", code: "SLR", role: "Content Creator", unit: "Content" },
   "แก้ว": { fullName: "กัลยกร อภิวงศ์", code: "KYK", role: "Content Creator", unit: "Content" },
@@ -118,7 +118,7 @@ export function getProperCallerName(rawName?: string): string {
 // Order prioritized to match longer names first (e.g. "เอ็นจอย" before "จอย")
 const MATCHABLE_MEMBERS = [
   { nick: "เอ็นจอย", code: "SLR", info: TEAM_MEMBERS_MAP["เอ็นจอย"] },
-  { nick: "ลูกอิน", code: "STK", info: TEAM_MEMBERS_MAP["ลูกอิน"] },
+  { nick: "เตนท์", code: "TC", info: TEAM_MEMBERS_MAP["เตนท์"] },
   { nick: "แก้วก่อ", code: "KYK", info: TEAM_MEMBERS_MAP["แก้วก่อ"] },
   { nick: "จ๊อบ", code: "AA", info: TEAM_MEMBERS_MAP["จ๊อบ"] },
   { nick: "วา", code: "WK", info: TEAM_MEMBERS_MAP["วา"] },
@@ -572,7 +572,7 @@ const DEFAULT_ID_TO_NICK: Record<string, string> = {
   "82faa669-a2b6-4497-88cf-8856a867176f": "นิน",
   "82faa669-a2b6-4497-88cf-8556a867176f": "นิน",
   "3ab19406-29cc-4430-b4bf-2cfe9a1c29b7": "แก้วก่อ",
-  "b04669b5-6e86-4629-9e66-57d464881653": "ลูกอิน",
+  "2971fb2a-26b3-41ce-a595-c27cfe4a3f41": "เตนท์",
   "a2cf6e47-fc1c-4c19-b080-fe4b57f4a66a": "เอ็นจอย",
   "e2c2672d-81c4-411d-89e9-bcbb6eb374f5": "โอ๊ต",
   "6984154a-2975-4040-a557-aec9d090377f": "ต้า",
@@ -722,7 +722,7 @@ export async function queryLineAI(
    - "Itsara" -> เรียก "พี่ก้อง" (Creative Designer - Unit Design, รหัสประจำตัว IK)
    - "Kaewkor 🌻" -> เรียก "พี่แก้วก่อ" (Content Creator - Unit Content, รหัสประจำตัว KYK)
    - "Lalynn 🐤" -> เรียก "พี่เยียร์" (Creative Designer - Unit Design, รหัสประจำตัว LLP)
-   - "Leēk ╰innn♡~~" -> เรียก "พี่ลูกอิน" (Content Creator - Unit Content, รหัสประจำตัว STK)
+   - "เตนท์" -> เรียก "พี่เตนท์" (PR - Unit PR, รหัสประจำตัว TC)
    - "ma.ta.nin" -> เรียก "พี่นิน" (Creative Designer - Unit Design, รหัสประจำตัว MTN)
    - "Oat 🍉" -> เรียก "พี่โอ๊ต" (PR - Unit PR, รหัสประจำตัว CNB)
    - "RATI.JOY" -> เรียก "พี่จอย" (Creative Designer - Unit Design, รหัสประจำตัว RL)

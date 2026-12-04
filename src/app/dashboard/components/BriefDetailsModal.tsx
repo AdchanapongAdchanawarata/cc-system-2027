@@ -29,7 +29,7 @@ import StepQuotationModal, { StepQuotationData, formatCurrency } from "./StepQuo
 import { getCloudJson, setCloudJson, CLOUD_KEYS } from "@/utils/cloudSyncService";
 import { RSP_UNIVERSITIES, PressReleaseItem } from "./RspPressReport";
 import { Assignee3DAvatarBadge } from "@/components/Assignee3DAvatarBadge";
-import { isOperationalAssignee, ensureCoreOperationalAssignees, getAssigneeFallbackName } from "@/utils/memberProfile";
+import { isOperationalAssignee, ensureCoreOperationalAssignees, getAssigneeFallbackName, getHistoricalMemberName } from "@/utils/memberProfile";
 import { isCcPmProject } from "@/utils/stats";
 import { TaskRevisionEntry } from "@/utils/dataIntegrityGuard";
 import { resolvePmRevenueSector, resolveTaskGoalMapping } from "@/config/goalFrameworkConfig";
@@ -1044,7 +1044,14 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                         renderValue={(val) => {
                           const matched = operationalAssignees.find((a: any) => a.id === val) || assignees.find((a: any) => a.id === val);
                           const resolvedName = matched?.name || getAssigneeFallbackName(val);
-                          if (!resolvedName) return "Unassigned (รอมอบหมาย)";
+                          if (!resolvedName) {
+                            const isDone = brief.status === "completed" || brief.status === "complete";
+                            const histName = isDone ? getHistoricalMemberName(val, brief.details?.historical_owner_name) : null;
+                            if (histName) {
+                              return <span className="truncate text-slate-600">{histName}</span>;
+                            }
+                            return "Unassigned (รอมอบหมาย)";
+                          }
                           return (
                             <div className="flex items-center gap-2 truncate">
                               <Assignee3DAvatarBadge name={resolvedName} size={20} showBorder />
@@ -1271,6 +1278,15 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                                     dropdownClassName="w-48 text-[12px]"
                                     placeholder="เลือกผู้ช่วย..."
                                     value={assistant.assignee_id || ""}
+                                    renderValue={(val) => {
+                                      const matched = operationalAssignees.find((a: any) => a.id === val) || assignees.find((a: any) => a.id === val);
+                                      return (
+                                        matched?.name ||
+                                        getAssigneeFallbackName(val) ||
+                                        getHistoricalMemberName(val, assistant.historical_name || assistant.name) ||
+                                        "เลือกผู้ช่วย..."
+                                      );
+                                    }}
                                     onChange={(val) => {
                                       const newAssistants = [...(brief.details.assistants)];
                                       newAssistants[index].assignee_id = val;
@@ -1526,7 +1542,13 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
           {(() => {
             const taskGoal = computeTaskGoalBreakdown(brief);
             const ownerAssignee = assignees.find((a: any) => a.id === taskGoal.ownerAssigneeId);
-            const ownerLabel = ownerAssignee?.name || getAssigneeFallbackName(taskGoal.ownerAssigneeId || "") || "ยังไม่ระบุผู้รับผิดชอบ";
+            const ownerLabel =
+              ownerAssignee?.name ||
+              getAssigneeFallbackName(taskGoal.ownerAssigneeId || "") ||
+              (taskGoal.bucket === "completed"
+                ? getHistoricalMemberName(taskGoal.ownerAssigneeId, taskGoal.historicalOwnerName)
+                : null) ||
+              "ยังไม่ระบุผู้รับผิดชอบ";
             const bucketBadge =
               taskGoal.bucket === "completed"
                 ? {
@@ -1606,7 +1628,11 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                             🤝 ผู้ช่วย:{" "}
                             {entry.assistantBreakdown.map((ast, idx) => {
                               const astObj = assignees.find((a: any) => a.id === ast.assigneeId);
-                              const astName = astObj?.name || getAssigneeFallbackName(ast.assigneeId) || "ผู้ช่วย";
+                              const astName =
+                                astObj?.name ||
+                                getAssigneeFallbackName(ast.assigneeId) ||
+                                getHistoricalMemberName(ast.assigneeId, ast.historicalName) ||
+                                "ผู้ช่วย";
                               return (
                                 <span key={idx} className="mr-1.5">
                                   <strong className="text-slate-800">{astName}</strong> ({ast.percentage}% = <strong className="font-mono text-indigo-700">฿{ast.baht.toLocaleString()}</strong>)

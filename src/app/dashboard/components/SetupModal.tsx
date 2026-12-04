@@ -28,6 +28,7 @@ import {
   saveStoredOKRSettings, 
   fetchOKRSettingsFromSupabase,
   saveOKRSettingsToSupabase,
+  removeMemberFromOKRSettings,
   findMemberResponsibility,
   distributeEqualPercentages,
   CANONICAL_KPIS,
@@ -505,31 +506,77 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
   const handleDeleteAssignee = async (id: string, name: string) => {
     if (isReadOnly) return;
 
-    // Architectural Safeguard: Block hard DELETE if member is a core operational member or has linked tasks
-    const canonical = resolveCanonicalAssignee(id) || resolveCanonicalAssignee(name);
-    const linkedTasksCount = activeBriefs.filter(
-      (b: any) =>
-        b.assignee_id === id ||
-        b.details?.assignee_name === name ||
-        (Array.isArray(b.details?.assistants) && b.details.assistants.some((ast: any) => ast.assignee_id === id))
-    ).length;
+    const confirmed = confirm(
+      `ยืนยันการลบรายชื่อ "${name}" ออกจากระบบหรือไม่?\n\n` +
+      `• ชื่อจะหายไปจากทุกหน้าในระบบ และถูกนำออกจากตารางแบ่งค่า R01–R08 ทันที (โดยไม่รีเซ็ต % ของสมาชิกคนอื่น)\n` +
+      `• งานที่ยังทำไม่เสร็จ (Pending / In Progress) จะถูกนำชื่อออกจากผู้ช่วย/ผู้รับผิดชอบอัตโนมัติ\n` +
+      `• งานที่เสร็จแล้ว (Completed) จะยังคงข้อความชื่อ "${name}" ไว้ในประวัติใบงาน และยังคงนับยอดเงินเข้า KPI • TR • R ของทีมตามปกติ`
+    );
+    if (!confirmed) return;
 
-    if (canonical || linkedTasksCount > 0) {
-      const shouldDeactivate = confirm(
-        `🛡️ ระบบป้องกันข้อมูลสูญหาย (Ironclad Integrity Guard):\n\n` +
-        `ไม่สามารถลบถาวร (Hard Delete) รายชื่อ "${name}" ได้ เนื่องจากเป็นสมาชิกหลักของทีม หรือมีประวัติงานที่เชื่อมโยงอยู่ (${linkedTasksCount} งาน) การลบถาวรจะทำให้งานหลุดจากผู้รับผิดชอบและค่า TR/R ผิดพลาด\n\n` +
-        `คุณต้องการเปลี่ยนสถานะของ "${name}" เป็น "พักการใช้งาน (Inactive)" แทนหรือไม่? (ข้อมูลงานและ UUID เดิมจะถูกรักษาไว้ 100%)`
-      );
-      if (shouldDeactivate) {
-        await supabase.from('assignees').update({ is_active: false }).eq('id', id);
-        fetchData();
+    try {
+      // 1. อัปเดตใบงานใน Supabase: งาน Completed เก็บชื่อประวัติไว้ | งานยังไม่เสร็จนำชื่อออกอัตโนมัติ
+      const { data: allBriefs } = await supabase
+        .from('briefs')
+        .select('id, status, assignee_id, details');
+
+      for (const b of allBriefs || []) {
+        if (!b) continue;
+        const details = b.details || {};
+        const isPurgedOrDeleted = b.status === 'purged' || details.is_deleted === true || details.is_permanently_deleted === true;
+        const isCompleted = !isPurgedOrDeleted && (b.status === 'completed' || b.status === 'complete');
+        const isOwner = b.assignee_id === id;
+        const rawAsts: any[] = Array.isArray(details.assistants) ? details.assistants : [];
+        const hasAst = rawAsts.some((ast: any) => ast && ast.assignee_id === id);
+
+        if (!isOwner && !hasAst) continue;
+
+        if (isCompleted) {
+          const nextAssistants = rawAsts.map((ast: any) =>
+            ast && ast.assignee_id === id
+              ? { ...ast, historical_name: ast.historical_name || name }
+              : ast
+          );
+          const nextDetails = {
+            ...details,
+            ...(isOwner ? { historical_owner_name: details.historical_owner_name || name, historical_owner_id: id } : {}),
+            ...(hasAst ? { assistants: nextAssistants } : {}),
+          };
+          const updatePayload: any = { details: nextDetails };
+          // ปลด Foreign Key assignee_id หลังประทับชื่อประวัติลง details.historical_owner_name เรียบร้อยแล้ว
+          if (isOwner) {
+            updatePayload.assignee_id = null;
+          }
+          await supabase.from('briefs').update(updatePayload).eq('id', b.id);
+        } else {
+          const nextAssistants = rawAsts.filter((ast: any) => ast && ast.assignee_id !== id);
+          const nextDetails = {
+            ...details,
+            ...(hasAst ? { assistants: nextAssistants } : {}),
+          };
+          const updatePayload: any = { details: nextDetails };
+          if (isOwner) {
+            updatePayload.assignee_id = null;
+          }
+          await supabase.from('briefs').update(updatePayload).eq('id', b.id);
+        }
       }
-      return;
-    }
 
-    if (confirm(`คุณต้องการลบรายชื่อ "${name}" ออกจากทีมใช่หรือไม่?`)) {
+      // 2. นำเฉพาะแถวของสมาชิกคนนี้ออกจากตารางจัดสรรค่า R01–R08 โดยไม่รีเซ็ตสัดส่วนคนอื่น
+      const updatedOkr = await removeMemberFromOKRSettings(id, name);
+      setOkrState(updatedOkr);
+
+      // 3. ลบรายชื่อออกจากตาราง assignees เพื่อให้หายไปจากทุกหน้าในระบบทันที
       await supabase.from('assignees').delete().eq('id', id);
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('cc_assignees_updated'));
+        window.dispatchEvent(new Event('cc_tasks_updated'));
+      }
       fetchData();
+    } catch (err: any) {
+      console.error('Failed to delete assignee cleanly:', err);
+      alert('เกิดข้อผิดพลาดในการลบรายชื่อ: ' + (err?.message || 'กรุณาลองใหม่อีกครั้ง'));
     }
   };
 
@@ -1419,7 +1466,14 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                 <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden space-y-3 p-4 sm:p-5">
                   {(() => {
                     const allRMetrics = okrState.krs.flatMap(kr => kr.rMetrics);
-                    const ops = assignees.filter(a => a.role !== 'executive' && !(a.unit || '').includes('|executive'));
+                    const ops = assignees.filter(
+                      a =>
+                        a.isActive &&
+                        a.role !== 'executive' &&
+                        a.role !== 'viewer' &&
+                        !(a.unit || '').includes('|executive') &&
+                        !(a.unit || '').includes('|viewer')
+                    );
 
                     return (
                       <>

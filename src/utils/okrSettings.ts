@@ -254,11 +254,11 @@ const CORE_MEMBER_ROSTER: Array<{ memberId: string; memberName: string }> = [
   { memberId: "47adfbc2-8d0e-4dc7-87ad-98895be82026", memberName: "พิม AC" },
   { memberId: "7800682c-8aed-45cf-ab31-45473fd16e3d", memberName: "เยียร์ LLP" },
   { memberId: "82faa669-a2b6-4497-88cf-8556a867176f", memberName: "นิน MTN" },
-  { memberId: "b04669b5-6e86-4629-9e66-57d464881653", memberName: "ลูกอิน STK" },
   { memberId: "a2cf6e47-fc1c-4c19-b080-fe4b57f4a66a", memberName: "เอ็นจอย SLR" },
   { memberId: "3ab19406-29cc-4430-b4bf-2cfe9a1c29b7", memberName: "แก้ว KYK" },
   { memberId: "e2c2672d-81c4-411d-89e9-bcbb6eb374f5", memberName: "โอ๊ต CNB" },
   { memberId: "6984154a-2975-4040-a557-aec9d090377f", memberName: "ต้า TTY" },
+  { memberId: "2971fb2a-26b3-41ce-a595-c27cfe4a3f41", memberName: "เตนท์ TC" },
 ];
 
 function buildDefaultEqualResponsibilities(
@@ -288,7 +288,8 @@ export function findMemberResponsibility(
   memberId: string,
   memberName?: string
 ): MemberMetricResponsibility | undefined {
-  const source = list && list.length > 0 ? list : DEFAULT_MEMBER_RESPONSIBILITIES;
+  const hasExplicitList = Boolean(list && list.length > 0);
+  const source = hasExplicitList ? list! : DEFAULT_MEMBER_RESPONSIBILITIES;
   const byId = source.find((r) => r.memberId === memberId);
   if (byId) return byId;
   if (memberName) {
@@ -303,13 +304,9 @@ export function findMemberResponsibility(
     });
     if (byName) return byName;
   }
-  return DEFAULT_MEMBER_RESPONSIBILITIES.find((r) => {
-    if (r.memberId === memberId) return true;
-    if (!memberName) return false;
-    const cleanTarget = memberName.trim().toLowerCase();
-    const cleanR = (r.memberName || "").trim().toLowerCase();
-    return cleanR === cleanTarget || cleanR.split(/\s+/)[0] === cleanTarget.split(/\s+/)[0];
-  });
+  // หากมีรายการที่บันทึกไว้แล้วและไม่พบชื่อสมาชิกในรายการ ให้คืนค่า undefined (0%) ทันที ไม่ดึงค่า Default กลับมาซ้ำ
+  if (hasExplicitList) return undefined;
+  return undefined;
 }
 
 export const SATISFACTION_CRITERIA = [
@@ -348,7 +345,7 @@ export const SATISFACTION_CRITERIA = [
 // -------------------------------------------------------------
 // LOCAL STORAGE KEY & SCHEMA MIGRATION GUARD (v3: TR01–TR03 / R01–R08)
 // -------------------------------------------------------------
-const STORAGE_KEY = "cc_tr_r_kpi_settings_v3_fy70";
+const STORAGE_KEY = "cc_tr_r_kpi_settings_v4_fy70";
 const CURRENT_SCHEMA_VERSION = 3;
 
 export function computeReachEngagementValues(
@@ -494,20 +491,7 @@ function mergeMemberResponsibilities(
     };
   });
 
-  DEFAULT_MEMBER_RESPONSIBILITIES.forEach((def) => {
-    const exists = findMemberResponsibility(merged, def.memberId, def.memberName);
-    if (!exists) {
-      merged.push({
-        memberId: def.memberId,
-        memberName: def.memberName,
-        rResponsibilities: { ...def.rResponsibilities },
-        tipResponsibilities: {},
-      });
-    } else if (exists.memberId !== def.memberId) {
-      exists.memberId = def.memberId;
-    }
-  });
-
+  // ไม่ยัดรายชื่อคงที่กลับเข้าไปอัตโนมัติ เพื่อให้คนที่ถูกลบออกจาก Manage Team หายออกจากตารางแบ่งค่า R ถาวร
   return merged;
 }
 
@@ -657,6 +641,29 @@ export async function saveOKRSettingsToSupabase(
   }
 }
 
+/**
+ * นำสมาชิกที่ถูกลบใน Manage Team ออกจากตารางจัดสรรค่า R01–R08 โดยไม่รีเซ็ตค่า % ของสมาชิกคนอื่น
+ */
+export async function removeMemberFromOKRSettings(
+  memberId: string,
+  memberName?: string
+): Promise<OKRSettingsState> {
+  const current = await fetchOKRSettingsFromSupabase();
+  const cleanName = (memberName || "").trim().toLowerCase();
+  const nextResponsibilities = (current.memberResponsibilities || []).filter((m) => {
+    if (m.memberId === memberId) return false;
+    if (cleanName && (m.memberName || "").trim().toLowerCase() === cleanName) return false;
+    return true;
+  });
+  const nextState: OKRSettingsState = {
+    ...current,
+    memberResponsibilities: nextResponsibilities,
+    lastUpdated: new Date().toISOString(),
+  };
+  await saveOKRSettingsToSupabase(nextState);
+  return nextState;
+}
+
 export function computeActiveTarget(
   baseTarget: number,
   allMembersCount: number,
@@ -673,6 +680,7 @@ export function computeActiveTarget(
 // -------------------------------------------------------------
 export interface LinkedRTaskAssistantShare {
   assigneeId: string;
+  historicalName?: string;
   percentage: number;
   baht: number;
 }
@@ -691,6 +699,7 @@ export interface LinkedRTaskItem {
   kpiCode: KPICode;
   amountBaht: number;
   ownerAssigneeId: string | null;
+  historicalOwnerName?: string;
   ownerPercentage: number;
   ownerBaht: number;
   assistantsBaht: number;
@@ -723,6 +732,7 @@ export interface TaskGoalFinancialBreakdown {
   okrLinks: string[];
   sectorLabel: string;
   ownerAssigneeId: string | null;
+  historicalOwnerName?: string;
   ownerPercentage: number;
   rEntries: TaskREntryBreakdown[];
 }
@@ -936,8 +946,8 @@ export function computeTaskGoalBreakdown(brief: any): TaskGoalFinancialBreakdown
     ? "completed"
     : "pipeline";
 
-  const rawAssistants: Array<{ assignee_id?: string; percentage?: number }> = Array.isArray(details.assistants)
-    ? details.assistants.filter((a: any) => a && a.assignee_id && Number(a.percentage) > 0)
+  const rawAssistants: Array<{ assignee_id?: string; historical_name?: string; name?: string; percentage?: number }> = Array.isArray(details.assistants)
+    ? details.assistants.filter((a: any) => a && (a.assignee_id || a.historical_name) && Number(a.percentage) > 0)
     : [];
   const totalAstPct = Math.min(
     100,
@@ -951,7 +961,8 @@ export function computeTaskGoalBreakdown(brief: any): TaskGoalFinancialBreakdown
     const assistantBreakdown: LinkedRTaskAssistantShare[] = rawAssistants.map((a) => {
       const pct = Number(a.percentage) || 0;
       return {
-        assigneeId: String(a.assignee_id),
+        assigneeId: String(a.assignee_id || ""),
+        historicalName: a.historical_name || a.name || undefined,
         percentage: pct,
         baht: Math.round((amountBaht * pct) / 100),
       };
@@ -1007,6 +1018,7 @@ export function computeTaskGoalBreakdown(brief: any): TaskGoalFinancialBreakdown
     okrLinks: mapping.okrLinks,
     sectorLabel,
     ownerAssigneeId: brief?.assignee_id || null,
+    historicalOwnerName: details.historical_owner_name || details.assignee_name || undefined,
     ownerPercentage,
     rEntries,
   };
@@ -1096,6 +1108,7 @@ export function computeRealtimeMetrics(
         kpiCode: entry.kpiCode,
         amountBaht: entry.amountBaht,
         ownerAssigneeId: breakdown.ownerAssigneeId,
+        historicalOwnerName: breakdown.historicalOwnerName,
         ownerPercentage: breakdown.ownerPercentage,
         ownerBaht: entry.ownerBaht,
         assistantsBaht: entry.assistantsBaht,

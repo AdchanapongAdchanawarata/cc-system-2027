@@ -414,11 +414,12 @@ export function resolveCanonicalMemberKey(identifier?: string): string {
     return "ต้า TTY";
   }
   if (
-    clean.includes("ลูกอิน") ||
-    clean.includes("stk") ||
-    clean === "b04669b5-6e86-4629-9e66-57d464881653"
+    clean.includes("เตนท์") ||
+    clean === "tc" ||
+    clean.endsWith(" tc") ||
+    clean === "2971fb2a-26b3-41ce-a595-c27cfe4a3f41"
   ) {
-    return "ลูกอิน STK";
+    return "เตนท์ TC";
   }
   if (
     clean.includes("อ.บ่าว") ||
@@ -494,7 +495,7 @@ export const MEMBER_DEFAULT_AVATARS: Record<string, string> = {
   "นิน MTN": "r2_c2_rect_glasses",
   "จอย RL": "r1_c8_bob_pink",
   "เยียร์ LLP": "r2_c7_pixie_earrings",
-  "ลูกอิน STK": "r1_c2_bangs_blazer",
+  "เตนท์ TC": "r1_c2_bangs_blazer",
   "ก้อง IK": "r2_c8_wavy_orange",
   "ก้อง": "r2_c8_wavy_orange",
   "วา WK": "r1_c2_bangs_blazer",

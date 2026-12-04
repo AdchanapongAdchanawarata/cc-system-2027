@@ -13,7 +13,7 @@ import {
   Ban, AlertCircle, Paperclip, Plus, Trash2, LifeBuoy, MapPin, Camera, 
   Check, Sparkles, PiggyBank, Star, MessageSquare, Minus, Building2,
   Landmark, Network, Globe, Link2, Copy, Loader2, ExternalLink, Newspaper,
-  Lock, Unlock, RotateCcw, History, Eye
+  Lock, Unlock, RotateCcw, History, Eye, Target
 } from "lucide-react";
 import { getStandardPriceForTask, shouldInternalTaskSkipEmail, shouldSkipEmailForInProgress, shouldSkipEmailForCompleted, getLeadTimeForTask } from "@/utils/pricing";
 import SatisfactionSurveyModal from "./SatisfactionSurveyModal";
@@ -32,7 +32,8 @@ import { Assignee3DAvatarBadge } from "@/components/Assignee3DAvatarBadge";
 import { isOperationalAssignee, ensureCoreOperationalAssignees, getAssigneeFallbackName } from "@/utils/memberProfile";
 import { isCcPmProject } from "@/utils/stats";
 import { TaskRevisionEntry } from "@/utils/dataIntegrityGuard";
-import { resolvePmRevenueSector } from "@/config/goalFrameworkConfig";
+import { resolvePmRevenueSector, resolveTaskGoalMapping } from "@/config/goalFrameworkConfig";
+import { computeTaskGoalBreakdown } from "@/utils/okrSettings";
 
 const ALL_CATEGORIES_BY_UNIT: Record<string, { name: string; desc: string }[]> = {
   creative: [
@@ -1432,36 +1433,33 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                               const isMain3 = ['creative', 'content', 'pr'].includes((brief.unit || '').toLowerCase());
                               const isNmco = val.toUpperCase().includes('NMCO');
                               const newOrg = isNmco ? 'RSP' : (isMain3 ? 'STeP' : (brief.details?.organization || 'STeP'));
+                              const nextDetailsBase = {
+                                ...brief.details,
+                                team: val,
+                                organization: newOrg,
+                                ...(isNmco ? { organization_type: 'government', client_sector: 'government' } : {}),
+                              };
+                              const mapping = resolveTaskGoalMapping({
+                                ...brief,
+                                decision_maker: val,
+                                details: nextDetailsBase,
+                              });
                               onUpdateField(brief.id, "decision_maker", val);
-                              if (isNmco) {
-                                onUpdateField(brief.id, "details", { 
-                                  ...brief.details, 
-                                  team: val,
-                                  organization: 'RSP',
-                                  organization_type: 'government',
-                                  client_sector: 'government',
-                                  selected_okr: 'KR2',
-                                  okr_kr: 'KR2',
-                                  r_metrics: ['R3', 'R4']
-                                });
-                                onUpdateField(brief.id, "okr_links", ['KR2', 'R3', 'R4']);
-                              } else if (newOrg === 'STeP') {
-                                onUpdateField(brief.id, "details", { 
-                                  ...brief.details, 
-                                  team: val,
-                                  organization: 'STeP',
-                                  selected_okr: 'KR1',
-                                  okr_kr: 'KR1',
-                                  r_metrics: ['R1', 'R2']
-                                });
-                                onUpdateField(brief.id, "okr_links", ['KR1', 'R1', 'R2']);
-                              } else {
-                                onUpdateField(brief.id, "details", { 
-                                  ...brief.details, 
-                                  team: val,
-                                  organization: newOrg
-                                });
-                              }
+                              onUpdateField(brief.id, "details", {
+                                ...nextDetailsBase,
+                                selected_okr: mapping.primaryTr,
+                                okr_kr: mapping.primaryTr,
+                                r_metrics: mapping.rCodes,
+                                goal_mapping: {
+                                  primary_tr: mapping.primaryTr,
+                                  tr_codes: mapping.trCodes,
+                                  r_codes: mapping.rCodes,
+                                  kpi_codes: mapping.kpiCodes,
+                                  is_pm_project: mapping.isPmProject,
+                                  pm_sector: mapping.pmSector,
+                                },
+                              });
+                              onUpdateField(brief.id, "okr_links", mapping.okrLinks);
                             }}
                             options={teamSelectOptions}
                             accentColor="orange"
@@ -1523,6 +1521,107 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
             </div>
 
           </div>
+
+          {/* Live Task-to-Goal Linkage Summary Card (KPI • TR01–TR03 • R01–R08 & Individual Attribution) */}
+          {(() => {
+            const taskGoal = computeTaskGoalBreakdown(brief);
+            const ownerAssignee = assignees.find((a: any) => a.id === taskGoal.ownerAssigneeId);
+            const ownerLabel = ownerAssignee?.name || getAssigneeFallbackName(taskGoal.ownerAssigneeId || "") || "ยังไม่ระบุผู้รับผิดชอบ";
+            const bucketBadge =
+              taskGoal.bucket === "completed"
+                ? {
+                    label: "✅ นับเข้ายอดสำเร็จจริง (Actual Achieved — Completed)",
+                    cls: "bg-emerald-100 text-emerald-900 border-emerald-300",
+                  }
+                : taskGoal.bucket === "pipeline"
+                ? {
+                    label: "⏳ นับเข้ายอด Pipeline อยู่ระหว่างดำเนินงาน",
+                    cls: "bg-indigo-100 text-indigo-900 border-indigo-300",
+                  }
+                : {
+                    label: "🚫 ไม่นับรวมในเป้าหมาย (งานยกเลิก/ถูกลบ)",
+                    cls: "bg-slate-200 text-slate-700 border-slate-300",
+                  };
+
+            return (
+              <div className="bg-gradient-to-r from-slate-50 via-orange-50/30 to-emerald-50/30 rounded-2xl border border-slate-200/90 p-4 shadow-2xs space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="p-1.5 rounded-xl bg-[#E03131]/10 text-[#E03131] shrink-0">
+                      <Target size={15} />
+                    </span>
+                    <div>
+                      <h4 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5 flex-wrap">
+                        <span>ความเชื่อมโยงเป้าหมายของใบงานนี้ (KPI • TR • R)</span>
+                        <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700">
+                          {taskGoal.sectorLabel}
+                        </span>
+                      </h4>
+                    </div>
+                  </div>
+                  <span className={`text-[10.5px] font-bold px-2.5 py-1 rounded-full border shrink-0 self-start sm:self-auto ${bucketBadge.cls}`}>
+                    {bucketBadge.label}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {taskGoal.rEntries.map((entry) => (
+                    <div
+                      key={entry.rCode}
+                      className={`p-3 rounded-xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5 ${
+                        taskGoal.rEntries.length === 1 ? "md:col-span-2" : ""
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white font-mono font-black text-[10.5px]">
+                              {entry.trCode}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-orange-100 text-orange-800 border border-orange-200 font-mono font-black text-[10.5px]">
+                              {entry.rCode}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200 font-mono font-bold text-[10px]">
+                              {entry.kpiLabel}
+                            </span>
+                          </div>
+                          <div className="text-xs font-bold text-slate-800 pt-0.5">
+                            {entry.rName}
+                          </div>
+                        </div>
+                        <div className="text-right font-mono shrink-0">
+                          <div className="text-sm sm:text-base font-black text-emerald-700">
+                            ฿{entry.amountBaht.toLocaleString()}
+                          </div>
+                          <div className="text-[10px] text-slate-400 font-sans">ยอดรวมเข้า {entry.rCode}</div>
+                        </div>
+                      </div>
+
+                      <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-600">
+                        <span>
+                          👤 ผู้รับผิดชอบหลัก: <strong className="text-slate-900">{ownerLabel}</strong> ({taskGoal.ownerPercentage}% = <strong className="font-mono text-emerald-700">฿{entry.ownerBaht.toLocaleString()}</strong>)
+                        </span>
+                        {entry.assistantBreakdown.length > 0 && (
+                          <span className="text-slate-600">
+                            🤝 ผู้ช่วย:{" "}
+                            {entry.assistantBreakdown.map((ast, idx) => {
+                              const astObj = assignees.find((a: any) => a.id === ast.assigneeId);
+                              const astName = astObj?.name || getAssigneeFallbackName(ast.assigneeId) || "ผู้ช่วย";
+                              return (
+                                <span key={idx} className="mr-1.5">
+                                  <strong className="text-slate-800">{astName}</strong> ({ast.percentage}% = <strong className="font-mono text-indigo-700">฿{ast.baht.toLocaleString()}</strong>)
+                                </span>
+                              );
+                            })}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Toast Notification when Survey Email is Dispatched */}
           {surveyNotifySuccess && (

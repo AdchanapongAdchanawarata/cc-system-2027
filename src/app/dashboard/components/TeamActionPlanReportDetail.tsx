@@ -974,7 +974,7 @@ export default function TeamActionPlanReportDetail() {
               <div className="text-xs font-bold text-slate-800 flex items-center gap-2">
                 <span>สรุปสถานะการเงินโครงการ CC (Financial Transparency)</span>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-white border border-amber-300 font-mono text-amber-900 font-bold">
-                  KR4 PROFIT
+                  TR01 • TR03 (KPI 14)
                 </span>
               </div>
               <p className="text-[10.5px] text-slate-500">

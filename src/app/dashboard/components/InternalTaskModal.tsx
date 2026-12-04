@@ -1925,7 +1925,7 @@ export default function InternalTaskModal({ onClose }: { onClose: () => void }) 
                 unit: 'internal',
                 project_name: quoteTitle,
                 decision_maker: 'CC',
-                okr_links: ['KR1', 'R1', 'R2'],
+                okr_links: ['TR02', 'R04', 'KPI5'],
                 details: quoteDetailsPayload,
               });
 

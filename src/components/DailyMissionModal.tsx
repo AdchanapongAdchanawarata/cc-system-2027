@@ -631,7 +631,7 @@ export default function DailyMissionModal({
             <div className="p-3.5 sm:p-4 rounded-xl bg-emerald-50/70 border border-emerald-200/80 text-neutral-900 space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800">
                 <Sparkles size={14} className="text-emerald-600" />
-                <span>ผลเชิงบวกต่อตัวชี้วัด (KR/R)</span>
+                <span>ผลเชิงบวกต่อตัวชี้วัด (KPI • TR • R)</span>
               </div>
               <p className="text-xs text-emerald-950/85 leading-relaxed font-normal">
                 {cleanPositiveImpact}

@@ -210,13 +210,13 @@ async function handleGetStatus(request: Request) {
     const upcomingEvents = [
       {
         action: 'monthly_performance_summary',
-        name: 'รายงานสรุปผลงานประจำเดือน & KR4 Profit (Monthly Performance Summary)',
+        name: 'รายงานสรุปผลงานประจำเดือน & เป้าหมาย TR01–TR03 • R01–R08 (Monthly Performance Summary)',
         targetGroup: 'CC TEAM (Executive)',
         targetMembers: quota?.execMembers || 17,
         scheduledDate: lastWorkdayStr,
         scheduledTime: '09:00 น.',
         isNextEvent: true,
-        note: 'วันทำการสุดท้ายของเดือน ตุลาคม ส่งตรงเข้ากลุ่ม CC TEAM สรุปผลงาน, Save Cost, โครงการ CC PM, OKRs และผลประเมินความพึงพอใจ',
+        note: 'วันทำการสุดท้ายของเดือน ตุลาคม ส่งตรงเข้ากลุ่ม CC TEAM สรุปผลงาน, Save Cost, โครงการ CC PM, KPI • TR01–TR03 • R01–R08 และผลประเมินความพึงพอใจ',
       },
       {
         action: 'weekly_executive_report',

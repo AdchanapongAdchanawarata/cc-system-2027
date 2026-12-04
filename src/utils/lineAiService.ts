@@ -693,7 +693,7 @@ export async function queryLineAI(
   );
 
   if (isAskingForLinksGeneral) {
-    return `ยินดีค่ะ${callerLabel}! น้อง CC จัดส่งลิงก์เข้าใช้งานระบบ CC Insights Portal และบริการสำคัญของทีมให้เรียบร้อยแล้วค่ะ 🌸✨\n\n📊 **CC Insights Portal & Dashboard ภาพรวม:**\n${SYSTEM_PORTAL_URLS.portal}\n\n🎯 **ระบบติดตามเป้าหมาย OKRs & KR/R Metrics:**\n${SYSTEM_PORTAL_URLS.okrGoals}\n\n📋 **กระดานบริหารจัดการงานทีม CC (Task Assignments):**\n${SYSTEM_PORTAL_URLS.assignments}\n\n📝 **ฟอร์มส่งบรีฟงานใหม่ (Request Creative Brief):**\n${SYSTEM_PORTAL_URLS.briefRequest}\n\n🔍 **ติดตามสถานะงานแบบเรียลไทม์ (Track Status):**\n${SYSTEM_PORTAL_URLS.trackStatus}\n\n📑 **ศูนย์รายงานข้อมูล ISO/KM/WI:**\n${SYSTEM_PORTAL_URLS.dataReports}\n\nสามารถคลิกที่ลิงก์ด้านบนเพื่อเข้าใช้งานได้ทันทีเลยนะคะ 🚀`;
+    return `ยินดีค่ะ${callerLabel}! น้อง CC จัดส่งลิงก์เข้าใช้งานระบบ CC Insights Portal และบริการสำคัญของทีมให้เรียบร้อยแล้วค่ะ 🌸✨\n\n📊 **CC Insights Portal & Dashboard ภาพรวม:**\n${SYSTEM_PORTAL_URLS.portal}\n\n🎯 **ระบบติดตามเป้าหมาย KPI • TR01–TR03 • R01–R08:**\n${SYSTEM_PORTAL_URLS.okrGoals}\n\n📋 **กระดานบริหารจัดการงานทีม CC (Task Assignments):**\n${SYSTEM_PORTAL_URLS.assignments}\n\n📝 **ฟอร์มส่งบรีฟงานใหม่ (Request Creative Brief):**\n${SYSTEM_PORTAL_URLS.briefRequest}\n\n🔍 **ติดตามสถานะงานแบบเรียลไทม์ (Track Status):**\n${SYSTEM_PORTAL_URLS.trackStatus}\n\n📑 **ศูนย์รายงานข้อมูล ISO/KM/WI:**\n${SYSTEM_PORTAL_URLS.dataReports}\n\nสามารถคลิกที่ลิงก์ด้านบนเพื่อเข้าใช้งานได้ทันทีเลยนะคะ 🚀`;
   }
 
   // 2. Try Gemini with Model Rotation if API Key is available
@@ -785,7 +785,7 @@ ${Object.entries(analytics.unitFinancials).map(([u, d], i) => `${i + 1}. ${u}: �
 
 🌐 ลิงก์ระบบสำคัญทั้งหมดของทีม CC:
 - CC Insights Portal & Dashboard ภาพรวม: ${SYSTEM_PORTAL_URLS.portal}
-- ระบบตัวชี้วัดเป้าหมาย OKRs & KR/R Metrics: ${SYSTEM_PORTAL_URLS.okrGoals}
+- ระบบตัวชี้วัดเป้าหมาย KPI • TR01–TR03 • R01–R08: ${SYSTEM_PORTAL_URLS.okrGoals}
 - กระดานติดตามและบริหารงานทีม CC: ${SYSTEM_PORTAL_URLS.assignments}
 - ฟอร์มส่งบรีฟงานใหม่: ${SYSTEM_PORTAL_URLS.briefRequest}
 - ตรวจสอบสถานะงาน: ${SYSTEM_PORTAL_URLS.trackStatus}
@@ -1108,7 +1108,7 @@ ${SYSTEM_PORTAL_URLS.portal}`;
 📊 **CC Insights Portal & Dashboard ภาพรวม:**
 ${SYSTEM_PORTAL_URLS.portal}
 
-🎯 **ระบบติดตามเป้าหมาย OKRs & KR/R Metrics:**
+🎯 **ระบบติดตามเป้าหมาย KPI • TR01–TR03 • R01–R08:**
 ${SYSTEM_PORTAL_URLS.okrGoals}
 
 📋 **กระดานบริหารจัดการงานทีม CC (Task Assignments):**

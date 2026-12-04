@@ -264,11 +264,11 @@ export default function LineDispatchHub() {
 
               <div>
                 <h4 className="text-sm font-black text-slate-900">
-                  Monthly Performance Summary (สรุปผลงาน & กำไร KR4 ประจำเดือน)
+                  Monthly Performance Summary (สรุปผลงาน &amp; เป้าหมาย TR01–TR03 • R01–R08 ประจำเดือน)
                 </h4>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">
                   เนื่องจาก <strong>30 ต.ค. เป็นวันทำการสุดท้ายของเดือน</strong> ระบบจะส่งรายงานสรุปผลงานภาพรวม, 
-                  Save Cost (Portfolio vs Delivered), โครงการ CC PM, ตัวชี้วัด OKRs, ผลประเมินความพึงพอใจ และสรุปกำไร KR4 เข้ากลุ่ม <strong>CC TEAM (17 ท่าน)</strong>
+                  Save Cost (Portfolio vs Delivered), โครงการ CC PM, ตัวชี้วัด KPI • TR01–TR03 • R01–R08 และผลประเมินความพึงพอใจเข้ากลุ่ม <strong>CC TEAM (17 ท่าน)</strong>
                 </p>
               </div>
 

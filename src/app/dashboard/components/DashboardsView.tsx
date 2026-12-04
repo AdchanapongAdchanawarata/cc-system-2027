@@ -146,7 +146,11 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
     }
     return "workloads";
   });
-  const [goalTypeFilter, setGoalTypeFilter] = useState<"all" | "KR" | "TIP">("all");
+  const [goalTypeFilter, setGoalTypeFilter] = useState<"all" | "table" | "cards">("all");
+  const [expandedRCodes, setExpandedRCodes] = useState<Record<string, boolean>>({});
+  const toggleExpandRCode = (rCode: string) => {
+    setExpandedRCodes((prev) => ({ ...prev, [rCode]: !prev[rCode] }));
+  };
   const [viewMode, setViewMode] = useState<"individual" | "combined">("individual");
   const [unitFilter, setUnitFilter] = useState<string>("All");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -1234,26 +1238,25 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
     });
     text += `\n`;
 
-    // 4.1 OKRs & Key Results (KR / R Metrics)
+    // 4.1 KPI • TR (TR01–TR03) • R (R01–R08)
     text += `------------------------------------------------------------\n`;
-    text += `5. สรุปความก้าวหน้าตัวชี้วัด OKRs & R รายตัว (Key Results & Performance Metrics)\n`;
+    text += `5. สรุปความก้าวหน้าเป้าหมายและตัวชี้วัดหลัก (KPI • TR01–TR03 • R01–R08)\n`;
     text += `------------------------------------------------------------\n`;
-    if (realtimeMetrics && realtimeMetrics.krs && realtimeMetrics.krs.length > 0) {
-      realtimeMetrics.krs.forEach((krRes) => {
-        const kr = krRes.kr;
-        text += `🎯 [${kr.code}] ${kr.name} (น้ำหนัก ${kr.weightPercent}%)\n`;
-        krRes.rResults.forEach((r) => {
-          const formattedActual = r.isCurrency ? `฿${r.actual.toLocaleString()}` : (r.isPercentage ? `${r.actual}%` : `${r.actual.toLocaleString()} ${r.unit}`);
-          const formattedTarget = r.isCurrency ? `฿${r.target.toLocaleString()}` : (r.isPercentage ? `${r.target}%` : `${r.target.toLocaleString()} ${r.unit}`);
-          text += `  • [${r.code}] ${r.name}: ผลงาน ${formattedActual} / เป้าหมาย ${formattedTarget} (${r.percentage.toFixed(1)}%)\n`;
+    if (realtimeMetrics && realtimeMetrics.trs && realtimeMetrics.trs.length > 0) {
+      realtimeMetrics.trs.forEach((trRes) => {
+        const tr = trRes.kr;
+        const pipeTxt = trRes.pipelineAmount > 0 ? ` | Pipeline ฿${trRes.pipelineAmount.toLocaleString()}` : "";
+        text += `🎯 [${tr.code}] ${tr.name}: สำเร็จจริง ฿${trRes.actualAchieved.toLocaleString()} / เป้า ฿${trRes.activeTarget.toLocaleString()} (${trRes.percentage}%)${pipeTxt}\n`;
+        trRes.rResults.forEach((r) => {
+          const rPipe = r.pipeline > 0 ? ` | Pipeline ฿${r.pipeline.toLocaleString()} (${r.taskCountPipeline || 0} งาน)` : "";
+          text += `  • [${r.code}] ${r.name}: สำเร็จจริง ฿${r.actual.toLocaleString()} (${r.taskCountCompleted || 0} งาน) / เป้า ฿${r.activeTarget.toLocaleString()} (${r.percentage}%)${rPipe}\n`;
         });
         text += `\n`;
       });
     } else {
-      text += `• KR1 (ผลงานบริการภายใน): เป้าหมาย 1,200 งาน • ความพึงพอใจเป้าหมาย ≥ 85%\n`;
-      text += `• KR2 (ผลงานภายนอก มช./RSP): เป้าหมาย 350 งาน • ความพึงพอใจเป้าหมาย ≥ 85%\n`;
-      text += `• KR3 (การรับรู้): เป้าหมาย 6,000,000 Reach | 60,000 Engagements\n`;
-      text += `• KR4 (กำไรการให้บริการ): ภาครัฐ ฿3,000,000 | เอกชน ฿1,000,000\n\n`;
+      text += `• TR01 (รายได้ที่มาจากการให้บริการของทีม): เป้าหมาย ฿10,500,000 (R01 เอกชน ฿500k | R02 ภาครัฐ ฿9M | R03 มช. ฿1M)\n`;
+      text += `• TR02 (รายจ่ายที่ลดลงจากการให้บริการของทีม): เป้าหมาย ฿5,000,000 (R04 STeP ฿4M | R05 CMU & RSP ฿1M)\n`;
+      text += `• TR03 (กำไรที่มาจากการให้บริการของทีม • KPI 14 กำไร/คน): เป้าหมาย ฿500,000 (R06 เอกชน ฿100k | R07 ภาครัฐ ฿300k | R08 มช. ฿100k)\n\n`;
     }
 
     text += `------------------------------------------------------------\n`;
@@ -1434,24 +1437,23 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
     text += `\n`;
 
     text += `============================================================\n`;
-    text += `5. สรุปความก้าวหน้าตัวชี้วัด OKRs & R รายตัว (Key Results & Performance Metrics)\n`;
+    text += `5. สรุปความก้าวหน้าเป้าหมายและตัวชี้วัดหลัก (KPI • TR01–TR03 • R01–R08)\n`;
     text += `============================================================\n`;
-    if (realtimeMetrics && realtimeMetrics.krs && realtimeMetrics.krs.length > 0) {
-      realtimeMetrics.krs.forEach((krRes) => {
-        const kr = krRes.kr;
-        text += `🔹 [${kr.code}] ${kr.name} (น้ำหนัก ${kr.weightPercent}%)\n`;
-        krRes.rResults.forEach((r) => {
-          const formattedActual = r.isCurrency ? `฿${r.actual.toLocaleString()}` : (r.isPercentage ? `${r.actual}%` : `${r.actual.toLocaleString()} ${r.unit}`);
-          const formattedTarget = r.isCurrency ? `฿${r.target.toLocaleString()}` : (r.isPercentage ? `${r.target}%` : `${r.target.toLocaleString()} ${r.unit}`);
-          text += `  • [${r.code}] ${r.name}: ผลงาน ${formattedActual} / เป้าหมาย ${formattedTarget} (${r.percentage.toFixed(1)}%)\n`;
+    if (realtimeMetrics && realtimeMetrics.trs && realtimeMetrics.trs.length > 0) {
+      realtimeMetrics.trs.forEach((trRes) => {
+        const tr = trRes.kr;
+        const pipeTxt = trRes.pipelineAmount > 0 ? ` | Pipeline ฿${trRes.pipelineAmount.toLocaleString()}` : "";
+        text += `🔹 [${tr.code}] ${tr.name}: สำเร็จจริง ฿${trRes.actualAchieved.toLocaleString()} / เป้า ฿${trRes.activeTarget.toLocaleString()} (${trRes.percentage}%)${pipeTxt}\n`;
+        trRes.rResults.forEach((r) => {
+          const rPipe = r.pipeline > 0 ? ` | Pipeline ฿${r.pipeline.toLocaleString()} (${r.taskCountPipeline || 0} งาน)` : "";
+          text += `  • [${r.code}] ${r.name}: สำเร็จจริง ฿${r.actual.toLocaleString()} (${r.taskCountCompleted || 0} งาน) / เป้า ฿${r.activeTarget.toLocaleString()} (${r.percentage}%)${rPipe}\n`;
         });
         text += `\n`;
       });
     } else {
-      text += `• KR1: จำนวนผลงานภายในองค์กร (1,200 งาน • ความพึงพอใจ ≥ 85%)\n`;
-      text += `• KR2: จำนวนผลงานภายนอก มช./RSP (350 งาน • ความพึงพอใจ ≥ 85%)\n`;
-      text += `• KR3: มูลค่าการรับรู้ (6,000,000 Reach | 60,000 Engagements)\n`;
-      text += `• KR4: กำไรที่เกิดจากการให้บริการ (ภาครัฐ ฿3,000,000 | เอกชน ฿1,000,000)\n\n`;
+      text += `• TR01: รายได้ที่มาจากการให้บริการของทีม (เป้า ฿10,500,000 • R01 เอกชน / R02 ภาครัฐ / R03 มช.)\n`;
+      text += `• TR02: รายจ่ายที่ลดลงจากการให้บริการของทีม (เป้า ฿5,000,000 • R04 STeP / R05 CMU & RSP)\n`;
+      text += `• TR03: กำไรที่มาจากการให้บริการของทีม • KPI 14 กำไร/คน (เป้า ฿500,000 • R06 เอกชน / R07 ภาครัฐ / R08 มช.)\n\n`;
     }
 
     text += `============================================================\n`;
@@ -3439,20 +3441,20 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                       ทั้งหมด (KPI • TR • R)
                     </button>
                     <button
-                      onClick={() => setGoalTypeFilter("KR")}
+                      onClick={() => setGoalTypeFilter("table")}
                       className={`px-3.5 py-1.5 text-xs font-bold rounded-xl transition-all ${
-                        goalTypeFilter === "KR" ? "bg-white dark:bg-zinc-900 text-emerald-700 dark:text-emerald-400 shadow-2xs font-black" : "text-slate-600 dark:text-zinc-400 hover:text-slate-900"
+                        goalTypeFilter === "table" ? "bg-white dark:bg-zinc-900 text-emerald-700 dark:text-emerald-400 shadow-2xs font-black" : "text-slate-600 dark:text-zinc-400 hover:text-slate-900"
                       }`}
                     >
                       📊 ตารางสรุป KPI • TR • R
                     </button>
                     <button
-                      onClick={() => setGoalTypeFilter("TIP")}
+                      onClick={() => setGoalTypeFilter("cards")}
                       className={`px-3.5 py-1.5 text-xs font-bold rounded-xl transition-all ${
-                        goalTypeFilter === "TIP" ? "bg-white dark:bg-zinc-900 text-blue-700 dark:text-blue-400 shadow-2xs font-black" : "text-slate-600 dark:text-zinc-400 hover:text-slate-900"
+                        goalTypeFilter === "cards" ? "bg-white dark:bg-zinc-900 text-blue-700 dark:text-blue-400 shadow-2xs font-black" : "text-slate-600 dark:text-zinc-400 hover:text-slate-900"
                       }`}
                     >
-                      🎯 การ์ดความคืบหน้า TR01–TR03
+                      🎯 การ์ดรายละเอียด TR01–TR03 &amp; R01–R08
                     </button>
                   </div>
                 </div>
@@ -3538,13 +3540,13 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
               </div>
 
               {/* SECTION 1: OFFICIAL KPI • TR • R MASTER LIVE TABLE */}
-              {(goalTypeFilter === "all" || goalTypeFilter === "KR") && (
+              {(goalTypeFilter === "all" || goalTypeFilter === "table") && (
                 <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-800 shadow-sm overflow-hidden">
                   <div className="px-5 py-3.5 bg-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Award size={16} className="text-amber-400" />
                       <h4 className="text-xs sm:text-sm font-black tracking-wide">
-                        ตารางสรุปความคืบหน้าเป้าหมายหลัก KPI • TR (TR01–TR03) • R (R01–R08)
+                        ตารางสรุปความคืบหน้าเป้าหมายหลัก KPI • TR (TR01–TR03) • R (R01–R08) เชื่อมโยงข้อมูลรายใบงาน (Task)
                       </h4>
                     </div>
                     <span className="text-[11px] text-slate-300 font-mono">
@@ -3559,10 +3561,10 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                           <th className="px-4 py-3 border-r border-slate-200 dark:border-zinc-700 text-blue-700 dark:text-blue-400 min-w-[200px]">KPI</th>
                           <th className="px-3 py-3 border-r border-slate-200 dark:border-zinc-700 text-center text-emerald-700 dark:text-emerald-400 w-18">TR</th>
                           <th className="px-3.5 py-3 border-r border-slate-200 dark:border-zinc-700 text-right text-emerald-700 dark:text-emerald-400 w-28">เป้า TR (บาท)</th>
-                          <th className="px-4 py-3 border-r border-slate-200 dark:border-zinc-700 text-emerald-800 dark:text-emerald-300 min-w-[185px]">หัวข้อ</th>
+                          <th className="px-4 py-3 border-r border-slate-200 dark:border-zinc-700 text-emerald-800 dark:text-emerald-300 min-w-[185px]">หัวข้อ TR</th>
                           <th className="px-3 py-3 border-r border-slate-200 dark:border-zinc-700 text-center text-orange-600 dark:text-orange-400 w-16">R</th>
                           <th className="px-3.5 py-3 border-r border-slate-200 dark:border-zinc-700 text-right text-orange-600 dark:text-orange-400 w-28">เป้า R (บาท)</th>
-                          <th className="px-4 py-3 border-r border-slate-200 dark:border-zinc-700 text-orange-700 dark:text-orange-300 min-w-[220px]">หัวข้อ R</th>
+                          <th className="px-4 py-3 border-r border-slate-200 dark:border-zinc-700 text-orange-700 dark:text-orange-300 min-w-[260px]">รายละเอียดค่า R &amp; ใบงานที่เชื่อมโยง</th>
                           <th className="px-3.5 py-3 border-r border-slate-200 dark:border-zinc-700 text-right text-emerald-800 dark:text-emerald-300 w-32">สำเร็จจริง (บาท)</th>
                           <th className="px-3.5 py-3 border-r border-slate-200 dark:border-zinc-700 text-right text-indigo-700 dark:text-indigo-300 w-32">Pipeline กำลังทำ</th>
                           <th className="px-3 py-3 text-center text-slate-800 dark:text-zinc-200 w-20">% สำเร็จ</th>
@@ -3575,75 +3577,137 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                             ? tr.kpiLines
                             : CANONICAL_TR_DEFINITIONS.find(d => d.code === tr.code)?.kpiLines || [];
 
-                          return rResults.map((r, idx) => (
-                            <tr key={`${tr.code}-${r.code}`} className="hover:bg-slate-50/70 dark:hover:bg-zinc-800/40 transition-colors">
-                              {idx === 0 && (
-                                <>
-                                  <td rowSpan={rResults.length} className="px-4 py-3 border-r border-slate-200 dark:border-zinc-700 align-middle bg-slate-50/50 dark:bg-zinc-800/30 font-semibold text-slate-800 dark:text-zinc-200 space-y-1">
-                                    {kpiLines.map((line, i) => (
-                                      <div key={i} className="text-[11px] leading-snug">{line}</div>
-                                    ))}
-                                  </td>
-                                  <td rowSpan={rResults.length} className="px-3 py-3 border-r border-slate-200 dark:border-zinc-700 align-middle text-center font-mono font-black text-slate-900 dark:text-zinc-100 bg-emerald-50/30 dark:bg-emerald-950/20">
-                                    <div>{tr.code}</div>
-                                    <span className="inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300">
-                                      {percentage}%
+                          return rResults.map((r, idx) => {
+                            const linkedTasks = r.linkedTasks || [];
+                            const isRowExpanded = Boolean(expandedRCodes[`tbl-${r.code}`]);
+                            return (
+                              <tr key={`${tr.code}-${r.code}`} className="hover:bg-slate-50/70 dark:hover:bg-zinc-800/40 transition-colors">
+                                {idx === 0 && (
+                                  <>
+                                    <td rowSpan={rResults.length} className="px-4 py-3 border-r border-slate-200 dark:border-zinc-700 align-top bg-slate-50/50 dark:bg-zinc-800/30 font-semibold text-slate-800 dark:text-zinc-200 space-y-1">
+                                      {kpiLines.map((line, i) => (
+                                        <div key={i} className="text-[11px] leading-snug">{line}</div>
+                                      ))}
+                                    </td>
+                                    <td rowSpan={rResults.length} className="px-3 py-3 border-r border-slate-200 dark:border-zinc-700 align-top text-center font-mono font-black text-slate-900 dark:text-zinc-100 bg-emerald-50/30 dark:bg-emerald-950/20">
+                                      <div>{tr.code}</div>
+                                      <span className="inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300">
+                                        {percentage}%
+                                      </span>
+                                    </td>
+                                    <td rowSpan={rResults.length} className="px-3.5 py-3 border-r border-slate-200 dark:border-zinc-700 align-top text-right font-mono bg-emerald-50/30 dark:bg-emerald-950/20">
+                                      <div className="font-black text-sm text-emerald-700 dark:text-emerald-400">
+                                        {activeTarget.toLocaleString()}
+                                      </div>
+                                      <div className="text-[10px] text-slate-600 dark:text-zinc-400 mt-0.5">
+                                        จริง: ฿{actualAchieved.toLocaleString()}
+                                      </div>
+                                      {pipelineAmount > 0 && (
+                                        <div className="text-[10px] text-indigo-600 dark:text-indigo-400">
+                                          กำลังทำ: ฿{pipelineAmount.toLocaleString()}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td rowSpan={rResults.length} className="px-4 py-3 border-r border-slate-200 dark:border-zinc-700 align-top font-bold text-slate-800 dark:text-zinc-100 bg-emerald-50/15 dark:bg-emerald-950/10">
+                                      <div>{tr.name}</div>
+                                      {tr.code === "TR03" && (
+                                        <div className="text-[10px] font-mono text-amber-700 dark:text-amber-400 mt-1">
+                                          เฉลี่ย ฿{(trRes.perPersonActual || 0).toLocaleString()} / เป้า ฿{(trRes.perPersonTarget || 0).toLocaleString()} ต่อคน
+                                        </div>
+                                      )}
+                                    </td>
+                                  </>
+                                )}
+                                <td className="px-3 py-2.5 border-r border-slate-200 dark:border-zinc-700 align-top text-center font-mono font-black text-orange-700 dark:text-orange-300">
+                                  {r.code}
+                                </td>
+                                <td className="px-3.5 py-2.5 border-r border-slate-200 dark:border-zinc-700 align-top text-right font-mono font-bold text-slate-800 dark:text-zinc-200">
+                                  {r.activeTarget.toLocaleString()}
+                                </td>
+                                <td className="px-4 py-2.5 border-r border-slate-200 dark:border-zinc-700 align-top font-medium text-slate-800 dark:text-zinc-200">
+                                  <div className="font-bold text-slate-900 dark:text-zinc-100">{r.name}</div>
+                                  <div className="flex items-center justify-between gap-2 flex-wrap mt-1">
+                                    <span className="text-[10px] text-slate-500 font-mono">
+                                      เสร็จ {r.taskCountCompleted || 0} งาน{(r.taskCountPipeline || 0) > 0 ? ` • กำลังทำ ${r.taskCountPipeline} งาน` : ""}
                                     </span>
-                                  </td>
-                                  <td rowSpan={rResults.length} className="px-3.5 py-3 border-r border-slate-200 dark:border-zinc-700 align-middle text-right font-mono bg-emerald-50/30 dark:bg-emerald-950/20">
-                                    <div className="font-black text-sm text-emerald-700 dark:text-emerald-400">
-                                      {activeTarget.toLocaleString()}
-                                    </div>
-                                    <div className="text-[10px] text-slate-600 dark:text-zinc-400 mt-0.5">
-                                      จริง: ฿{actualAchieved.toLocaleString()}
-                                    </div>
-                                    {pipelineAmount > 0 && (
-                                      <div className="text-[10px] text-indigo-600 dark:text-indigo-400">
-                                        กำลังทำ: ฿{pipelineAmount.toLocaleString()}
-                                      </div>
+                                    {linkedTasks.length > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleExpandRCode(`tbl-${r.code}`)}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 text-[10px] font-bold transition-colors cursor-pointer print:hidden"
+                                      >
+                                        <span>{isRowExpanded ? "ซ่อนใบงาน" : `ดูใบงาน (${linkedTasks.length})`}</span>
+                                        <ChevronDown size={11} className={`transition-transform ${isRowExpanded ? "rotate-180" : ""}`} />
+                                      </button>
                                     )}
-                                  </td>
-                                  <td rowSpan={rResults.length} className="px-4 py-3 border-r border-slate-200 dark:border-zinc-700 align-middle font-bold text-slate-800 dark:text-zinc-100 bg-emerald-50/15 dark:bg-emerald-950/10">
-                                    <div>{tr.name}</div>
-                                    {tr.code === "TR03" && (
-                                      <div className="text-[10px] font-mono text-amber-700 dark:text-amber-400 mt-1">
-                                        เฉลี่ย ฿{(trRes.perPersonActual || 0).toLocaleString()} / เป้า ฿{(trRes.perPersonTarget || 0).toLocaleString()} ต่อคน
-                                      </div>
-                                    )}
-                                  </td>
-                                </>
-                              )}
-                              <td className="px-3 py-2.5 border-r border-slate-200 dark:border-zinc-700 text-center font-mono font-black text-orange-700 dark:text-orange-300">
-                                {r.code}
-                              </td>
-                              <td className="px-3.5 py-2.5 border-r border-slate-200 dark:border-zinc-700 text-right font-mono font-bold text-slate-800 dark:text-zinc-200">
-                                {r.activeTarget.toLocaleString()}
-                              </td>
-                              <td className="px-4 py-2.5 border-r border-slate-200 dark:border-zinc-700 font-medium text-slate-800 dark:text-zinc-200">
-                                <div>{r.name}</div>
-                                <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                                  เสร็จ {r.taskCountCompleted || 0} งาน{(r.taskCountPipeline || 0) > 0 ? ` • กำลังทำ ${r.taskCountPipeline} งาน` : ""}
-                                </div>
-                              </td>
-                              <td className="px-3.5 py-2.5 border-r border-slate-200 dark:border-zinc-700 text-right font-mono font-black text-emerald-700 dark:text-emerald-400">
-                                ฿{r.actual.toLocaleString()}
-                              </td>
-                              <td className="px-3.5 py-2.5 border-r border-slate-200 dark:border-zinc-700 text-right font-mono font-bold text-indigo-700 dark:text-indigo-400">
-                                {r.pipeline > 0 ? `฿${r.pipeline.toLocaleString()}` : "-"}
-                              </td>
-                              <td className="px-3 py-2.5 text-center font-mono">
-                                <span className={`inline-block px-2 py-0.5 rounded-lg text-[11px] font-black ${
-                                  r.percentage >= 80
-                                    ? "bg-emerald-100 text-emerald-800"
-                                    : r.percentage >= 40
-                                    ? "bg-amber-100 text-amber-800"
-                                    : "bg-slate-100 text-slate-700"
-                                }`}>
-                                  {r.percentage}%
-                                </span>
-                              </td>
-                            </tr>
-                          ));
+                                  </div>
+
+                                  {isRowExpanded && linkedTasks.length > 0 && (
+                                    <div className="mt-2 p-2 rounded-xl bg-slate-50 dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700 max-h-56 overflow-y-auto space-y-1.5 print:hidden">
+                                      {linkedTasks.map((t) => {
+                                        const ownerProf = t.ownerAssigneeId ? memberProfileMap.get(t.ownerAssigneeId) : undefined;
+                                        const ownerName = ownerProf?.name || assignees.find(a => a.id === t.ownerAssigneeId)?.name || "ยังไม่ระบุ";
+                                        const taskCode = resolveTaskCode({ unit: t.unit, id: t.id, created_at: t.createdAt });
+                                        return (
+                                          <button
+                                            key={`${r.code}-${t.id}`}
+                                            type="button"
+                                            onClick={() => {
+                                              const matchedBrief = briefs.find((b) => b.id === t.id);
+                                              if (matchedBrief) setSelectedBriefForModal(matchedBrief);
+                                            }}
+                                            className="w-full text-left p-2 rounded-lg bg-white dark:bg-zinc-900 hover:bg-orange-50/60 border border-slate-200/80 dark:border-zinc-700 transition-colors flex items-start justify-between gap-2 cursor-pointer"
+                                          >
+                                            <div className="min-w-0 flex-1">
+                                              <div className="flex items-center gap-1.5 flex-wrap">
+                                                <span className="font-mono font-black text-[10px] text-orange-700">{taskCode}</span>
+                                                <span className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold ${
+                                                  t.isCompleted ? "bg-emerald-100 text-emerald-800" : "bg-indigo-100 text-indigo-800"
+                                                }`}>
+                                                  {t.isCompleted ? "สำเร็จจริง" : "Pipeline"}
+                                                </span>
+                                                <span className="text-[9.5px] text-slate-500">({t.organization})</span>
+                                              </div>
+                                              <div className="text-[11px] font-semibold text-slate-800 dark:text-zinc-100 truncate mt-0.5">
+                                                {t.projectName}
+                                              </div>
+                                              <div className="text-[10px] text-slate-500 mt-0.5">
+                                                ผู้รับผิดชอบ: <strong>{ownerName}</strong> ({t.ownerPercentage}% = ฿{t.ownerBaht.toLocaleString()})
+                                                {t.assistantShares.length > 0 && ` • ผู้ช่วย ${t.assistantShares.length} คน (฿${t.assistantsBaht.toLocaleString()})`}
+                                              </div>
+                                            </div>
+                                            <div className="text-right font-mono shrink-0">
+                                              <div className={`text-[11px] font-black ${t.isCompleted ? "text-emerald-700" : "text-indigo-700"}`}>
+                                                ฿{t.amountBaht.toLocaleString()}
+                                              </div>
+                                              <div className="text-[9.5px] text-blue-600 font-sans font-bold">คลิกดูงาน ↗</div>
+                                            </div>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-3.5 py-2.5 border-r border-slate-200 dark:border-zinc-700 align-top text-right font-mono font-black text-emerald-700 dark:text-emerald-400">
+                                  ฿{r.actual.toLocaleString()}
+                                </td>
+                                <td className="px-3.5 py-2.5 border-r border-slate-200 dark:border-zinc-700 align-top text-right font-mono font-bold text-indigo-700 dark:text-indigo-400">
+                                  {r.pipeline > 0 ? `฿${r.pipeline.toLocaleString()}` : "-"}
+                                </td>
+                                <td className="px-3 py-2.5 align-top text-center font-mono">
+                                  <span className={`inline-block px-2 py-0.5 rounded-lg text-[11px] font-black ${
+                                    r.percentage >= 80
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : r.percentage >= 40
+                                      ? "bg-amber-100 text-amber-800"
+                                      : "bg-slate-100 text-slate-700"
+                                  }`}>
+                                    {r.percentage}%
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          });
                         })}
                       </tbody>
                     </table>
@@ -3652,15 +3716,15 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
               )}
 
               {/* SECTION 2: TR01 – TR03 DETAILED PROGRESS CARDS */}
-              {(goalTypeFilter === "all" || goalTypeFilter === "TIP") && (
+              {(goalTypeFilter === "all" || goalTypeFilter === "cards") && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
                     <h4 className="text-sm font-black text-slate-800 dark:text-zinc-100 flex items-center gap-2">
                       <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
-                      รายละเอียดความคืบหน้ารายหมวดเป้าหมายหลัก (TR01 – TR03 &amp; R01 – R08)
+                      รายละเอียดความคืบหน้ารายหมวดเป้าหมายหลัก (TR01 – TR03) และตัวชี้วัดย่อย (R01 – R08) เชื่อมโยงรายใบงาน
                     </h4>
                     <span className="text-xs text-slate-500">
-                      แยกแสดงยอดสำเร็จจริง (Completed) ควบคู่ยอด Pipeline อยู่ระหว่างดำเนินงาน
+                      กดปุ่ม &ldquo;ดูใบงาน&rdquo; ในแต่ละค่า R เพื่อตรวจสอบหรือแก้ไขใบงานที่นำมาคำนวณได้โดยตรง
                     </span>
                   </div>
 
@@ -3760,41 +3824,119 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                             {/* Nested R-Metrics Breakdown */}
                             <div className="pt-2 border-t border-slate-100 dark:border-zinc-800 space-y-2">
                               <div className="text-[11px] font-bold text-slate-600 dark:text-zinc-400 uppercase tracking-wide">
-                                ตัวชี้วัดย่อย ({rResults.map(r => r.code).join(", ")}):
+                                รายละเอียดตัวชี้วัดย่อย ({rResults.map(r => r.code).join(", ")}):
                               </div>
-                              <div className="space-y-2">
-                                {rResults.map((r) => (
-                                  <div 
-                                    key={r.code}
-                                    className="p-3 rounded-2xl bg-slate-50/70 dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700/80 text-xs space-y-1.5"
-                                  >
-                                    <div className="flex items-center justify-between gap-2">
-                                      <div className="flex items-center gap-2 min-w-0">
-                                        <span className="px-2 py-0.5 rounded-lg bg-orange-100 dark:bg-orange-950/60 border border-orange-200 font-mono font-black text-xs text-orange-800 dark:text-orange-300 shrink-0">
-                                          {r.code}
-                                        </span>
-                                        <span className="font-bold text-slate-800 dark:text-zinc-100 truncate" title={r.name}>
-                                          {r.name}
+                              <div className="space-y-2.5">
+                                {rResults.map((r) => {
+                                  const linkedTasks = r.linkedTasks || [];
+                                  const isCardRExpanded = Boolean(expandedRCodes[r.code]);
+                                  return (
+                                    <div 
+                                      key={r.code}
+                                      className="p-3 rounded-2xl bg-slate-50/70 dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700/80 text-xs space-y-1.5"
+                                    >
+                                      <div className="flex items-start justify-between gap-2">
+                                        <div className="space-y-0.5 min-w-0">
+                                          <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className="px-2 py-0.5 rounded-lg bg-orange-100 dark:bg-orange-950/60 border border-orange-200 font-mono font-black text-xs text-orange-800 dark:text-orange-300 shrink-0">
+                                              {r.code}
+                                            </span>
+                                            {r.kpiCode && (
+                                              <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 font-mono text-[10px] font-bold">
+                                                {r.kpiCode.replace("KPI", "KPI ")}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="font-bold text-slate-900 dark:text-zinc-100 leading-snug pt-0.5">
+                                            {r.name}
+                                          </div>
+                                        </div>
+                                        <span className={`text-[11px] font-black px-2 py-0.5 rounded-lg font-mono shrink-0 ${
+                                          r.status === 'on_track' ? 'bg-emerald-500 text-white' : r.status === 'warning' ? 'bg-amber-500 text-white' : 'bg-slate-200 text-slate-800'
+                                        }`}>
+                                          {r.percentage}%
                                         </span>
                                       </div>
-                                      <span className={`text-[11px] font-black px-2 py-0.5 rounded-lg font-mono shrink-0 ${
-                                        r.status === 'on_track' ? 'bg-emerald-500 text-white' : r.status === 'warning' ? 'bg-amber-500 text-white' : 'bg-slate-200 text-slate-800'
-                                      }`}>
-                                        {r.percentage}%
-                                      </span>
-                                    </div>
-                                    <div className="flex items-center justify-between font-mono text-[11px] pt-1 border-t border-slate-200/60 dark:border-zinc-700">
-                                      <span className="text-slate-600 dark:text-zinc-300">
-                                        จริง <strong className="text-emerald-700 dark:text-emerald-400">฿{r.actual.toLocaleString()}</strong> / เป้า ฿{r.activeTarget.toLocaleString()}
-                                      </span>
-                                      {r.pipeline > 0 && (
-                                        <span className="text-indigo-700 dark:text-indigo-300 font-bold">
-                                          Pipeline ฿{r.pipeline.toLocaleString()}
+
+                                      <div className="flex items-center justify-between font-mono text-[11px] pt-1 border-t border-slate-200/60 dark:border-zinc-700 flex-wrap gap-1">
+                                        <span className="text-slate-600 dark:text-zinc-300">
+                                          จริง <strong className="text-emerald-700 dark:text-emerald-400">฿{r.actual.toLocaleString()}</strong> / เป้า ฿{r.activeTarget.toLocaleString()}
                                         </span>
+                                        {r.pipeline > 0 && (
+                                          <span className="text-indigo-700 dark:text-indigo-300 font-bold">
+                                            Pipeline ฿{r.pipeline.toLocaleString()}
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      <div className="flex items-center justify-between text-[10.5px] pt-0.5">
+                                        <span className="text-slate-500 font-mono">
+                                          ส่งมอบเสร็จ {r.taskCountCompleted || 0} งาน{(r.taskCountPipeline || 0) > 0 ? ` • กำลังทำ ${r.taskCountPipeline} งาน` : ""}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => toggleExpandRCode(r.code)}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 hover:bg-orange-50 text-orange-700 border border-orange-200 text-[10px] font-bold transition-colors cursor-pointer print:hidden"
+                                        >
+                                          <span>{isCardRExpanded ? "ซ่อนรายการงาน" : `ดูใบงาน (${linkedTasks.length})`}</span>
+                                          <ChevronDown size={11} className={`transition-transform ${isCardRExpanded ? "rotate-180" : ""}`} />
+                                        </button>
+                                      </div>
+
+                                      {isCardRExpanded && (
+                                        <div className="mt-2 pt-2 border-t border-slate-200 dark:border-zinc-700 max-h-60 overflow-y-auto space-y-1.5 print:hidden">
+                                          {linkedTasks.length === 0 ? (
+                                            <div className="text-[11px] text-slate-400 italic text-center py-2">
+                                              ยังไม่มีใบงานในหมวด {r.code} ในช่วงเวลาที่เลือก
+                                            </div>
+                                          ) : (
+                                            linkedTasks.map((t) => {
+                                              const ownerProf = t.ownerAssigneeId ? memberProfileMap.get(t.ownerAssigneeId) : undefined;
+                                              const ownerName = ownerProf?.name || assignees.find(a => a.id === t.ownerAssigneeId)?.name || "ยังไม่ระบุ";
+                                              const taskCode = resolveTaskCode({ unit: t.unit, id: t.id, created_at: t.createdAt });
+                                              return (
+                                                <button
+                                                  key={`card-${r.code}-${t.id}`}
+                                                  type="button"
+                                                  onClick={() => {
+                                                    const matchedBrief = briefs.find((b) => b.id === t.id);
+                                                    if (matchedBrief) setSelectedBriefForModal(matchedBrief);
+                                                  }}
+                                                  className="w-full text-left p-2 rounded-xl bg-white dark:bg-zinc-900 hover:bg-orange-50/70 border border-slate-200 dark:border-zinc-700 transition-colors flex items-start justify-between gap-2 cursor-pointer"
+                                                >
+                                                  <div className="min-w-0 flex-1">
+                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                      <span className="font-mono font-black text-[10px] text-orange-700">{taskCode}</span>
+                                                      <span className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold ${
+                                                        t.isCompleted ? "bg-emerald-100 text-emerald-800" : "bg-indigo-100 text-indigo-800"
+                                                      }`}>
+                                                        {t.isCompleted ? "สำเร็จจริง" : "Pipeline"}
+                                                      </span>
+                                                      <span className="text-[9.5px] text-slate-500">({t.organization})</span>
+                                                    </div>
+                                                    <div className="text-[11px] font-semibold text-slate-800 dark:text-zinc-100 truncate mt-0.5">
+                                                      {t.projectName}
+                                                    </div>
+                                                    <div className="text-[10px] text-slate-500 mt-0.5">
+                                                      {ownerName} ({t.ownerPercentage}% = ฿{t.ownerBaht.toLocaleString()})
+                                                      {t.assistantShares.length > 0 && ` • ช่วย ${t.assistantShares.length} คน (฿${t.assistantsBaht.toLocaleString()})`}
+                                                    </div>
+                                                  </div>
+                                                  <div className="text-right font-mono shrink-0">
+                                                    <div className={`text-[11px] font-black ${t.isCompleted ? "text-emerald-700" : "text-indigo-700"}`}>
+                                                      ฿{t.amountBaht.toLocaleString()}
+                                                    </div>
+                                                    <div className="text-[9.5px] text-blue-600 font-sans font-bold">เปิดดู ↗</div>
+                                                  </div>
+                                                </button>
+                                              );
+                                            })
+                                          )}
+                                        </div>
                                       )}
                                     </div>
-                                  </div>
-                                ))}
+                                  );
+                                })}
                               </div>
                             </div>
                           </div>

@@ -640,7 +640,7 @@ ${supportChampions.map((c, i) => `  ${i + 1}. ${c.name} (${c.unit}) ช่วย
                   </span>
                   <div>
                     <h4 className="font-bold text-sm text-foreground">2. การเชื่อมโยงเป้าหมายยุทธศาสตร์</h4>
-                    <p className="text-[11px] text-purple-600 dark:text-purple-400 font-medium">จาก: แท็บ KR/R , KPI/TIP</p>
+                    <p className="text-[11px] text-purple-600 dark:text-purple-400 font-medium">จาก: แท็บ KPI • TR • R</p>
                   </div>
                 </div>
                 {onNavigateTab && (
@@ -659,14 +659,14 @@ ${supportChampions.map((c, i) => `  ${i + 1}. ${c.name} (${c.unit}) ช่วย
                   {briefs.length === 0 ? (
                     <span>ยังไม่มีข้อมูลงานในระบบ</span>
                   ) : strategicAlignmentRate === 0 ? (
-                    <span>ปัจจุบันยังไม่มีการระบุเป้าหมายยุทธศาสตร์ (OKR/TIP) ในรายการบรีฟรอบนี้</span>
+                    <span>ปัจจุบันยังไม่มีการระบุเป้าหมายยุทธศาสตร์ (KPI • TR • R) ในรายการบรีฟรอบนี้</span>
                   ) : (
-                    <span>มีงานที่ระบุเป้าหมายยุทธศาสตร์จำนวน {strategicAlignedTasks} งาน (คิดเป็น {strategicAlignmentRate}% ของงานทั้งหมด)</span>
+                    <span>มีงานที่เชื่อมโยงเป้าหมาย KPI • TR • R จำนวน {strategicAlignedTasks} งาน (คิดเป็น {strategicAlignmentRate}% ของงานทั้งหมด)</span>
                   )}
                 </div>
                 <div className="p-3 bg-surface rounded-xl border border-purple-500/20">
                   <span className="font-bold text-foreground block mb-1">📌 ข้อควรปฏิบัติ:</span>
-                  สามารถระบุเป้าหมายยุทธศาสตร์ (OKR/TIP) ในขั้นตอนรับบรีฟเพื่อให้เห็นความสอดคล้องกับพันธกิจองค์กร
+                  ระบบเชื่อมโยงทุกใบงานเข้ากับเป้าหมาย TR01–TR03 และค่า R01–R08 อัตโนมัติตามสังกัดหน่วยงานและประเภทโครงการ
                 </div>
               </div>
             </div>

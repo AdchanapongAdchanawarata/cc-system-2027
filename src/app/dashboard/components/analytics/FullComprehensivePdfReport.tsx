@@ -1027,9 +1027,9 @@ export default function FullComprehensivePdfReport({
               </div>
 
               <div className="border border-slate-200 bg-slate-50/80 p-2.5 rounded-xl space-y-0.5">
-                <div className="font-bold text-slate-900 text-[10.5px]">2. ร่วมมือทำตามเป้าหมาย (จาก: แท็บ KR/R , KPI/TIP)</div>
+                <div className="font-bold text-slate-900 text-[10.5px]">2. ร่วมมือทำตามเป้าหมาย (จาก: แท็บ KPI • TR • R)</div>
                 <p className="text-slate-600 leading-relaxed text-[10px]">
-                  🎯 <strong>สิ่งที่เห็นในทีม:</strong> งานส่วนใหญ่เชื่อมโยงกับ KR บริการและ TIP มูลค่าธุรกิจอย่างเด่นชัด<br />
+                  🎯 <strong>สิ่งที่เห็นในทีม:</strong> งานทุกชิ้นเชื่อมโยงกับตัวชี้วัด TR01 (รายได้), TR02 (รายจ่ายที่ลดลง) และ TR03 (กำไร • KPI 14) ครบทั้ง R01–R08<br />
                   🚀 <strong>ชวนทำด้วยกัน:</strong> สื่อสารให้สมาชิกเห็นคุณค่าของงานประจำวันว่าขับเคลื่อนความสำเร็จองค์กรในส่วนใด
                 </p>
               </div>

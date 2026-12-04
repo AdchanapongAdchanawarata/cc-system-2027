@@ -61,10 +61,37 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                   localStorage.setItem('cc_theme_mode', 'light');
                 } catch(e) {}
 
-                // Register Service Worker for Minimal Offline Support
+                // Purge legacy v1/v2 OKR & SW caches once when upgrading to KPI • TR • R v5
+                try {
+                  var SCHEMA_TAG = 'cc_goal_ui_v5_20261204';
+                  if (localStorage.getItem('cc_goal_ui_schema') !== SCHEMA_TAG) {
+                    localStorage.setItem('cc_goal_ui_schema', SCHEMA_TAG);
+                    localStorage.removeItem('cc_okr_settings_v1');
+                    localStorage.removeItem('cc_okr_settings_v2');
+                    if ('caches' in window) {
+                      caches.keys().then(function(keys) {
+                        keys.forEach(function(k) {
+                          if (k !== 'cc-system-v5-kpi-tr-r-20261204') caches.delete(k);
+                        });
+                      });
+                    }
+                  }
+                } catch(e) {}
+
+                // Register Service Worker & auto-refresh once when a new worker takes control
                 if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
+                  var refreshing = false;
+                  navigator.serviceWorker.addEventListener('controllerchange', function() {
+                    if (refreshing) return;
+                    if (sessionStorage.getItem('cc_sw_reloaded_v5')) return;
+                    refreshing = true;
+                    sessionStorage.setItem('cc_sw_reloaded_v5', '1');
+                    window.location.reload();
+                  });
                   window.addEventListener('load', function() {
-                    navigator.serviceWorker.register('/sw.js').catch(function() {});
+                    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(function(reg) {
+                      reg.update().catch(function() {});
+                    }).catch(function() {});
                   });
                 }
               })();

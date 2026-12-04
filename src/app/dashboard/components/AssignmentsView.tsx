@@ -38,6 +38,7 @@ import {
   appendTaskRevisionSnapshot,
   getSlaPreOverdueStatus,
 } from "@/utils/dataIntegrityGuard";
+import { computeTaskGoalBreakdown } from "@/utils/okrSettings";
 
 // Custom Clockwise Overdue Icon matching user's reference (circular arrow with clock hands)
 export function OverdueClockIcon({ size = 20, className = "text-[#E03131]" }: { size?: number; className?: string }) {
@@ -1587,10 +1588,13 @@ export default function AssignmentsView() {
       if (!searchQuery) return true;
       const q = searchQuery.toLowerCase();
       const code = getTaskCode(b.unit, b.id).toLowerCase();
+      const goalInfo = computeTaskGoalBreakdown(b);
+      const matchesGoal = goalInfo.okrLinks.some((k) => k.toLowerCase().includes(q));
       return code.includes(q) || 
              b.project_name.toLowerCase().includes(q) || 
              b.details?.description?.toLowerCase().includes(q) ||
-             b.details?.notes?.toLowerCase().includes(q);
+             b.details?.notes?.toLowerCase().includes(q) ||
+             matchesGoal;
     })
     .sort((a, b) => {
       const orderA = a.details?.kanban_order;
@@ -2452,6 +2456,42 @@ export default function AssignmentsView() {
                               >
                                 {teamVal}
                               </span>
+                            );
+                          })()}
+                          {/* Live KPI • TR • R Goal Linkage Pill per Task */}
+                          {brief.status !== 'cancelled' && (() => {
+                            const goal = computeTaskGoalBreakdown(brief);
+                            const rLabel = goal.rCodes.join("/");
+                            const primaryBaht = goal.rEntries[0]?.amountBaht || 0;
+                            return (
+                              <div className="group/goal relative inline-flex shrink-0">
+                                <span
+                                  className={`inline-flex items-center gap-0.5 text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-full border shrink-0 cursor-help ${
+                                    goal.isPM
+                                      ? "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/60"
+                                      : goal.rCodes.includes("R05")
+                                      ? "bg-orange-50 text-orange-800 border-orange-200 dark:bg-orange-950/60 dark:text-orange-300 dark:border-orange-800/60"
+                                      : "bg-blue-50/70 text-blue-800 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800/60"
+                                  }`}
+                                >
+                                  <span>{rLabel}</span>
+                                  {primaryBaht > 0 && <span>• ฿{primaryBaht.toLocaleString()}</span>}
+                                </span>
+                                <div className="hidden group-hover/goal:flex flex-col absolute left-0 bottom-full mb-1.5 z-50 p-2.5 bg-neutral-900/95 backdrop-blur-md text-white rounded-xl border border-white/20 text-left pointer-events-none font-sans min-w-[210px] max-w-[270px] shadow-none space-y-1">
+                                  <span className="text-[8.5px] font-mono tracking-[0.15em] text-orange-400 uppercase font-bold border-b border-white/10 pb-1">
+                                    {goal.bucket === "completed" ? "KPI • TR • R (สำเร็จจริง)" : "KPI • TR • R (Pipeline)"}
+                                  </span>
+                                  {goal.rEntries.map((ent) => (
+                                    <div key={ent.rCode} className="text-[10.5px] leading-snug">
+                                      <div className="flex items-center justify-between gap-2 font-mono font-bold text-emerald-400">
+                                        <span>{ent.trCode} • {ent.rCode}</span>
+                                        <span>฿{ent.amountBaht.toLocaleString()}</span>
+                                      </div>
+                                      <div className="text-[9.5px] text-neutral-300">{ent.rName}</div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
                             );
                           })()}
                           {/* Published News Link Pill for RSP Press Releases */}

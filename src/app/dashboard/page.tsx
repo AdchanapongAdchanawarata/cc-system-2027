@@ -675,7 +675,7 @@ export default function DashboardPage() {
                 </div>
                 <h2 className="text-xl font-bold mb-2 text-foreground tracking-wide group-hover:text-primary transition-colors">Insights</h2>
                 <p className="text-sm text-muted-foreground/80 leading-relaxed font-light px-2 max-w-[250px] group-hover:text-foreground/90 transition-colors">
-                  ติดตามผลการดำเนินงานและเป้าหมาย<br/>ภาพรวม OKRs, ความคืบหน้า KR/R/TIP<br/>และดูสรุปรายงานสถานะการเงิน
+                  ติดตามผลการดำเนินงานและเป้าหมาย<br/>ตัวชี้วัด KPI • TR01–TR03 • R01–R08<br/>และดูสรุปรายงานสถานะการเงิน
                 </p>
               </button>
             </div>

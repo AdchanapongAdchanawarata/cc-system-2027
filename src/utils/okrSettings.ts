@@ -671,6 +671,62 @@ export function computeActiveTarget(
 // -------------------------------------------------------------
 // REALTIME KPI • TR • R CALCULATION ENGINE
 // -------------------------------------------------------------
+export interface LinkedRTaskAssistantShare {
+  assigneeId: string;
+  percentage: number;
+  baht: number;
+}
+
+export interface LinkedRTaskItem {
+  id: string;
+  projectName: string;
+  unit: string;
+  category: string;
+  organization: string;
+  status: string;
+  isCompleted: boolean;
+  isPM: boolean;
+  rCode: RCode;
+  trCode: TRCode;
+  kpiCode: KPICode;
+  amountBaht: number;
+  ownerAssigneeId: string | null;
+  ownerPercentage: number;
+  ownerBaht: number;
+  assistantsBaht: number;
+  assistantShares: LinkedRTaskAssistantShare[];
+  createdAt?: string;
+  completedAt?: string;
+  deadline?: string;
+}
+
+export interface TaskREntryBreakdown {
+  rCode: RCode;
+  rName: string;
+  trCode: TRCode;
+  trName: string;
+  kpiCode: KPICode;
+  kpiLabel: string;
+  amountBaht: number;
+  ownerBaht: number;
+  assistantsBaht: number;
+  assistantBreakdown: LinkedRTaskAssistantShare[];
+}
+
+export interface TaskGoalFinancialBreakdown {
+  isPM: boolean;
+  bucket: "completed" | "pipeline" | "excluded";
+  primaryTr: TRCode;
+  trCodes: TRCode[];
+  rCodes: RCode[];
+  kpiCodes: KPICode[];
+  okrLinks: string[];
+  sectorLabel: string;
+  ownerAssigneeId: string | null;
+  ownerPercentage: number;
+  rEntries: TaskREntryBreakdown[];
+}
+
 export interface RealtimeMetricProgress {
   code: string;              // R01 .. R08
   trCode?: string;           // TR01, TR02, TR03
@@ -681,6 +737,7 @@ export interface RealtimeMetricProgress {
   pipeline: number;          // ยอดอยู่ระหว่างดำเนินงาน (pending + in_progress)
   taskCountCompleted?: number;
   taskCountPipeline?: number;
+  linkedTasks?: LinkedRTaskItem[]; // รายการ TASK งานแต่ละงานที่ผูกกับค่า R นี้โดยตรง
   target: number;            // เป้า R มาตรฐาน
   activeTarget: number;      // เป้า R ปรับตามจำนวนคน Active
   percentage: number;        // % เทียบยอดสำเร็จจริง
@@ -856,6 +913,105 @@ export function computePmRevenueAndProfit(brief: any): {
   return { revenue, cost, profit, sector };
 }
 
+/**
+ * คำนวณความเชื่อมโยงตัวชี้วัด KPI • TR • R และสัดส่วนยอดเงิน (Owner + Assistants) ของใบงานเดียวแบบสมบูรณ์
+ * ใช้ร่วมกันทั้งในหน้าต่างรายละเอียดงาน (BriefDetailsModal), กระดานงาน (AssignmentsView) และหน้าวิเคราะห์ Insights
+ */
+export function computeTaskGoalBreakdown(brief: any): TaskGoalFinancialBreakdown {
+  const mapping = resolveTaskGoalMapping(brief);
+  const details = brief?.details || {};
+  const rawStatus = String(brief?.status || "").toLowerCase();
+  const isExcluded =
+    !brief ||
+    rawStatus === "cancelled" ||
+    rawStatus === "cancel" ||
+    rawStatus === "purged" ||
+    details.is_deleted === true ||
+    details.is_permanently_deleted === true ||
+    details.is_test === true;
+  const isCompleted = !isExcluded && (rawStatus === "completed" || rawStatus === "complete");
+  const bucket: "completed" | "pipeline" | "excluded" = isExcluded
+    ? "excluded"
+    : isCompleted
+    ? "completed"
+    : "pipeline";
+
+  const rawAssistants: Array<{ assignee_id?: string; percentage?: number }> = Array.isArray(details.assistants)
+    ? details.assistants.filter((a: any) => a && a.assignee_id && Number(a.percentage) > 0)
+    : [];
+  const totalAstPct = Math.min(
+    100,
+    rawAssistants.reduce((sum, a) => sum + (Number(a.percentage) || 0), 0)
+  );
+  const ownerPercentage = Math.max(0, 100 - totalAstPct);
+
+  const buildEntry = (rCode: RCode, amountBaht: number): TaskREntryBreakdown => {
+    const rDef = CANONICAL_R_DEFINITIONS.find((d) => d.code === rCode)!;
+    const trDef = CANONICAL_TR_DEFINITIONS.find((t) => t.code === rDef.trCode)!;
+    const assistantBreakdown: LinkedRTaskAssistantShare[] = rawAssistants.map((a) => {
+      const pct = Number(a.percentage) || 0;
+      return {
+        assigneeId: String(a.assignee_id),
+        percentage: pct,
+        baht: Math.round((amountBaht * pct) / 100),
+      };
+    });
+    const assistantsBaht = assistantBreakdown.reduce((s, a) => s + a.baht, 0);
+    const ownerBaht = Math.max(0, amountBaht - assistantsBaht);
+    return {
+      rCode,
+      rName: rDef.name,
+      trCode: rDef.trCode,
+      trName: trDef.name,
+      kpiCode: rDef.kpiCode,
+      kpiLabel: rDef.kpiLabel,
+      amountBaht,
+      ownerBaht,
+      assistantsBaht,
+      assistantBreakdown,
+    };
+  };
+
+  let sectorLabel = "ภายใน STeP (R04)";
+  const rEntries: TaskREntryBreakdown[] = [];
+
+  if (mapping.isPmProject) {
+    const { revenue, profit, sector } = computePmRevenueAndProfit(brief);
+    const revCode: RCode = sector === "private" ? "R01" : sector === "cmu" ? "R03" : "R02";
+    const profCode: RCode = sector === "private" ? "R06" : sector === "cmu" ? "R08" : "R07";
+    sectorLabel =
+      sector === "private"
+        ? "โครงการ PM • ภาคเอกชน (R01 / R06)"
+        : sector === "cmu"
+        ? "โครงการ PM • มช. / CMU (R03 / R08)"
+        : "โครงการ PM • ภาครัฐ (R02 / R07)";
+    rEntries.push(buildEntry(revCode, revenue));
+    rEntries.push(buildEntry(profCode, profit));
+  } else {
+    const saveCost = computeTaskSaveCostBaht(brief);
+    const rCode: RCode = mapping.rCodes[0] || (isR05CmuOrRspSaveCostTask(brief) ? "R05" : "R04");
+    sectorLabel =
+      rCode === "R05"
+        ? "งานบริการภายใน CMU & RSP (R05)"
+        : "งานบริการภายใน STeP (R04)";
+    rEntries.push(buildEntry(rCode, saveCost));
+  }
+
+  return {
+    isPM: mapping.isPmProject,
+    bucket,
+    primaryTr: mapping.primaryTr,
+    trCodes: mapping.trCodes,
+    rCodes: mapping.rCodes,
+    kpiCodes: mapping.kpiCodes,
+    okrLinks: mapping.okrLinks,
+    sectorLabel,
+    ownerAssigneeId: brief?.assignee_id || null,
+    ownerPercentage,
+    rEntries,
+  };
+}
+
 export function computeRealtimeMetrics(
   briefs: any[],
   settings: OKRSettingsState,
@@ -890,6 +1046,9 @@ export function computeRealtimeMetrics(
   const pipelineCountByR: Record<RCode, number> = {
     R01: 0, R02: 0, R03: 0, R04: 0, R05: 0, R06: 0, R07: 0, R08: 0,
   };
+  const linkedTasksByR: Record<RCode, LinkedRTaskItem[]> = {
+    R01: [], R02: [], R03: [], R04: [], R05: [], R06: [], R07: [], R08: [],
+  };
 
   let completedPmCount = 0;
   let pipelinePmCount = 0;
@@ -910,39 +1069,52 @@ export function computeRealtimeMetrics(
   validBriefs.forEach((b: any) => {
     const isCompleted = b.status === "completed" || b.status === "complete";
     const details = b.details || {};
-    const isPM = isPmRevenueProject(b);
+    const breakdown = computeTaskGoalBreakdown(b);
+    const isPM = breakdown.isPM;
+
+    breakdown.rEntries.forEach((entry) => {
+      const code = entry.rCode;
+      if (isCompleted) {
+        realizedByR[code] += entry.amountBaht;
+        completedCountByR[code]++;
+      } else {
+        pipelineByR[code] += entry.amountBaht;
+        pipelineCountByR[code]++;
+      }
+
+      linkedTasksByR[code].push({
+        id: b.id,
+        projectName: b.project_name || "ไม่ระบุชื่องาน",
+        unit: b.unit || "creative",
+        category: details.category || details.type || details.service || "-",
+        organization: details.organization || b.decision_maker || "STeP",
+        status: b.status || "pending",
+        isCompleted,
+        isPM,
+        rCode: code,
+        trCode: entry.trCode,
+        kpiCode: entry.kpiCode,
+        amountBaht: entry.amountBaht,
+        ownerAssigneeId: breakdown.ownerAssigneeId,
+        ownerPercentage: breakdown.ownerPercentage,
+        ownerBaht: entry.ownerBaht,
+        assistantsBaht: entry.assistantsBaht,
+        assistantShares: entry.assistantBreakdown,
+        createdAt: b.created_at,
+        completedAt: b.completed_at,
+        deadline: b.deadline || details.usage_date || details.publish_date,
+      });
+    });
 
     if (isPM) {
-      const { revenue, profit, sector } = computePmRevenueAndProfit(b);
-      const revCode: RCode = sector === "private" ? "R01" : sector === "cmu" ? "R03" : "R02";
-      const profCode: RCode = sector === "private" ? "R06" : sector === "cmu" ? "R08" : "R07";
-
-      if (isCompleted) {
-        completedPmCount++;
-        realizedByR[revCode] += revenue;
-        realizedByR[profCode] += profit;
-        completedCountByR[revCode]++;
-        completedCountByR[profCode]++;
-      } else {
-        pipelinePmCount++;
-        pipelineByR[revCode] += revenue;
-        pipelineByR[profCode] += profit;
-        pipelineCountByR[revCode]++;
-        pipelineCountByR[profCode]++;
-      }
+      if (isCompleted) completedPmCount++;
+      else pipelinePmCount++;
     } else {
-      const saveCost = computeTaskSaveCostBaht(b);
-      const isExtCmuRsp = isR05CmuOrRspSaveCostTask(b);
-      const rCode: RCode = isExtCmuRsp ? "R05" : "R04";
-
+      const isExtCmuRsp = breakdown.rCodes.includes("R05");
       if (isCompleted) {
-        realizedByR[rCode] += saveCost;
-        completedCountByR[rCode]++;
         if (isExtCmuRsp) externalCompletedCount++;
         else internalCompletedCount++;
       } else {
-        pipelineByR[rCode] += saveCost;
-        pipelineCountByR[rCode]++;
         if (isExtCmuRsp) externalPipelineCount++;
         else internalPipelineCount++;
       }
@@ -985,6 +1157,14 @@ export function computeRealtimeMetrics(
         }
       }
     }
+  });
+
+  // เรียงลำดับรายการ Task ในแต่ละค่า R: งาน Completed ขึ้นก่อน ตามด้วย Pipeline เรียงจากยอดเงินมากไปน้อย
+  ALL_CANONICAL_R_CODES.forEach((code) => {
+    linkedTasksByR[code].sort((a, b) => {
+      if (a.isCompleted !== b.isCompleted) return a.isCompleted ? -1 : 1;
+      return b.amountBaht - a.amountBaht;
+    });
   });
 
   const avgOverallSatisfaction =
@@ -1047,6 +1227,7 @@ export function computeRealtimeMetrics(
         pipeline,
         taskCountCompleted: completedCnt,
         taskCountPipeline: pipelineCnt,
+        linkedTasks: linkedTasksByR[code] || [],
         target: baseTarget,
         activeTarget,
         percentage: Math.round(pct),

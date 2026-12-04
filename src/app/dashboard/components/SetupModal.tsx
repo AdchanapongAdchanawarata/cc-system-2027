@@ -517,7 +517,7 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
     if (canonical || linkedTasksCount > 0) {
       const shouldDeactivate = confirm(
         `🛡️ ระบบป้องกันข้อมูลสูญหาย (Ironclad Integrity Guard):\n\n` +
-        `ไม่สามารถลบถาวร (Hard Delete) รายชื่อ "${name}" ได้ เนื่องจากเป็นสมาชิกหลักของทีม หรือมีประวัติงานที่เชื่อมโยงอยู่ (${linkedTasksCount} งาน) การลบถาวรจะทำให้งานหลุดจากผู้รับผิดชอบและค่า KR/R ผิดพลาด\n\n` +
+        `ไม่สามารถลบถาวร (Hard Delete) รายชื่อ "${name}" ได้ เนื่องจากเป็นสมาชิกหลักของทีม หรือมีประวัติงานที่เชื่อมโยงอยู่ (${linkedTasksCount} งาน) การลบถาวรจะทำให้งานหลุดจากผู้รับผิดชอบและค่า TR/R ผิดพลาด\n\n` +
         `คุณต้องการเปลี่ยนสถานะของ "${name}" เป็น "พักการใช้งาน (Inactive)" แทนหรือไม่? (ข้อมูลงานและ UUID เดิมจะถูกรักษาไว้ 100%)`
       );
       if (shouldDeactivate) {

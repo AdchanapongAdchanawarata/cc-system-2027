@@ -11,7 +11,7 @@ import { Assignee3DAvatarBadge } from "./Assignee3DAvatarBadge";
 import { getAuditLogs, AuditLogEntry, getCurrentActor } from "@/utils/auditLogger";
 import { createClient } from "@/utils/supabase/client";
 import { getMemberCustomQuote } from "@/utils/memberQuote";
-import { DEFAULT_MEMBER_METADATA, isExecutive } from "@/utils/memberProfile";
+import { DEFAULT_MEMBER_METADATA, isExecutive, sortMembersByCanonicalOrder } from "@/utils/memberProfile";
 
 export interface DailyMissionModalProps {
   mission?: DailyMissionResult | null;
@@ -35,18 +35,18 @@ interface TeamMemberItem {
 
 // Operational Creative Team Members Only (Excludes Executives & Directors)
 const FALLBACK_MEMBERS: TeamMemberItem[] = [
-  { id: "002534f3-6fa4-46c5-a6e5-4a572a129029", name: "จ๊อบ AA", email: "adchanapong@step.cmu.ac.th", roleTitle: "หัวหน้าทีม (Team Leader)" },
-  { id: "461a2be1-cb19-450f-9f79-ffca537ce974", name: "วา WK", email: "wasita@step.cmu.ac.th", roleTitle: "ผู้ช่วยหัวหน้าทีม & ควบคุมงานออกแบบ (Design Lead)" },
-  { id: "74cf8c66-6b68-45a7-96a8-20bf8fbdfd71", name: "ก้อง IK", email: "itsara@step.cmu.ac.th", roleTitle: "พนักงานออกแบบสร้างสรรค์ (Creative Designer Lead)" },
-  { id: "a2cf6e47-fc1c-4c19-b080-fe4b57f4a66a", name: "เอ็นจอย SLR", email: "siriluk@step.cmu.ac.th", roleTitle: "Content Creator (Unit Content)" },
-  { id: "bfda3120-f5a6-455b-b935-cf27b4ae1591", name: "จอย RL", email: "ratiporn@step.cmu.ac.th", roleTitle: "พนักงานออกแบบสร้างสรรค์ (Creative Designer)" },
+  { id: "18c2cc99-e677-43fd-bbaf-fcb83e23210e", name: "จ๊อบ AA", email: "adchanapong@step.cmu.ac.th", roleTitle: "หัวหน้าทีม (Team Leader)" },
+  { id: "daca31a4-5efd-475e-80ee-b9f38dd381cb", name: "วา WK", email: "wasita@step.cmu.ac.th", roleTitle: "ผู้ช่วยหัวหน้าทีม (Assistant Team Leader)" },
+  { id: "fa87becd-45b3-4590-b381-ded430ce7975", name: "ก้อง IK", email: "itsara@step.cmu.ac.th", roleTitle: "พนักงานออกแบบสร้างสรรค์ (Creative Designer)" },
+  { id: "d99de87a-eb50-4383-a050-1f24a52b4620", name: "จอย RL", email: "ratiporn@step.cmu.ac.th", roleTitle: "พนักงานออกแบบสร้างสรรค์ (Creative Designer)" },
   { id: "47adfbc2-8d0e-4dc7-87ad-98895be82026", name: "พิม AC", email: "autcharaporn@step.cmu.ac.th", roleTitle: "พนักงานออกแบบสร้างสรรค์ (Creative Designer)" },
   { id: "7800682c-8aed-45cf-ab31-45473fd16e3d", name: "เยียร์ LLP", email: "lalipat@step.cmu.ac.th", roleTitle: "พนักงานออกแบบสร้างสรรค์ (Creative Designer)" },
-  { id: "2971fb2a-26b3-41ce-a595-c27cfe4a3f41", name: "เตนท์ TC", email: "thanchanok@step.cmu.ac.th", roleTitle: "พนักงานสร้างสรรค์และสื่อสารองค์กร (Unit PR)" },
   { id: "82faa669-a2b6-4497-88cf-8556a867176f", name: "นิน MTN", email: "matanin@step.cmu.ac.th", roleTitle: "พนักงานออกแบบสร้างสรรค์ (Creative Designer)" },
   { id: "e2c2672d-81c4-411d-89e9-bcbb6eb374f5", name: "โอ๊ต CNB", email: "chonnikarn@step.cmu.ac.th", roleTitle: "PR (Unit PR)" },
+  { id: "a2cf6e47-fc1c-4c19-b080-fe4b57f4a66a", name: "เอ็นจอย SLR", email: "siriluk@step.cmu.ac.th", roleTitle: "Content Creator (Unit Content)" },
   { id: "3ab19406-29cc-4430-b4bf-2cfe9a1c29b7", name: "แก้ว KYK", email: "kanyakorn@step.cmu.ac.th", roleTitle: "Content Creator (Unit Content)" },
   { id: "6984154a-2975-4040-a557-aec9d090377f", name: "ต้า TTY", email: "thitiya@step.cmu.ac.th", roleTitle: "PR (Unit PR)" },
+  { id: "2971fb2a-26b3-41ce-a595-c27cfe4a3f41", name: "เตนท์ TC", email: "thanchanok@step.cmu.ac.th", roleTitle: "พนักงานสร้างสรรค์และสื่อสารองค์กร (Unit PR)" },
 ];
 
 function matchMember(nameA: string, nameB: string): boolean {
@@ -102,9 +102,9 @@ export default function DailyMissionModal({
         email: a.email || "",
         roleTitle: DEFAULT_MEMBER_METADATA[a.name]?.position || (a.unit ? `Unit ${a.unit}` : "Creative Specialist"),
       }));
-      setTeamMembers(mapped);
+      setTeamMembers(sortMembersByCanonicalOrder(mapped));
     } else {
-      setTeamMembers(FALLBACK_MEMBERS.filter((m) => !isExecutive(m)));
+      setTeamMembers(sortMembersByCanonicalOrder(FALLBACK_MEMBERS.filter((m) => !isExecutive(m))));
       const supabase = createClient();
       supabase
         .from("assignees")
@@ -112,7 +112,7 @@ export default function DailyMissionModal({
         .eq("is_active", true)
         .then(({ data }) => {
           if (data && data.length > 0) {
-            const operational = data.filter((a) => !isExecutive(a));
+            const operational = sortMembersByCanonicalOrder(data.filter((a) => !isExecutive(a)));
             setTeamMembers(
               operational.map((a) => ({
                 id: a.id,

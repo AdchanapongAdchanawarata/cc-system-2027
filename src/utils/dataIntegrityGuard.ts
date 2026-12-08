@@ -28,9 +28,9 @@ export const CANONICAL_ASSIGNEE_REGISTRY: CanonicalAssigneeEntry[] = [
   { id: "47adfbc2-8d0e-4dc7-87ad-98895be82026", name: "พิม AC", code: "AC", nick: "พิม", unit: "creative" },
   { id: "7800682c-8aed-45cf-ab31-45473fd16e3d", name: "เยียร์ LLP", code: "LLP", nick: "เยียร์", unit: "creative" },
   { id: "82faa669-a2b6-4497-88cf-8556a867176f", name: "นิน MTN", code: "MTN", nick: "นิน", unit: "creative" },
-  { id: "3ab19406-29cc-4430-b4bf-2cfe9a1c29b7", name: "แก้ว KYK", code: "KYK", nick: "แก้ว", unit: "content" },
-  { id: "a2cf6e47-fc1c-4c19-b080-fe4b57f4a66a", name: "เอ็นจอย SLR", code: "SLR", nick: "เอ็นจอย", unit: "content" },
   { id: "e2c2672d-81c4-411d-89e9-bcbb6eb374f5", name: "โอ๊ต CNB", code: "CNB", nick: "โอ๊ต", unit: "pr" },
+  { id: "a2cf6e47-fc1c-4c19-b080-fe4b57f4a66a", name: "เอ็นจอย SLR", code: "SLR", nick: "เอ็นจอย", unit: "content" },
+  { id: "3ab19406-29cc-4430-b4bf-2cfe9a1c29b7", name: "แก้ว KYK", code: "KYK", nick: "แก้ว", unit: "content" },
   { id: "6984154a-2975-4040-a557-aec9d090377f", name: "ต้า TTY", code: "TTY", nick: "ต้า", unit: "pr" },
   { id: "2971fb2a-26b3-41ce-a595-c27cfe4a3f41", name: "เตนท์ TC", code: "TC", nick: "เตนท์", unit: "pr" },
 ];

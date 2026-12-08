@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import html2canvas from "html2canvas-pro";
 import { createClient } from "@/utils/supabase/client";
-import { DEFAULT_MEMBER_METADATA, parseMemberRecord, isExecutive, isOperationalAssignee } from "@/utils/memberProfile";
+import { DEFAULT_MEMBER_METADATA, parseMemberRecord, isExecutive, isOperationalAssignee, sortMembersByCanonicalOrder } from "@/utils/memberProfile";
 import ModernSelect, { ModernSelectOption } from "@/components/ModernSelect";
 import ModernDatePicker from "@/components/ModernDatePicker";
 import ExportDataDropdown from "./ExportDataDropdown";
@@ -163,13 +163,17 @@ export default function MeetingReportDetail() {
         const supabase = createClient();
         const { data } = await supabase.from("assignees").select("*").eq("is_active", true);
         if (data && data.length > 0) {
-          const ops = data.filter(a => isOperationalAssignee(a));
+          const ops = sortMembersByCanonicalOrder(data.filter(a => isOperationalAssignee(a)));
           const execs = data.filter(a => isExecutive(a)).map(parseMemberRecord);
           setAssignees(ops);
           setExecutives(execs);
         } else {
           // Fallback to local member profile
-          const memberNames = Object.keys(DEFAULT_MEMBER_METADATA).filter(k => !DEFAULT_MEMBER_METADATA[k].isExecutive);
+          const memberNames = sortMembersByCanonicalOrder(
+            Object.keys(DEFAULT_MEMBER_METADATA)
+              .filter(k => !DEFAULT_MEMBER_METADATA[k].isExecutive)
+              .map(name => ({ name }))
+          ).map(x => x.name);
           setAssignees(memberNames.map(name => ({
             id: name,
             name,

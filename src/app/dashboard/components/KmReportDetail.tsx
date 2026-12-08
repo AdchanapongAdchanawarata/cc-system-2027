@@ -89,16 +89,18 @@ export const ARTICLE_CATEGORIES = [
 ];
 
 export const STAFF_AUTHORS = [
+  { nickname: "จ๊อบ AA", name: "นายอัจชนะพงษ์ อัจชนะวราทา", unit: "บริหารทีม (Team Leader)", icon: "💼" },
+  { nickname: "วา WK", name: "นางสาววาสิตา กอบธัญกิจ", unit: "บริหารทีม (Assistant Leader)", icon: "📋" },
+  { nickname: "ก้อง IK", name: "นายอิศรา แก้วเรือง", unit: "ยูนิตงานออกแบบ (Creative Designer)", icon: "🎨" },
   { nickname: "จอย RL", name: "นางสาวรติพร กัลปพฤกษ์", unit: "ยูนิตงานออกแบบ (Creative Designer)", icon: "🎨" },
-  { nickname: "พิม AC", name: "นางสาวพิมพ์ชนก อริยวรพงศ์", unit: "ยูนิตงานออกแบบ (Creative Designer)", icon: "🎨" },
-  { nickname: "ก้อง IK", name: "นายก้องภพ อินต๊ะคำ", unit: "ยูนิตงานออกแบบ (Creative Designer)", icon: "🎨" },
-  { nickname: "เตนท์ TC", name: "นางสาวธัญชนก หน่วยเดชา", unit: "ยูนิตสื่อสารองค์กร (PR Officer)", icon: "📢" },
-  { nickname: "โอ๊ต CNB", name: "นายกฤษณะ ชนะบวร", unit: "ยูนิตสื่อสารองค์กร (PR Officer)", icon: "📢" },
+  { nickname: "พิม AC", name: "นางสาวอัจฉราภรณ์ ศักดาวงศ์เสรี", unit: "ยูนิตงานออกแบบ (Creative Designer)", icon: "🎨" },
+  { nickname: "เยียร์ LLP", name: "นางสาวลลิต์ภัทร เลิศลักขณาวัฒน์", unit: "ยูนิตงานออกแบบ (Creative Designer)", icon: "🎨" },
+  { nickname: "นิน MTN", name: "นางสาวมัทนิน ยงค์ไสว", unit: "ยูนิตงานออกแบบ (Creative Designer)", icon: "🎨" },
+  { nickname: "โอ๊ต CNB", name: "นางสาวชนนิกานต์ บุญแก้ว", unit: "ยูนิตสื่อสารองค์กร (PR Officer)", icon: "📢" },
   { nickname: "เอ็นจอย SLR", name: "นางสาวศิริลักษณ์ กันจะนะ", unit: "ยูนิตผลิตสื่อสร้างสรรค์ (Content Creator)", icon: "🎬" },
-  { nickname: "แก้ว KYK", name: "นางสาวกัลยกร คำยอง", unit: "ยูนิตผลิตสื่อสร้างสรรค์ (Content Creator)", icon: "🎬" },
-  { nickname: "ต้า TTY", name: "นายธนวัฒน์ ทิพย์ยอด", unit: "ยูนิตผลิตสื่อสร้างสรรค์ (Content Creator)", icon: "🎬" },
-  { nickname: "จ๊อบ AA", name: "นายอัครวุฒิ อมรศักดิ์", unit: "บริหารทีม (Team Leader)", icon: "💼" },
-  { nickname: "วา WK", name: "นางสาววาสิตา คชสาร", unit: "บริหารทีม (Assistant Leader)", icon: "📋" },
+  { nickname: "แก้ว KYK", name: "นางสาวกัลยกร อภิวงศ์", unit: "ยูนิตผลิตสื่อสร้างสรรค์ (Content Creator)", icon: "🎬" },
+  { nickname: "ต้า TTY", name: "นางสาวฐิติยา เข็มพล", unit: "ยูนิตสื่อสารองค์กร (PR Officer)", icon: "📢" },
+  { nickname: "เตนท์ TC", name: "นางสาวธัญชนก หน่วยเดชา", unit: "ยูนิตสื่อสารองค์กร (PR Officer)", icon: "📢" },
   { nickname: "ทีม CC", name: "ทีมงาน CC ส่วนกลาง", unit: "ส่วนกลางงานสร้างสรรค์และสื่อสาร", icon: "👥" }
 ];
 
@@ -2528,15 +2530,17 @@ export default function KmReportDetail() {
                   className="w-full p-2.5 rounded-xl bg-white border border-slate-200 font-medium text-slate-900 focus:outline-none focus:border-amber-500 disabled:bg-slate-100 disabled:text-slate-500"
                 >
                   <option value="จ๊อบ AA">จ๊อบ AA (หัวหน้าทีม CC)</option>
-                  <option value="พิม AC">พิม AC (ยูนิตงานออกแบบ)</option>
-                  <option value="ก้อง IK">ก้อง IK (ยูนิตงานออกแบบ)</option>
                   <option value="วา WK">วา WK (ผู้ช่วยหัวหน้าทีม CC)</option>
+                  <option value="ก้อง IK">ก้อง IK (ยูนิตงานออกแบบ)</option>
                   <option value="จอย RL">จอย RL (ยูนิตงานออกแบบ)</option>
-                  <option value="เตนท์ TC">เตนท์ TC (ยูนิตสื่อสารองค์กร)</option>
+                  <option value="พิม AC">พิม AC (ยูนิตงานออกแบบ)</option>
+                  <option value="เยียร์ LLP">เยียร์ LLP (ยูนิตงานออกแบบ)</option>
+                  <option value="นิน MTN">นิน MTN (ยูนิตงานออกแบบ)</option>
                   <option value="โอ๊ต CNB">โอ๊ต CNB (ยูนิตสื่อสารองค์กร)</option>
                   <option value="เอ็นจอย SLR">เอ็นจอย SLR (ยูนิตผลิตสื่อสร้างสรรค์)</option>
                   <option value="แก้ว KYK">แก้ว KYK (ยูนิตผลิตสื่อสร้างสรรค์)</option>
-                  <option value="ต้า TTY">ต้า TTY (ยูนิตผลิตสื่อสร้างสรรค์)</option>
+                  <option value="ต้า TTY">ต้า TTY (ยูนิตสื่อสารองค์กร)</option>
+                  <option value="เตนท์ TC">เตนท์ TC (ยูนิตสื่อสารองค์กร)</option>
                   <option value="ทีม CC">ทีม CC</option>
                 </select>
                 {activeKmUser !== "Admin" && currentUserRole !== "admin" && (

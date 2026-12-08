@@ -36,7 +36,7 @@ import {
   Activity
 } from 'lucide-react';
 import { BriefTaskLike, MemberStats, getTaskFinancialDistribution } from '@/utils/stats';
-import { MemberProfile } from '@/utils/memberProfile';
+import { MemberProfile, sortMembersByCanonicalOrder } from '@/utils/memberProfile';
 import { computeMemberIntelligenceProfile, computeTeamWorkloadInsights } from '@/utils/teamAnalytics';
 import CustomSelect from '../CustomSelect';
 import MemberSpecializationCard from './MemberSpecializationCard';
@@ -155,23 +155,9 @@ export default function IndividualReportView({
     return memberProfiles?.get(currentProfileMember.assignee_id);
   }, [memberProfiles, currentProfileMember.assignee_id]);
 
-  // Sorted member list: 1. หัวหน้า (จ๊อบ AA), 2. ผู้ช่วย (วา WK), 3. Creative, 4. Content, 5. PR
+  // เรียงรายชื่อตามลำดับมาตรฐานกลาง: จ๊อบ -> วา -> ก้อง -> จอย -> พิม -> เยียร์ -> นิน -> โอ๊ต -> เอ็นจอย -> แก้ว -> ต้า -> เตนท์
   const sortedMemberList = useMemo(() => {
-    const getRank = (m: MemberStats) => {
-      const name = m.name || '';
-      if (name.includes('จ๊อบ')) return 1;
-      if (name.includes('วา')) return 2;
-      const u = (m.unit || '').toLowerCase();
-      if (u.includes('creative')) return 3;
-      if (u.includes('content')) return 4;
-      if (u.includes('pr')) return 5;
-      return 6;
-    };
-    return [...memberStats].sort((a, b) => {
-      const diff = getRank(a) - getRank(b);
-      if (diff !== 0) return diff;
-      return a.name.localeCompare(b.name, 'th');
-    });
+    return sortMembersByCanonicalOrder(memberStats);
   }, [memberStats]);
 
   // Compute Member Intelligence & Specialization Profile (Frequent tasks, Best performances, Client team affinity, Top co-workers)

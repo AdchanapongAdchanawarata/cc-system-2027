@@ -52,7 +52,8 @@ import {
   MemberProfile, 
   AssigneeRole, 
   parseMemberRecord, 
-  encodeMemberUnit 
+  encodeMemberUnit,
+  sortMembersByCanonicalOrder
 } from "@/utils/memberProfile";
 import { getMemberSurveyUrl } from "@/utils/surveyTokens";
 import { resolveCanonicalAssignee } from "@/utils/dataIntegrityGuard";
@@ -333,7 +334,7 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
     const { data: aData } = await supabase.from('assignees').select('*').order('created_at', { ascending: true });
     if (aData) {
       const parsed: Assignee[] = aData.map((a: any) => parseMemberRecord(a));
-      setAssignees(parsed);
+      setAssignees(sortMembersByCanonicalOrder(parsed));
     }
     
     // 2. Fetch OKRs & Cloud Synchronized OKR State
@@ -1466,13 +1467,15 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                 <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden space-y-3 p-4 sm:p-5">
                   {(() => {
                     const allRMetrics = okrState.krs.flatMap(kr => kr.rMetrics);
-                    const ops = assignees.filter(
-                      a =>
-                        a.isActive &&
-                        a.role !== 'executive' &&
-                        a.role !== 'viewer' &&
-                        !(a.unit || '').includes('|executive') &&
-                        !(a.unit || '').includes('|viewer')
+                    const ops = sortMembersByCanonicalOrder(
+                      assignees.filter(
+                        a =>
+                          a.isActive &&
+                          a.role !== 'executive' &&
+                          a.role !== 'viewer' &&
+                          !(a.unit || '').includes('|executive') &&
+                          !(a.unit || '').includes('|viewer')
+                      )
                     );
 
                     return (

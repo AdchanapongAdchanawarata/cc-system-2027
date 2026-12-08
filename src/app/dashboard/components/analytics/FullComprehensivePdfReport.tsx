@@ -15,7 +15,7 @@ import {
   computeUnitCategoryFrequency,
   computeMemberIntelligenceProfile
 } from "@/utils/teamAnalytics";
-import { DEFAULT_MEMBER_METADATA } from "@/utils/memberProfile";
+import { DEFAULT_MEMBER_METADATA, sortMembersByCanonicalOrder } from "@/utils/memberProfile";
 import { 
   OKRSettingsState, 
   getStoredOKRSettings, 
@@ -171,23 +171,9 @@ export default function FullComprehensivePdfReport({
       : 0;
   }, [orgTotals]);
 
-  // Sorted Member Stats: 1. หัวหน้าทีม (จ๊อบ AA), 2. ผู้ช่วยหัวหน้าทีม (วา WK), 3. Creative, 4. Content, 5. PR
+  // เรียงรายชื่อตามลำดับมาตรฐานกลาง: จ๊อบ -> วา -> ก้อง -> จอย -> พิม -> เยียร์ -> นิน -> โอ๊ต -> เอ็นจอย -> แก้ว -> ต้า -> เตนท์
   const sortedMemberStats = useMemo(() => {
-    const getRank = (m: MemberStats) => {
-      const name = m.name || "";
-      if (name.includes("จ๊อบ")) return 1;
-      if (name.includes("วา")) return 2;
-      const u = (m.unit || "").toLowerCase();
-      if (u.includes("creative")) return 3;
-      if (u.includes("content")) return 4;
-      if (u.includes("pr")) return 5;
-      return 6;
-    };
-    return [...memberStats].sort((a, b) => {
-      const rankDiff = getRank(a) - getRank(b);
-      if (rankDiff !== 0) return rankDiff;
-      return a.name.localeCompare(b.name, "th");
-    });
+    return sortMembersByCanonicalOrder(memberStats);
   }, [memberStats]);
 
   // Standard Minimal Header Helper Component

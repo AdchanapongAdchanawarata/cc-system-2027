@@ -332,6 +332,7 @@ export const CORE_OPERATIONAL_MEMBERS: ReadonlyArray<{
 }> = [
   { id: "18c2cc99-e677-43fd-bbaf-fcb83e23210e", name: "จ๊อบ AA", email: "adchanapong@step.cmu.ac.th", unit: "all|admin" },
   { id: "daca31a4-5efd-475e-80ee-b9f38dd381cb", name: "วา WK", email: "wasita@step.cmu.ac.th", unit: "creative|assignee" },
+  { id: "fa87becd-45b3-4590-b381-ded430ce7975", name: "ก้อง IK", email: "itsara@step.cmu.ac.th", unit: "creative|assignee" },
   { id: "d99de87a-eb50-4383-a050-1f24a52b4620", name: "จอย RL", email: "ratiporn@step.cmu.ac.th", unit: "creative|assignee" },
   { id: "47adfbc2-8d0e-4dc7-87ad-98895be82026", name: "พิม AC", email: "autcharaporn@step.cmu.ac.th", unit: "creative|assignee" },
   { id: "7800682c-8aed-45cf-ab31-45473fd16e3d", name: "เยียร์ LLP", email: "lalipat@step.cmu.ac.th", unit: "creative|assignee" },
@@ -341,8 +342,76 @@ export const CORE_OPERATIONAL_MEMBERS: ReadonlyArray<{
   { id: "3ab19406-29cc-4430-b4bf-2cfe9a1c29b7", name: "แก้ว KYK", email: "kanyakorn@step.cmu.ac.th", unit: "content|assignee" },
   { id: "6984154a-2975-4040-a557-aec9d090377f", name: "ต้า TTY", email: "thitiya@step.cmu.ac.th", unit: "pr|assignee" },
   { id: "2971fb2a-26b3-41ce-a595-c27cfe4a3f41", name: "เตนท์ TC", email: "thanchanok@step.cmu.ac.th", unit: "pr|assignee" },
-  { id: "fa87becd-45b3-4590-b381-ded430ce7975", name: "ก้อง IK", email: "itsara@step.cmu.ac.th", unit: "creative|assignee" },
 ];
+
+/**
+ * คำนวณลำดับมาตรฐานกลางของสมาชิกในทีม (0..11):
+ * 1. จ๊อบ -> 2. วา -> 3. ก้อง -> 4. จอย -> 5. พิม -> 6. เยียร์ -> 7. นิน -> 8. โอ๊ต -> 9. เอ็นจอย -> 10. แก้ว -> 11. ต้า -> 12. เตนท์
+ * ตามด้วยสมาชิกปฏิบัติการใหม่ (100+), ผู้บริหาร Executive (500+), และ Viewer (900+)
+ */
+export function getCanonicalMemberSortRank(member: any): number {
+  if (!member) return 999;
+
+  const rawId = String(
+    member.id || member.assignee_id || member.memberId || ""
+  ).trim();
+  if (rawId) {
+    const idIdx = CORE_OPERATIONAL_MEMBERS.findIndex((m) => m.id === rawId);
+    if (idIdx !== -1) return idIdx;
+  }
+
+  const rawName = String(
+    member.name || member.memberName || member.displayName || member.nickname || ""
+  ).trim();
+  const lower = rawName.toLowerCase();
+  const firstToken = lower.split(/\s+/)[0] || "";
+
+  // ต้องเช็ก "เอ็นจอย" ก่อน "จอย" เสมอ เพื่อไม่ให้ "เอ็นจอย" ไปติดเงื่อนไขของ "จอย"
+  if (firstToken === "จ๊อบ" || lower.includes("จ๊อบ") || lower.endsWith(" aa")) return 0;
+  if (firstToken === "วา" || lower === "วา wk" || lower.endsWith(" wk")) return 1;
+  if (firstToken === "ก้อง" || lower.includes("ก้อง") || lower.endsWith(" ik")) return 2;
+  if (firstToken === "เอ็นจอย" || lower.includes("เอ็นจอย") || lower.endsWith(" slr") || lower.endsWith(" srl")) return 8;
+  if (firstToken === "จอย" || lower === "จอย rl" || lower.endsWith(" rl")) return 3;
+  if (firstToken === "พิม" || lower.includes("พิม") || lower.endsWith(" ac")) return 4;
+  if (firstToken === "เยียร์" || firstToken === "เยีนร์" || lower.includes("เยียร์") || lower.endsWith(" llp")) return 5;
+  if (firstToken === "นิน" || lower.includes("นิน") || lower.endsWith(" mtn")) return 6;
+  if (firstToken === "โอ๊ต" || lower.includes("โอ๊ต") || lower.endsWith(" cnb")) return 7;
+  if (firstToken === "แก้ว" || firstToken === "แก้วก่อ" || lower.includes("แก้ว") || lower.endsWith(" kyk")) return 9;
+  if (firstToken === "ต้า" || lower.includes("ต้า") || lower.endsWith(" tty")) return 10;
+  if (firstToken === "เตนท์" || lower.includes("เตนท์") || lower.endsWith(" tc")) return 11;
+
+  // ลำดับผู้บริหาร (กรณีแสดงรวมในตาราง Manage Team)
+  if (isExecutive(member)) {
+    if (lower.includes("อ้วน") || lower.includes("ธัญญานุภาพ")) return 500;
+    if (lower.includes("วิน") || lower.includes("ปิติวัฒน์")) return 501;
+    if (lower.includes("บ่าว") || lower.includes("สุริยะ")) return 502;
+    if (lower.includes("กอล์ฟ") || lower.includes("ชนม์เจริญ")) return 503;
+    if (lower.includes("หนึ่ง") || lower.includes("พิชาติ")) return 504;
+    return 550;
+  }
+
+  if (isViewer(member)) {
+    return 900;
+  }
+
+  // สมาชิกสายปฏิบัติการที่เพิ่มเข้ามาใหม่ในอนาคต ให้อยู่ต่อจาก เตนท์ TC และอยู่ก่อนผู้บริหาร
+  return 100;
+}
+
+/**
+ * เรียงลำดับรายการสมาชิกตามลำดับมาตรฐานกลางของทีม CC
+ */
+export function sortMembersByCanonicalOrder<T>(members: readonly T[] | null | undefined): T[] {
+  if (!members || members.length === 0) return [];
+  return [...members].sort((a: any, b: any) => {
+    const rankA = getCanonicalMemberSortRank(a);
+    const rankB = getCanonicalMemberSortRank(b);
+    if (rankA !== rankB) return rankA - rankB;
+    const nameA = String(a?.name || a?.memberName || a?.displayName || a?.nickname || "");
+    const nameB = String(b?.name || b?.memberName || b?.displayName || b?.nickname || "");
+    return nameA.localeCompare(nameB, "th");
+  });
+}
 
 // ทะเบียนชื่อประวัติสำหรับอดีตสมาชิกที่ถูกลบออกจากระบบแล้ว (ใช้แสดงเฉพาะข้อความประวัติในใบงาน Completed เดิมเท่านั้น)
 export const HISTORICAL_MEMBER_NAMES: Record<string, string> = {
@@ -401,10 +470,11 @@ export function ensureCoreOperationalAssignees<T extends { id: string; name: str
   if (!rawAssignees || rawAssignees.length === 0) {
     return [];
   }
-  return rawAssignees.filter((a) => {
+  const filtered = rawAssignees.filter((a) => {
     if (a.is_active === false || a.isActive === false) return false;
     return isOperationalAssignee(a);
   });
+  return sortMembersByCanonicalOrder(filtered);
 }
 
 /**

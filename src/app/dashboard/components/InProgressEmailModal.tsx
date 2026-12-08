@@ -7,7 +7,7 @@ import {
   Calendar, User, Users, FileText, CheckCircle2, ChevronDown, ExternalLink
 } from "lucide-react";
 import CustomSelect from "./CustomSelect";
-import { DEFAULT_MEMBER_METADATA, parseMemberRecord } from "@/utils/memberProfile";
+import { DEFAULT_MEMBER_METADATA, parseMemberRecord, ensureCoreOperationalAssignees } from "@/utils/memberProfile";
 import { OFFICIAL_STEP_TEAMS } from "@/utils/teamAnalytics";
 import { isRspTask } from "@/utils/pricing";
 import { Assignee3DAvatarBadge } from "@/components/Assignee3DAvatarBadge";
@@ -436,7 +436,7 @@ export default function InProgressEmailModal({
                   }}
                   options={[
                     { value: "", label: "-- เลือกผู้รับผิดชอบงาน CC --" },
-                    ...assignees.map((a: any) => {
+                    ...ensureCoreOperationalAssignees(assignees).map((a: any) => {
                       const meta = DEFAULT_MEMBER_METADATA[a.name] || {};
                       const unitColor = 
                         a.unit?.toLowerCase() === "creative" ? "bg-purple-100 text-purple-700" :

@@ -33,12 +33,12 @@ export const TEAM_MEMBERS: TeamMemberConfig[] = [
   { memberId: "CC04", code: "RL", displayName: "จอย RL", email: "ratiporn@step.cmu.ac.th", unit: "creative" },
   { memberId: "CC05", code: "AC", displayName: "พิม AC", email: "autcharaporn@step.cmu.ac.th", unit: "creative" },
   { memberId: "CC06", code: "LLP", displayName: "เยียร์ LLP", email: "lalipat@step.cmu.ac.th", unit: "creative" },
-  { memberId: "CC07", code: "TC", displayName: "เตนท์ TC", email: "thanchanok@step.cmu.ac.th", unit: "pr" },
-  { memberId: "CC08", code: "MTN", displayName: "นิน MTN", email: "matanin@step.cmu.ac.th", unit: "creative" },
-  { memberId: "CC09", code: "CNB", displayName: "โอ๊ต CNB", email: "chonnikarn@step.cmu.ac.th", unit: "pr" },
-  { memberId: "CC10", code: "SRL", displayName: "เอ็นจอย SLR", email: "siriluk@step.cmu.ac.th", unit: "content" },
-  { memberId: "CC11", code: "KYK", displayName: "แก้ว KYK", email: "kanyakorn@step.cmu.ac.th", unit: "content" },
-  { memberId: "CC12", code: "TTY", displayName: "ต้า TTY", email: "thitiya@step.cmu.ac.th", unit: "pr" },
+  { memberId: "CC07", code: "MTN", displayName: "นิน MTN", email: "matanin@step.cmu.ac.th", unit: "creative" },
+  { memberId: "CC08", code: "CNB", displayName: "โอ๊ต CNB", email: "chonnikarn@step.cmu.ac.th", unit: "pr" },
+  { memberId: "CC09", code: "SRL", displayName: "เอ็นจอย SLR", email: "siriluk@step.cmu.ac.th", unit: "content" },
+  { memberId: "CC10", code: "KYK", displayName: "แก้ว KYK", email: "kanyakorn@step.cmu.ac.th", unit: "content" },
+  { memberId: "CC11", code: "TTY", displayName: "ต้า TTY", email: "thitiya@step.cmu.ac.th", unit: "pr" },
+  { memberId: "CC12", code: "TC", displayName: "เตนท์ TC", email: "thanchanok@step.cmu.ac.th", unit: "pr" },
 ];
 
 export interface RDefinition {

@@ -1745,16 +1745,16 @@ export default function TeamActionPlanReportDetail() {
                 >
                   <option value="จ๊อบ AA">จ๊อบ AA (หัวหน้าทีม)</option>
                   <option value="วา WK">วา WK (ผู้ช่วยหัวหน้าทีม)</option>
+                  <option value="ก้อง IK">ก้อง IK (งานออกแบบ)</option>
                   <option value="จอย RL">จอย RL (งานออกแบบ)</option>
                   <option value="พิม AC">พิม AC (งานออกแบบ)</option>
                   <option value="เยียร์ LLP">เยียร์ LLP (งานออกแบบ)</option>
                   <option value="นิน MTN">นิน MTN (งานออกแบบ)</option>
-                  <option value="ก้อง IK">ก้อง IK (งานออกแบบ)</option>
-                  <option value="เตนท์ TC">เตนท์ TC (สื่อสารองค์กร)</option>
                   <option value="โอ๊ต CNB">โอ๊ต CNB (สื่อสารองค์กร)</option>
                   <option value="เอ็นจอย SLR">เอ็นจอย SLR (ผลิตสื่อสร้างสรรค์)</option>
                   <option value="แก้ว KYK">แก้ว KYK (ผลิตสื่อสร้างสรรค์)</option>
-                  <option value="ต้า TTY">ต้า TTY (ผลิตสื่อสร้างสรรค์)</option>
+                  <option value="ต้า TTY">ต้า TTY (สื่อสารองค์กร)</option>
+                  <option value="เตนท์ TC">เตนท์ TC (สื่อสารองค์กร)</option>
                 </select>
               </div>
 

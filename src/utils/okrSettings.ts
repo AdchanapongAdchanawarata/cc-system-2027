@@ -254,9 +254,9 @@ const CORE_MEMBER_ROSTER: Array<{ memberId: string; memberName: string }> = [
   { memberId: "47adfbc2-8d0e-4dc7-87ad-98895be82026", memberName: "พิม AC" },
   { memberId: "7800682c-8aed-45cf-ab31-45473fd16e3d", memberName: "เยียร์ LLP" },
   { memberId: "82faa669-a2b6-4497-88cf-8556a867176f", memberName: "นิน MTN" },
+  { memberId: "e2c2672d-81c4-411d-89e9-bcbb6eb374f5", memberName: "โอ๊ต CNB" },
   { memberId: "a2cf6e47-fc1c-4c19-b080-fe4b57f4a66a", memberName: "เอ็นจอย SLR" },
   { memberId: "3ab19406-29cc-4430-b4bf-2cfe9a1c29b7", memberName: "แก้ว KYK" },
-  { memberId: "e2c2672d-81c4-411d-89e9-bcbb6eb374f5", memberName: "โอ๊ต CNB" },
   { memberId: "6984154a-2975-4040-a557-aec9d090377f", memberName: "ต้า TTY" },
   { memberId: "2971fb2a-26b3-41ce-a595-c27cfe4a3f41", memberName: "เตนท์ TC" },
 ];

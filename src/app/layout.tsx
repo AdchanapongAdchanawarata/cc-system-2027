@@ -63,16 +63,17 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
 
                 // Purge legacy v1/v2 OKR & SW caches once when upgrading to KPI • TR • R v5
                 try {
-                  var SCHEMA_TAG = 'cc_goal_ui_v6_20261204';
+                  var SCHEMA_TAG = 'cc_goal_ui_v7_20261204';
                   if (localStorage.getItem('cc_goal_ui_schema') !== SCHEMA_TAG) {
                     localStorage.setItem('cc_goal_ui_schema', SCHEMA_TAG);
                     localStorage.removeItem('cc_okr_settings_v1');
                     localStorage.removeItem('cc_okr_settings_v2');
                     localStorage.removeItem('cc_tr_r_kpi_settings_v3_fy70');
+                    localStorage.removeItem('cc_tr_r_kpi_settings_v4_fy70');
                     if ('caches' in window) {
                       caches.keys().then(function(keys) {
                         keys.forEach(function(k) {
-                          if (k !== 'cc-system-v6-kpi-tr-r-20261204') caches.delete(k);
+                          if (k !== 'cc-system-v7-kpi-tr-r-20261204') caches.delete(k);
                         });
                       });
                     }
@@ -84,9 +85,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                   var refreshing = false;
                   navigator.serviceWorker.addEventListener('controllerchange', function() {
                     if (refreshing) return;
-                    if (sessionStorage.getItem('cc_sw_reloaded_v6')) return;
+                    if (sessionStorage.getItem('cc_sw_reloaded_v7')) return;
                     refreshing = true;
-                    sessionStorage.setItem('cc_sw_reloaded_v6', '1');
+                    sessionStorage.setItem('cc_sw_reloaded_v7', '1');
                     window.location.reload();
                   });
                   window.addEventListener('load', function() {

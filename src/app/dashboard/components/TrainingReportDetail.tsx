@@ -64,16 +64,16 @@ const ALL_MEMBERS = [
   { code: "ST", name: "ผศ.ดร.สุริยะ ทองมุณี", nickname: "อ.บ่าว", unit: "บริหารทีม" },
   { code: "AA", name: "นายอัจชนะพงษ์ อัจชนะวราทา", nickname: "จ๊อบ", unit: "บริหารทีม" },
   { code: "WK", name: "นางสาววาสิตา กอบธัญกิจ", nickname: "วา", unit: "บริหารทีม" },
+  { code: "IK", name: "นายอิศรา แก้วเรือง", nickname: "ก้อง", unit: "งานออกแบบ" },
   { code: "RL", name: "นางสาวรติพร กัลปพฤกษ์", nickname: "จอย", unit: "งานออกแบบ" },
   { code: "AC", name: "นางสาวอัจฉราภรณ์ ศักดาวงศ์เสรี", nickname: "พิม", unit: "งานออกแบบ" },
   { code: "LLP", name: "นางสาวลลิต์ภัทร เลิศลักขณาวัฒน์", nickname: "เยียร์", unit: "งานออกแบบ" },
   { code: "MTN", name: "นางสาวมัทนิน ยงค์ไสว", nickname: "นิน", unit: "งานออกแบบ" },
-  { code: "IK", name: "นายอิศรา แก้วเรือง", nickname: "ก้อง", unit: "งานออกแบบ" },
-  { code: "TC", name: "นางสาวธัญชนก หน่วยเดชา", nickname: "เตนท์", unit: "สื่อสารองค์กร" },
   { code: "CNB", name: "นางสาวชนนิกานต์ บุญแก้ว", nickname: "โอ๊ต", unit: "สื่อสารองค์กร" },
   { code: "SLR", name: "นางสาวศิริลักษณ์ กันจะนะ", nickname: "เอ็นจอย", unit: "ผลิตสื่อสร้างสรรค์" },
   { code: "KYK", name: "นางสาวกัลยกร อภิวงศ์", nickname: "แก้ว", unit: "ผลิตสื่อสร้างสรรค์" },
-  { code: "TTY", name: "นางสาวฐิติยา เข็มพล", nickname: "ต้า", unit: "ผลิตสื่อสร้างสรรค์" }
+  { code: "TTY", name: "นางสาวฐิติยา เข็มพล", nickname: "ต้า", unit: "สื่อสารองค์กร" },
+  { code: "TC", name: "นางสาวธัญชนก หน่วยเดชา", nickname: "เตนท์", unit: "สื่อสารองค์กร" }
 ];
 
 export default function TrainingReportDetail() {

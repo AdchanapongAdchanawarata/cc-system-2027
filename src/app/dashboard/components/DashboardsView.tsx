@@ -27,7 +27,7 @@ import {
   CANONICAL_KPIS
 } from "@/utils/okrSettings";
 import { resolveTaskCode } from "@/utils/taskCodeService";
-import { MemberProfile, parseMemberRecord, getMemberOfficialEmail, isExecutive, isOperationalAssignee, ensureCoreOperationalAssignees, getHistoricalMemberName } from "@/utils/memberProfile";
+import { MemberProfile, parseMemberRecord, getMemberOfficialEmail, isExecutive, isOperationalAssignee, ensureCoreOperationalAssignees, getHistoricalMemberName, sortMembersByCanonicalOrder } from "@/utils/memberProfile";
 import { createClient } from "@/utils/supabase/client";
 import { getCurrentActor } from "@/utils/auditLogger";
 import {
@@ -481,11 +481,12 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
         setBriefs(activeBriefs);
       }
       if (assigneesRes.data) {
-        setAssignees(assigneesRes.data);
-        if (assigneesRes.data.length > 0 && !profileMemberId) {
-          const ops = assigneesRes.data.filter((a) => isOperationalAssignee(a));
+        const sortedAssignees = sortMembersByCanonicalOrder(assigneesRes.data);
+        setAssignees(sortedAssignees);
+        if (sortedAssignees.length > 0 && !profileMemberId) {
+          const ops = sortedAssignees.filter((a) => isOperationalAssignee(a));
           if (ops.length > 0) setProfileMemberId(ops[0].id);
-          else setProfileMemberId(assigneesRes.data[0].id);
+          else setProfileMemberId(sortedAssignees[0].id);
         }
       }
       if (okrRes.data) setOkrs(okrRes.data);
@@ -916,7 +917,7 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
         pmProfitPipeline,
         avgSatisfaction,
         evaluatedCount: satCount,
-        members: membersInUnit.sort((a, b) => b.totalSaveCost - a.totalSaveCost)
+        members: sortMembersByCanonicalOrder(membersInUnit)
       };
     });
 
@@ -924,9 +925,9 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
     return list.filter((u) => u.unit.toLowerCase() === unitFilter.toLowerCase());
   }, [PREDEFINED_UNITS, effectiveBriefs, operationalAssignees, unitMemberStatsMap, unitFilter]);
 
-  // Member KPI • TR • R Contribution Stats for Tab 2 (Goals)
+  // Member KPI • TR • R Contribution Stats for Tab 2 (Goals) — เรียงตามลำดับมาตรฐานกลางของทีม
   const memberGoalStats = useMemo(() => {
-    return filteredMembers.map((member) => {
+    return sortMembersByCanonicalOrder(filteredMembers).map((member) => {
       const memberTasks = effectiveBriefs.filter((b) => {
         if (b.status === "cancelled") return false;
         const isOwner = b.assignee_id === member.assignee_id;

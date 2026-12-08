@@ -1,5 +1,5 @@
 // CC System Service Worker - Fresh Network First & Legacy Cache Cleaner
-const CACHE_NAME = 'cc-system-v6-kpi-tr-r-20261204';
+const CACHE_NAME = 'cc-system-v7-kpi-tr-r-20261204';
 const STATIC_ASSETS = [
   '/favicon.ico',
   '/manifest.webmanifest',

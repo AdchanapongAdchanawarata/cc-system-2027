@@ -21,7 +21,7 @@ import { syncAvatarsFromAssignees } from "@/utils/avatar3dPresets";
 import ActiveAssignmentNotifier from "@/components/ActiveAssignmentNotifier";
 import DailyMissionModal from "@/components/DailyMissionModal";
 import { computeDailyMission, DailyMissionResult } from "@/utils/dailyMissionService";
-import { isExecutive } from "@/utils/memberProfile";
+import { isExecutive, isOperationalAssignee, sortMembersByCanonicalOrder } from "@/utils/memberProfile";
 import { logActivity, getCurrentActor } from "@/utils/auditLogger";
 
 export default function DashboardPage() {
@@ -118,7 +118,10 @@ export default function DashboardPage() {
     ]).then(([assigneesRes, briefsRes]) => {
       const assigneesData = assigneesRes.data;
       if (assigneesData && assigneesData.length > 0) {
-        setAssigneesList(assigneesData.map((d: any) => ({ id: d.id, name: d.name, email: d.email, unit: d.unit })));
+        const opsSorted = sortMembersByCanonicalOrder(
+          assigneesData.filter((d: any) => d.is_active !== false && isOperationalAssignee(d))
+        );
+        setAssigneesList(opsSorted.map((d: any) => ({ id: d.id, name: d.name, email: d.email, unit: d.unit })));
         syncCustomQuotesFromAssignees(assigneesData);
         syncAvatarsFromAssignees(assigneesData);
       }

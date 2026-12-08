@@ -1220,8 +1220,20 @@ export function exportIsoReport(format: "pdf" | "csv") {
 export function exportRspPressReport(format: "pdf" | "csv") {
   let records: any[] = [];
   try {
-    const raw = localStorage.getItem("cc_rsp_press_records_v1");
-    if (raw) records = JSON.parse(raw);
+    const raw =
+      localStorage.getItem("cc_rsp_press_records_v2_fy70") ||
+      localStorage.getItem("cc_rsp_press_records_v1");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        records = parsed.map((r: any) => ({
+          ...r,
+          mediaOutlets: r.mediaOutlets || `${Number(r.clippingsCount) || 1} สำนักข่าว`,
+          channel: r.channel || (Array.isArray(r.mediaTypes) ? r.mediaTypes.join(", ").toUpperCase() : "ONLINE"),
+          author: r.author || r.reporterName || "-",
+        }));
+      }
+    }
   } catch (e) {
     console.error(e);
   }

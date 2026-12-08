@@ -48,7 +48,6 @@ import ModernDatePicker from "@/components/ModernDatePicker";
 import { createClient } from "@/utils/supabase/client";
 import { getCloudJson, setCloudJson, CLOUD_KEYS } from "@/utils/cloudSyncService";
 import { generateNextTaskCode } from "@/utils/taskCodeService";
-import { enforceCanonicalBriefIntegrity } from "@/utils/dataIntegrityGuard";
 
 export type StockTimeframe = "1D" | "1W" | "1M" | "3M" | "6M" | "1Y" | "YTD" | "ALL" | "CUSTOM";
 
@@ -340,11 +339,10 @@ export default function RspPressReport() {
               return false;
             }
             const d = b.details || {};
+            const codeStr = String(d.rsp_code || d.task_code || "").toUpperCase();
             return (
               d.source === "rsp_press_form" ||
-              d.work_organization === "RSP" ||
-              (b.project_name && b.project_name.includes("[RSP]")) ||
-              (d.task_code && d.task_code.startsWith("RSP"))
+              codeStr.startsWith("RSP70-")
             );
           });
 
@@ -417,7 +415,7 @@ export default function RspPressReport() {
   }, []);
 
   const handleClearAllRecords = async () => {
-    if (!confirm("คุณต้องการลบข่าวประชาสัมพันธ์ทั้งหมดออกให้เหลือ 0 และเริ่มรันใหม่ที่ RSP70-1 ใช่หรือไม่?")) {
+    if (!confirm("คุณต้องการลบรายการข่าวในหน้า RSP Press Report ทั้งหมดออกให้เหลือ 0 ใช่หรือไม่? (การ์ดงาน RSP70-1 ถึง RSP70-17 ที่ส่งมอบสำเร็จแล้วในหน้า Tasks จะยังคงอยู่ตามเดิม)")) {
       return;
     }
     try {
@@ -427,37 +425,7 @@ export default function RspPressReport() {
         localStorage.removeItem("cc_rsp_press_records_v1");
         localStorage.setItem("cc_rsp_press_records_v2_fy70", "[]");
       }
-      const { data: briefRows } = await supabase
-        .from("briefs")
-        .select("id, project_name, details")
-        .or("unit.eq.pr,unit.eq.internal,project_name.ilike.%[RSP]%");
-      if (briefRows && briefRows.length > 0) {
-        for (const b of briefRows) {
-          const d = b.details || {};
-          if (
-            d.source === "rsp_press_form" ||
-            d.work_organization === "RSP" ||
-            (b.project_name && b.project_name.includes("[RSP]")) ||
-            (d.task_code && d.task_code.startsWith("RSP"))
-          ) {
-            await supabase.from("briefs").update({
-              status: "purged",
-              details: { ...(b.details || {}), is_deleted: true, is_permanently_deleted: true }
-            }).eq("id", b.id);
-          }
-        }
-      }
-      const { data: seqRow } = await supabase
-        .from("okr_settings")
-        .select("id, target_value")
-        .eq("description", "CONFIG_TASK_SEQUENCES_JSON")
-        .maybeSingle();
-      if (seqRow && seqRow.target_value) {
-        const parsed = JSON.parse(seqRow.target_value);
-        parsed.RSP = 0;
-        await supabase.from("okr_settings").update({ target_value: JSON.stringify(parsed) }).eq("id", seqRow.id);
-      }
-      alert("ล้างข่าวทั้งหมดเรียบร้อยแล้ว ข้อมูลในระบบเหลือ 0 ข่าว และพร้อมรันรหัส RSP70-1");
+      alert("ล้างรายการข่าวในหน้า RSP Press Report เรียบร้อยแล้ว");
     } catch (err) {
       console.error("Clear all error:", err);
     }
@@ -586,78 +554,35 @@ export default function RspPressReport() {
       reporterName: formData.reporterName.trim() || "ไม่ระบุ",
       reporterContact: formData.reporterContact.trim(),
       details: formData.details.trim(),
+      attachmentName: formData.attachmentName,
       status: "published",
       clippingList: formData.newsUrl ? [{ name: "ข่าวออนไลน์", url: formData.newsUrl, date: formData.date }] : []
     };
 
-    const updatedRecords = [newItem, ...records];
+    // บันทึกเฉพาะใน RSP Press Release Log (CONFIG_RSP_PRESS_RECORDS_JSON) เท่านั้น ห้ามสร้างการ์ดเข้าหน้า Tasks เด็ดขาด
+    const latestCloud = await getCloudJson<PressReleaseItem[]>(
+      CLOUD_KEYS.RSP_PRESS_RECORDS,
+      "cc_rsp_press_records_v2_fy70"
+    );
+    const baseList = Array.isArray(latestCloud) && latestCloud.length > 0 ? latestCloud : records;
+    const updatedRecords = [newItem, ...baseList.filter(r => r.code !== generatedCode)];
     setRecords(updatedRecords);
 
-    // 1. Sync ทางแรก: บันทึกข้อมูลขึ้น Supabase Cloud + LocalStorage
-    setCloudJson(CLOUD_KEYS.RSP_PRESS_RECORDS, updatedRecords, "cc_rsp_press_records_v2_fy70");
-
-    // 2. Sync ทางที่สอง: ซิงค์ไปหน้าบอร์ดรวม (Task Board / AssignmentsView)
-    // งานฝ่าย PR โอ๊ตเป็นคนทำ (โอ๊ต CNB) ประเภทงาน: ข่าวประชาสัมพันธ์เครือข่าย RSP ภาระงานของ RSP มูลค่าประหยัด 1,500 บาท
-    const uni = RSP_UNIVERSITIES.find(u => u.id === formData.universityId);
-    const uniName = uni ? uni.name : formData.universityId;
-    const taskTitle = `[RSP] ข่าวประชาสัมพันธ์: ${formData.title.trim()} (${uniName})`;
-    const OAT_ID = "e2c2672d-81c4-411d-89e9-bcbb6eb374f5";
-    const OAT_NAME = "โอ๊ต CNB";
-
-    const canonical = enforceCanonicalBriefIntegrity({
-      unit: "internal",
-      project_name: taskTitle,
-      decision_maker: uniName,
-      details: {
-        task_code: generatedCode,
-        rsp_code: generatedCode,
-        title: formData.title.trim(),
-        category: "เขียนข่าว ( นอกเหนือจาก Task งาน )",
-        type: "เขียนข่าว ( นอกเหนือจาก Task งาน )",
-        service: "เขียนข่าว ( นอกเหนือจาก Task งาน )",
-        work_organization: "RSP",
-        internal_organization: "RSP",
-        organization: "RSP",
-        organization_type: "government",
-        client_sector: "government",
-        pm_work_type: "pr",
-        pm_work_category: formData.targetAudience || "ข่าวการจัดกิจกรรม/โครงการ",
-        service_category: formData.targetAudience || "ข่าวการจัดกิจกรรม/โครงการ",
-        save_cost: 1500,
-        project_value: "1500",
-        revenue: 1500,
-        cost: 0,
-        profit: 1500,
-        assignee_name: OAT_NAME,
-        university_id: formData.universityId,
-        university_name: uniName,
-        target_audience: formData.targetAudience,
-        publish_date: formData.date,
-        news_url: formData.newsUrl.trim(),
-        attachment_name: formData.attachmentName,
-        description: formData.details.trim(),
-        reporter_name: formData.reporterName.trim(),
-        reporter_contact: formData.reporterContact.trim(),
-        source: "rsp_press_form"
-      }
-    });
-
-    try {
-      await supabase.from("briefs").insert([{
-        project_name: taskTitle,
-        unit: "internal",
-        status: "pending",
-        priority: "Medium",
-        assignee_id: OAT_ID,
-        coordinator_nickname: formData.reporterName.trim(),
-        requester_email: formData.reporterContact.trim() || "chonnikarn@step.cmu.ac.th",
-        decision_maker: canonical.decision_maker,
-        deadline: formData.date,
-        okr_links: canonical.okr_links,
-        details: canonical.details
-      }]);
-    } catch (supabaseErr) {
-      console.error("Error syncing brief to Supabase:", supabaseErr);
+    let saveResult = await setCloudJson(
+      CLOUD_KEYS.RSP_PRESS_RECORDS,
+      updatedRecords,
+      "cc_rsp_press_records_v2_fy70"
+    );
+    if (!saveResult.success) {
+      saveResult = await setCloudJson(
+        CLOUD_KEYS.RSP_PRESS_RECORDS,
+        updatedRecords,
+        "cc_rsp_press_records_v2_fy70"
+      );
+    }
+    if (!saveResult.success) {
+      alert("เกิดข้อผิดพลาดในการบันทึกข้อมูลลงคลาวด์ กรุณาลองใหม่อีกครั้ง");
+      return;
     }
 
     // Reset Form

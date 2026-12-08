@@ -34,12 +34,7 @@ export function getUnitPrefix(unit?: string | null, category?: string | null): T
   if (cat.includes("idc") || cat.includes("ให้คำปรึกษา / รับโจทย์") || cat.includes("ศูนย์ออกแบบนวัตกรรม")) {
     return "IDC";
   }
-  if (
-    cat.includes("rsp") ||
-    cat.includes("press release") ||
-    cat.includes("ข่าวประชาสัมพันธ์") ||
-    cat.includes("เขียนข่าว")
-  ) {
+  if (cat.includes("rsp")) {
     return "RSP";
   }
   if (cat.includes("ใบเสนอราคา") || cat.includes("quotation")) {
@@ -196,6 +191,35 @@ export async function generateNextTaskCode(prefix: TaskPrefix): Promise<string> 
             maxNumber = num;
           }
         }
+      }
+    }
+
+    // For RSP prefix: also scan CONFIG_RSP_PRESS_RECORDS_JSON because new RSP Press Release Log
+    // entries live exclusively in RSP Press Report (okr_settings) and are NOT inserted into briefs.
+    if (prefix === "RSP") {
+      const { data: rspRow } = await supabase
+        .from("okr_settings")
+        .select("target_value")
+        .eq("description", "CONFIG_RSP_PRESS_RECORDS_JSON")
+        .maybeSingle();
+
+      if (rspRow?.target_value) {
+        try {
+          const rspItems = JSON.parse(rspRow.target_value);
+          if (Array.isArray(rspItems)) {
+            const pattern = new RegExp(`^RSP${FISCAL_YEAR}-(\\d+)$`);
+            for (const item of rspItems) {
+              const candidate = (item?.code || "").toString().toUpperCase().trim();
+              const match = candidate.match(pattern);
+              if (match && match[1]) {
+                const num = parseInt(match[1], 10);
+                if (num > maxNumber) {
+                  maxNumber = num;
+                }
+              }
+            }
+          }
+        } catch {}
       }
     }
   } catch (err) {

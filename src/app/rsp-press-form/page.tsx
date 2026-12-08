@@ -24,7 +24,6 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { generateNextTaskCode } from "@/utils/taskCodeService";
-import { createClient } from "@/utils/supabase/client";
 import ModernSelect, { ModernSelectOption } from "@/components/ModernSelect";
 import ModernDatePicker from "@/components/ModernDatePicker";
 import {
@@ -35,11 +34,6 @@ import {
 import { getCloudJson, setCloudJson, CLOUD_KEYS } from "@/utils/cloudSyncService";
 import { getSavedContact, saveContact, ContactProfile } from "@/utils/contactMemory";
 import ContactMemoryBanner from "@/components/ContactMemoryBanner";
-import { enforceCanonicalBriefIntegrity } from "@/utils/dataIntegrityGuard";
-
-// Assignee Oat (โอ๊ต CNB) ID
-const OAT_ASSIGNEE_ID = "e2c2672d-81c4-411d-89e9-bcbb6eb374f5";
-const OAT_NAME = "โอ๊ต CNB";
 
 export default function RspPressFormPage() {
   const [submitting, setSubmitting] = useState(false);
@@ -96,8 +90,6 @@ export default function RspPressFormPage() {
       reporterContact: ""
     }));
   };
-
-  const supabase = createClient();
 
   // University options for ModernSelect
   const universityOptions: ModernSelectOption[] = RSP_UNIVERSITIES.map(u => ({
@@ -196,7 +188,7 @@ export default function RspPressFormPage() {
     }));
   };
 
-  // Submit Handler: Two-way sync to Press Log & Assignments Board
+  // Submit Handler: Persist exclusively to RSP Press Release Log (NEVER create a card on Tasks Board)
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -227,12 +219,8 @@ export default function RspPressFormPage() {
 
     try {
       const timestamp = Date.now();
-      // Generate guaranteed sequential task code for FY70 starting at RSP70-1
+      // Generate guaranteed sequential RSP code for FY70 (e.g. RSP70-18, RSP70-19...)
       const generatedCode = await generateNextTaskCode("RSP");
-
-      const uni = RSP_UNIVERSITIES.find(u => u.id === formData.universityId);
-      const uniName = uni ? uni.name : formData.universityId;
-      const taskTitle = `[RSP] ข่าวประชาสัมพันธ์: ${formData.title.trim()} (${uniName})`;
       const attachmentText = files.length > 0 ? files.map(f => f.name).join(", ") : formData.attachmentName;
 
       const newRecord: PressReleaseItem = {
@@ -254,77 +242,34 @@ export default function RspPressFormPage() {
         clippingList: formData.newsUrl ? [{ name: "ข่าวออนไลน์", url: formData.newsUrl, date: formData.date }] : []
       };
 
-      // 1. Sync ทางแรก: บันทึกข้อมูลขึ้น Supabase Cloud (okr_settings) + LocalStorage สำหรับ Press Log
-      try {
-        const cloudData = await getCloudJson<PressReleaseItem[]>(
+      // บันทึกเฉพาะใน RSP Press Release Log (CONFIG_RSP_PRESS_RECORDS_JSON) เท่านั้น ห้ามสร้างการ์ดเข้าหน้า Tasks เด็ดขาด
+      const cloudData = await getCloudJson<PressReleaseItem[]>(
+        CLOUD_KEYS.RSP_PRESS_RECORDS,
+        "cc_rsp_press_records_v2_fy70"
+      );
+      const existingList = Array.isArray(cloudData) ? cloudData : [];
+      const updatedList = [newRecord, ...existingList.filter(r => r.code !== generatedCode)];
+
+      let saveResult = await setCloudJson(
+        CLOUD_KEYS.RSP_PRESS_RECORDS,
+        updatedList,
+        "cc_rsp_press_records_v2_fy70"
+      );
+      if (!saveResult.success) {
+        // Retry once with fresh cloud read in case of transient hiccup
+        const retryCloud = await getCloudJson<PressReleaseItem[]>(
           CLOUD_KEYS.RSP_PRESS_RECORDS,
           "cc_rsp_press_records_v2_fy70"
         );
-        const existingList = Array.isArray(cloudData) ? cloudData : [];
-        const updatedList = [newRecord, ...existingList.filter(r => r.code !== generatedCode)];
-        await setCloudJson(CLOUD_KEYS.RSP_PRESS_RECORDS, updatedList, "cc_rsp_press_records_v2_fy70");
-        if (typeof window !== "undefined") {
-          localStorage.setItem("cc_rsp_press_records_v1", JSON.stringify(updatedList));
-        }
-      } catch (storageErr) {
-        console.error("Cloud/Local storage sync error:", storageErr);
+        const retryList = [newRecord, ...(Array.isArray(retryCloud) ? retryCloud : []).filter(r => r.code !== generatedCode)];
+        saveResult = await setCloudJson(
+          CLOUD_KEYS.RSP_PRESS_RECORDS,
+          retryList,
+          "cc_rsp_press_records_v2_fy70"
+        );
       }
-
-      // 2. Sync ทางที่สอง: ซิงค์ไปหน้าบอร์ดรวม (Tasks Board / AssignmentsView)
-      // งานฝ่าย Internal/RSP โอ๊ตเป็นคนทำ (โอ๊ต CNB) ประเภทงาน: เขียนข่าว ( นอกเหนือจาก Task งาน ) ภาระงานของ RSP มูลค่าประหยัด 1,500 บาท
-      const canonical = enforceCanonicalBriefIntegrity({
-        unit: "internal",
-        project_name: taskTitle,
-        decision_maker: uniName,
-        details: {
-          task_code: generatedCode,
-          rsp_code: generatedCode,
-          title: formData.title.trim(),
-          category: "เขียนข่าว ( นอกเหนือจาก Task งาน )",
-          type: "เขียนข่าว ( นอกเหนือจาก Task งาน )",
-          service: "เขียนข่าว ( นอกเหนือจาก Task งาน )",
-          work_organization: "RSP",
-          internal_organization: "RSP",
-          organization: "RSP",
-          organization_type: "government",
-          client_sector: "government",
-          pm_work_type: "pr",
-          pm_work_category: formData.targetAudience || "ข่าวการจัดกิจกรรม/โครงการ",
-          service_category: formData.targetAudience || "ข่าวการจัดกิจกรรม/โครงการ",
-          save_cost: 1500,
-          project_value: "1500",
-          assignee_name: OAT_NAME,
-          university_id: formData.universityId,
-          university_name: uniName,
-          target_audience: formData.targetAudience,
-          publish_date: formData.date,
-          news_url: formData.newsUrl.trim(),
-          attachment_name: attachmentText,
-          notes: formData.notes?.trim() || "",
-          description: formData.details.trim(),
-          details: formData.details.trim(),
-          reporter_name: formData.reporterName.trim(),
-          reporter_contact: formData.reporterContact.trim(),
-          source: "rsp_press_form"
-        }
-      });
-
-      const { error: briefError } = await supabase.from("briefs").insert([{
-        project_name: taskTitle,
-        unit: "internal",
-        status: "pending",
-        priority: "Medium",
-        assignee_id: OAT_ASSIGNEE_ID,
-        coordinator_nickname: formData.reporterName.trim(),
-        requester_email: formData.reporterContact.trim() || "chonnikarn@step.cmu.ac.th",
-        decision_maker: canonical.decision_maker,
-        deadline: formData.date,
-        okr_links: canonical.okr_links,
-        details: canonical.details
-      }]);
-
-      if (briefError) {
-        console.error("Error inserting brief to Supabase:", briefError);
+      if (!saveResult.success) {
+        throw new Error(saveResult.error || "ไม่สามารถบันทึกข้อมูลลงระบบคลาวด์ได้");
       }
 
       setSubmittedCode(generatedCode);
@@ -389,7 +334,7 @@ export default function RspPressFormPage() {
                 บันทึกแบบฟอร์มประชาสัมพันธ์สำเร็จ
               </h2>
               <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
-                ระบบได้ส่งต่องานไปยังเจ้าหน้าที่สื่อสารองค์กร RSP North (คุณโอ๊ต CNB) เพื่อตรวจสอบเนื้อหาและเตรียมเผยแพร่แล้ว
+                ระบบได้บันทึกข้อมูลข่าวเข้าสู่รายงานการเผยแพร่ข่าวประชาสัมพันธ์ (RSP Press Release Log) เรียบร้อยแล้ว
               </p>
             </div>
 

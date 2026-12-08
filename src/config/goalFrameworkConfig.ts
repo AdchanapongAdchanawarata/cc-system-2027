@@ -528,3 +528,27 @@ export function resolveTaskGoalMapping(brief: any): TaskGoalMappingResult {
     descriptionLabel: "ภาระงานภายใน STeP: มูลค่า Save Cost เชื่อมเข้า TR02 • R04 (รายจ่ายที่ลดลงจากการให้บริการภายใน STeP)",
   };
 }
+
+/**
+ * Historical RSP Press Release cards preserved in Tasks -> COMPLETED: RSP70-1 through RSP70-17.
+ * Any NEW entry from `rsp_press_form` (RSP70-18+ or any unnumbered rsp_press_form row)
+ * MUST live strictly inside `RSP Press Report` (`CONFIG_RSP_PRESS_RECORDS_JSON`)
+ * and MUST NEVER appear on the `Tasks` board or affect task/KPI counts.
+ */
+export const HISTORICAL_PRESERVED_RSP_TASK_MAX_SEQ = 17;
+
+export function isBlockedNewRspPressLogBrief(brief: any): boolean {
+  if (!brief) return false;
+  const d = brief.details || {};
+  if (d.source !== "rsp_press_form") return false;
+
+  const code = String(d.rsp_code || d.task_code || "").trim().toUpperCase();
+  const match = code.match(/^RSP70-(\d+)$/);
+  if (match && match[1]) {
+    const seq = parseInt(match[1], 10);
+    if (seq >= 1 && seq <= HISTORICAL_PRESERVED_RSP_TASK_MAX_SEQ) {
+      return false;
+    }
+  }
+  return true;
+}

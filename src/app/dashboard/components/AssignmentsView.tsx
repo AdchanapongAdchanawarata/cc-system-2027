@@ -37,6 +37,7 @@ import {
   runAutomatedDatabaseIntegrityHeal,
   appendTaskRevisionSnapshot,
   getSlaPreOverdueStatus,
+  isBlockedNewRspPressLogBrief,
 } from "@/utils/dataIntegrityGuard";
 import { computeTaskGoalBreakdown } from "@/utils/okrSettings";
 
@@ -1522,11 +1523,23 @@ export default function AssignmentsView() {
     return { unassignedDays, pendingDays, inProgressDays, completedDays };
   };
 
-  // Trashed briefs (exclude purged/permanently deleted)
-  const trashedBriefs = briefs.filter(b => b.details?.is_deleted && !b.details?.is_permanently_deleted && b.status !== 'purged');
+  // Trashed briefs (exclude purged/permanently deleted & blocked RSP Press Release Log items)
+  const trashedBriefs = briefs.filter(
+    b =>
+      b.details?.is_deleted &&
+      !b.details?.is_permanently_deleted &&
+      b.status !== 'purged' &&
+      !isBlockedNewRspPressLogBrief(b)
+  );
 
-  // Active briefs (Filter out trashed & purged briefs)
-  const activeBriefs = briefs.filter(b => !b.details?.is_deleted && !b.details?.is_permanently_deleted && b.status !== 'purged');
+  // Active briefs (Filter out trashed, purged, & any new RSP Press Release Log items while keeping RSP70-1..17 in COMPLETED)
+  const activeBriefs = briefs.filter(
+    b =>
+      !b.details?.is_deleted &&
+      !b.details?.is_permanently_deleted &&
+      b.status !== 'purged' &&
+      !isBlockedNewRspPressLogBrief(b)
+  );
 
   // Helper to accurately match task to unit tab (Both Internal and PR tabs include RSP tasks)
   const isBriefInUnitTab = (b: Brief, tab: string) => {

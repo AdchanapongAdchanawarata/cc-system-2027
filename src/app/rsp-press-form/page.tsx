@@ -31,7 +31,7 @@ import {
   PRESS_CATEGORIES,
   PressReleaseItem
 } from "@/app/dashboard/components/RspPressReport";
-import { getCloudJson, setCloudJson, CLOUD_KEYS } from "@/utils/cloudSyncService";
+import { submitRspPressReleaseAtomically } from "@/utils/rspPressTaskSync";
 import { getSavedContact, saveContact, ContactProfile } from "@/utils/contactMemory";
 import ContactMemoryBanner from "@/components/ContactMemoryBanner";
 
@@ -242,35 +242,10 @@ export default function RspPressFormPage() {
         clippingList: formData.newsUrl ? [{ name: "ข่าวออนไลน์", url: formData.newsUrl, date: formData.date }] : []
       };
 
-      // บันทึกเฉพาะใน RSP Press Release Log (CONFIG_RSP_PRESS_RECORDS_JSON) เท่านั้น ห้ามสร้างการ์ดเข้าหน้า Tasks เด็ดขาด
-      const cloudData = await getCloudJson<PressReleaseItem[]>(
-        CLOUD_KEYS.RSP_PRESS_RECORDS,
-        "cc_rsp_press_records_v2_fy70"
-      );
-      const existingList = Array.isArray(cloudData) ? cloudData : [];
-      const updatedList = [newRecord, ...existingList.filter(r => r.code !== generatedCode)];
-
-      let saveResult = await setCloudJson(
-        CLOUD_KEYS.RSP_PRESS_RECORDS,
-        updatedList,
-        "cc_rsp_press_records_v2_fy70"
-      );
-      if (!saveResult.success) {
-        // Retry once with fresh cloud read in case of transient hiccup
-        const retryCloud = await getCloudJson<PressReleaseItem[]>(
-          CLOUD_KEYS.RSP_PRESS_RECORDS,
-          "cc_rsp_press_records_v2_fy70"
-        );
-        const retryList = [newRecord, ...(Array.isArray(retryCloud) ? retryCloud : []).filter(r => r.code !== generatedCode)];
-        saveResult = await setCloudJson(
-          CLOUD_KEYS.RSP_PRESS_RECORDS,
-          retryList,
-          "cc_rsp_press_records_v2_fy70"
-        );
-      }
-      if (!saveResult.success) {
-        throw new Error(saveResult.error || "ไม่สามารถบันทึกข้อมูลลงระบบคลาวด์ได้");
-      }
+      // ซิงค์อัตโนมัติทั้ง 2 ทางแบบ Atomic:
+      // 1) บันทึกเข้า RSP Press Release Log (CONFIG_RSP_PRESS_RECORDS_JSON)
+      // 2) สร้างการ์ดงานเข้าคอลัมน์ UNASSIGNED (status: "pending", assignee_id: null) ในหน้า Tasks เสมอ 100%
+      await submitRspPressReleaseAtomically(newRecord);
 
       setSubmittedCode(generatedCode);
     } catch (err) {
@@ -334,7 +309,7 @@ export default function RspPressFormPage() {
                 บันทึกแบบฟอร์มประชาสัมพันธ์สำเร็จ
               </h2>
               <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
-                ระบบได้บันทึกข้อมูลข่าวเข้าสู่รายงานการเผยแพร่ข่าวประชาสัมพันธ์ (RSP Press Release Log) เรียบร้อยแล้ว
+                ระบบได้บันทึกข้อมูลข่าวเข้าสู่รายงานการเผยแพร่ข่าวประชาสัมพันธ์ (RSP Press Release Log) และส่งเข้าช่องรอมอบหมายงาน (UNASSIGNED) ในหน้า Tasks เรียบร้อยแล้ว
               </p>
             </div>
 

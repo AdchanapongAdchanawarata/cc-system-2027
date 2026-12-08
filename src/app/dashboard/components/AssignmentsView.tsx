@@ -37,8 +37,8 @@ import {
   runAutomatedDatabaseIntegrityHeal,
   appendTaskRevisionSnapshot,
   getSlaPreOverdueStatus,
-  isBlockedNewRspPressLogBrief,
 } from "@/utils/dataIntegrityGuard";
+import { reconcileRspPressLogToUnassignedTasks } from "@/utils/rspPressTaskSync";
 import { computeTaskGoalBreakdown } from "@/utils/okrSettings";
 
 // Custom Clockwise Overdue Icon matching user's reference (circular arrow with clock hands)
@@ -397,7 +397,16 @@ export default function AssignmentsView() {
       }
     };
     window.addEventListener("cc_briefs_updated", handleRemoteBriefUpdate);
-    return () => window.removeEventListener("cc_briefs_updated", handleRemoteBriefUpdate);
+    const handleRspTaskCreated = (e: any) => {
+      const created = e?.detail as Brief | undefined;
+      if (!created?.id) return;
+      setBriefs(prev => (prev.some(b => b.id === created.id) ? prev : [...prev, created]));
+    };
+    window.addEventListener("cc_rsp_task_created", handleRspTaskCreated);
+    return () => {
+      window.removeEventListener("cc_briefs_updated", handleRemoteBriefUpdate);
+      window.removeEventListener("cc_rsp_task_created", handleRspTaskCreated);
+    };
   }, [selectedBrief]);
 
   // ทุกคนที่ login หรือเปิดหน้า task จะต้องเห็นมุมมอง All CC เสมอ เพื่อให้ตระหนักถึงภาพรวมงานของทีม
@@ -555,7 +564,18 @@ export default function AssignmentsView() {
     const { data: okrData } = await supabase.from('okr_settings').select('id, type, description').eq('is_active', true).not('description', 'like', 'CONFIG_%');
     if (okrData) setOkrs(okrData);
 
-    // Run non-destructive background integrity guard once per session
+    // Run non-destructive background integrity guard & RSP Press Release -> UNASSIGNED auto-reconciliation
+    reconcileRspPressLogToUnassignedTasks(supabase)
+      .then((reconciled) => {
+        if (Array.isArray(reconciled) && reconciled.length > 0) {
+          setBriefs((prev) => {
+            const existingIds = new Set(prev.map((b) => b.id));
+            const additions = reconciled.filter((b: any) => b?.id && !existingIds.has(b.id));
+            return additions.length > 0 ? [...prev, ...additions] : prev;
+          });
+        }
+      })
+      .catch(() => {});
     runAutomatedDatabaseIntegrityHeal(supabase).catch(() => {});
   };
 
@@ -580,13 +600,26 @@ export default function AssignmentsView() {
       };
     }
 
+    // If moving between columns via dropdown/modal (without explicit drag kanban_order),
+    // clear stale kanban_order so the transitioned card lands at #1 at the top of its destination column.
+    const isExplicitDragRank = Boolean(updates.details && Object.prototype.hasOwnProperty.call(updates.details, "kanban_order"));
+    const isColumnTransition =
+      brief &&
+      !isExplicitDragRank &&
+      ((updates.status !== undefined && updates.status !== brief.status) ||
+        (updates.assignee_id !== undefined && Boolean(updates.assignee_id) !== Boolean(brief.assignee_id)));
+
     // Feature 2: Append revision snapshot before mutating key fields
     if (brief) {
       const revHistory = appendTaskRevisionSnapshot(brief, updates, currentActor.name);
-      updates.details = {
+      const nextDetails = {
         ...(updates.details || brief.details || {}),
         revision_history: revHistory,
       };
+      if (isColumnTransition) {
+        delete nextDetails.kanban_order;
+      }
+      updates.details = nextDetails;
     }
 
     // Enforce Ironclad Write-Time Integrity whenever details or decision_maker is updated
@@ -1523,23 +1556,11 @@ export default function AssignmentsView() {
     return { unassignedDays, pendingDays, inProgressDays, completedDays };
   };
 
-  // Trashed briefs (exclude purged/permanently deleted & blocked RSP Press Release Log items)
-  const trashedBriefs = briefs.filter(
-    b =>
-      b.details?.is_deleted &&
-      !b.details?.is_permanently_deleted &&
-      b.status !== 'purged' &&
-      !isBlockedNewRspPressLogBrief(b)
-  );
+  // Trashed briefs (exclude purged/permanently deleted)
+  const trashedBriefs = briefs.filter(b => b.details?.is_deleted && !b.details?.is_permanently_deleted && b.status !== 'purged');
 
-  // Active briefs (Filter out trashed, purged, & any new RSP Press Release Log items while keeping RSP70-1..17 in COMPLETED)
-  const activeBriefs = briefs.filter(
-    b =>
-      !b.details?.is_deleted &&
-      !b.details?.is_permanently_deleted &&
-      b.status !== 'purged' &&
-      !isBlockedNewRspPressLogBrief(b)
-  );
+  // Active briefs (Filter out trashed & purged briefs)
+  const activeBriefs = briefs.filter(b => !b.details?.is_deleted && !b.details?.is_permanently_deleted && b.status !== 'purged');
 
   // Helper to accurately match task to unit tab (Both Internal and PR tabs include RSP tasks)
   const isBriefInUnitTab = (b: Brief, tab: string) => {
@@ -1612,10 +1633,22 @@ export default function AssignmentsView() {
     .sort((a, b) => {
       const orderA = a.details?.kanban_order;
       const orderB = b.details?.kanban_order;
-      if (typeof orderA === "number" && typeof orderB === "number") return orderA - orderB;
-      if (typeof orderA === "number") return -1;
-      if (typeof orderB === "number") return 1;
-      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      // Newly created or newly transitioned cards (without kanban_order) MUST ALWAYS appear on TOP above older dragged cards!
+      if (typeof orderA !== "number" && typeof orderB === "number") return -1;
+      if (typeof orderA === "number" && typeof orderB !== "number") return 1;
+      if (typeof orderA === "number" && typeof orderB === "number" && orderA !== orderB) {
+        return orderA - orderB;
+      }
+      // Within unranked (or equal-ranked) cards: sort newest first (completed tasks by completed_at, others by created_at)
+      const timeA =
+        a.status === "completed" && a.completed_at
+          ? new Date(a.completed_at).getTime()
+          : new Date(a.created_at).getTime();
+      const timeB =
+        b.status === "completed" && b.completed_at
+          ? new Date(b.completed_at).getTime()
+          : new Date(b.created_at).getTime();
+      return timeB - timeA;
     });
 
   // Categorize tasks cleanly into 5 distinct columns: UNASSIGNED, TO-DO LIST (Pending), IN PROGRESS, COMPLETED, CANCELLED

@@ -10,13 +10,7 @@
 
 import { isCcPmProject, ALL_CANONICAL_R_CODES } from "./okrSettings";
 import { getStandardPriceForTask, shouldInternalTaskSkipEmail, isQuotationTask } from "./pricing";
-import {
-  resolveTaskGoalMapping,
-  HISTORICAL_PRESERVED_RSP_TASK_MAX_SEQ,
-  isBlockedNewRspPressLogBrief,
-} from "@/config/goalFrameworkConfig";
-
-export { HISTORICAL_PRESERVED_RSP_TASK_MAX_SEQ, isBlockedNewRspPressLogBrief };
+import { resolveTaskGoalMapping } from "@/config/goalFrameworkConfig";
 
 export interface CanonicalAssigneeEntry {
   id: string;
@@ -226,7 +220,7 @@ export async function runAutomatedDatabaseIntegrityHeal(
   try {
     const { data: rows, error } = await supabase
       .from("briefs")
-      .select("id, unit, project_name, decision_maker, deadline, coordinator_nickname, requester_email, okr_links, details, status")
+      .select("id, unit, project_name, decision_maker, in_progress_at, assignee_id, okr_links, details, status")
       .neq("status", "purged");
 
     if (error || !Array.isArray(rows)) return { checked: 0, healed: 0 };
@@ -237,55 +231,24 @@ export async function runAutomatedDatabaseIntegrityHeal(
       if (d.is_deleted || d.is_permanently_deleted || d.is_test) continue;
 
       // Permanent Guardrail: If an unrefreshed external browser tab submitted `/rsp-press-form`
-      // and inserted a new RSP Press Release Log card (RSP70-18+) into `briefs`, preserve it in
-      // `CONFIG_RSP_PRESS_RECORDS_JSON` (zero data loss) and purge it from `briefs` immediately.
-      if (isBlockedNewRspPressLogBrief(b)) {
-        try {
-          const code = String(d.rsp_code || d.task_code || `RSP-${String(b.id).slice(0, 4)}`).trim();
-          const { data: rspRow } = await supabase
-            .from("okr_settings")
-            .select("id, target_value")
-            .eq("description", "CONFIG_RSP_PRESS_RECORDS_JSON")
-            .maybeSingle();
-          const currentList = rspRow?.target_value ? JSON.parse(rspRow.target_value) : [];
-          if (Array.isArray(currentList) && !currentList.some((it: any) => it?.code === code)) {
-            const rawTitle =
-              d.title ||
-              String(b.project_name || "")
-                .replace(/^\[RSP\]\s*ข่าวประชาสัมพันธ์:\s*/, "")
-                .replace(/\s*\([^)]*\)$/, "") ||
-              b.project_name;
-            const newsUrl = d.news_url || "";
-            const migratedItem = {
-              id: `pr-${b.id}`,
-              code,
-              universityId: d.university_id || "cmu",
-              title: rawTitle,
-              date: d.publish_date || b.deadline || new Date().toISOString().split("T")[0],
-              targetAudience: d.target_audience || d.pm_work_category || "ข่าวการจัดกิจกรรม/โครงการ",
-              mediaTypes: d.media_types || ["online"],
-              clippingsCount: Number(d.clippings_count) || 1,
-              newsUrl,
-              reporterName: d.reporter_name || b.coordinator_nickname || "ไม่ระบุ",
-              reporterContact: d.reporter_contact || b.requester_email || "",
-              details: d.description || d.details || "",
-              attachmentName: d.attachment_name || "",
-              notes: d.notes || "",
-              status: "published",
-              clippingList: newsUrl ? [{ name: "ข่าวออนไลน์", url: newsUrl, date: d.publish_date || b.deadline || "" }] : [],
-            };
-            const mergedJson = JSON.stringify([migratedItem, ...currentList]);
-            if (rspRow?.id) {
-              await supabase.from("okr_settings").update({ target_value: mergedJson, is_active: true }).eq("id", rspRow.id);
-            }
-          }
-        } catch {}
-
+      // with legacy hardcoded `assignee_id` (Oat) and zero manual assignment history (`!d.assigned_at`),
+      // automatically move it into `UNASSIGNED` (`assignee_id: null`).
+      if (
+        d.source === "rsp_press_form" &&
+        b.status === "pending" &&
+        b.assignee_id &&
+        !b.in_progress_at &&
+        !d.assigned_at &&
+        (!Array.isArray(d.revision_history) || d.revision_history.length === 0)
+      ) {
+        const cleanDetails = { ...d };
+        delete cleanDetails.assignee_name;
+        delete cleanDetails.kanban_order;
         await supabase
           .from("briefs")
           .update({
-            status: "purged",
-            details: { ...d, is_deleted: true, is_permanently_deleted: true },
+            assignee_id: null,
+            details: cleanDetails,
           })
           .eq("id", b.id);
         healed++;

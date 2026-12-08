@@ -48,6 +48,10 @@ import ModernDatePicker from "@/components/ModernDatePicker";
 import { createClient } from "@/utils/supabase/client";
 import { getCloudJson, setCloudJson, CLOUD_KEYS } from "@/utils/cloudSyncService";
 import { generateNextTaskCode } from "@/utils/taskCodeService";
+import {
+  submitRspPressReleaseAtomically,
+  reconcileRspPressLogToUnassignedTasks,
+} from "@/utils/rspPressTaskSync";
 
 export type StockTimeframe = "1D" | "1W" | "1M" | "3M" | "6M" | "1Y" | "YTD" | "ALL" | "CUSTOM";
 
@@ -407,6 +411,9 @@ export default function RspPressReport() {
         if (typeof window !== "undefined") {
           localStorage.setItem("cc_rsp_press_records_v2_fy70", JSON.stringify(items));
         }
+
+        // Auto-Reconcile ย้อนกลับ: หากมีข่าว RSP70-* ใน Press Log ที่ยังไม่มีการ์ดในตาราง briefs ให้สร้างเข้า UNASSIGNED ทันที
+        await reconcileRspPressLogToUnassignedTasks(supabase);
       } catch (e) {
         console.warn("Failed to load RSP records from cloud:", e);
       }
@@ -559,29 +566,15 @@ export default function RspPressReport() {
       clippingList: formData.newsUrl ? [{ name: "ข่าวออนไลน์", url: formData.newsUrl, date: formData.date }] : []
     };
 
-    // บันทึกเฉพาะใน RSP Press Release Log (CONFIG_RSP_PRESS_RECORDS_JSON) เท่านั้น ห้ามสร้างการ์ดเข้าหน้า Tasks เด็ดขาด
-    const latestCloud = await getCloudJson<PressReleaseItem[]>(
-      CLOUD_KEYS.RSP_PRESS_RECORDS,
-      "cc_rsp_press_records_v2_fy70"
-    );
-    const baseList = Array.isArray(latestCloud) && latestCloud.length > 0 ? latestCloud : records;
-    const updatedRecords = [newItem, ...baseList.filter(r => r.code !== generatedCode)];
-    setRecords(updatedRecords);
-
-    let saveResult = await setCloudJson(
-      CLOUD_KEYS.RSP_PRESS_RECORDS,
-      updatedRecords,
-      "cc_rsp_press_records_v2_fy70"
-    );
-    if (!saveResult.success) {
-      saveResult = await setCloudJson(
-        CLOUD_KEYS.RSP_PRESS_RECORDS,
-        updatedRecords,
-        "cc_rsp_press_records_v2_fy70"
-      );
-    }
-    if (!saveResult.success) {
-      alert("เกิดข้อผิดพลาดในการบันทึกข้อมูลลงคลาวด์ กรุณาลองใหม่อีกครั้ง");
+    try {
+      // ซิงค์อัตโนมัติทั้ง 2 ทางแบบ Atomic:
+      // 1) บันทึกเข้า RSP Press Release Log (CONFIG_RSP_PRESS_RECORDS_JSON)
+      // 2) สร้างการ์ดงานเข้าคอลัมน์ UNASSIGNED (status: "pending", assignee_id: null) ในหน้า Tasks เสมอ 100%
+      const { updatedRecords } = await submitRspPressReleaseAtomically(newItem);
+      setRecords(updatedRecords as PressReleaseItem[]);
+    } catch (err) {
+      console.error("Failed to submit RSP press release:", err);
+      alert("เกิดข้อผิดพลาดในการบันทึกข้อมูลและสร้างการ์ดงาน กรุณาลองใหม่อีกครั้ง");
       return;
     }
 

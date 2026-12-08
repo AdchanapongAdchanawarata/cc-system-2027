@@ -18,7 +18,6 @@ import {
   isR05CmuOrRspSaveCostTask,
   resolvePmRevenueSector,
   resolveTaskGoalMapping,
-  isBlockedNewRspPressLogBrief,
 } from "@/config/goalFrameworkConfig";
 
 export {
@@ -939,8 +938,7 @@ export function computeTaskGoalBreakdown(brief: any): TaskGoalFinancialBreakdown
     rawStatus === "purged" ||
     details.is_deleted === true ||
     details.is_permanently_deleted === true ||
-    details.is_test === true ||
-    isBlockedNewRspPressLogBrief(brief);
+    details.is_test === true;
   const isCompleted = !isExcluded && (rawStatus === "completed" || rawStatus === "complete");
   const bucket: "completed" | "pipeline" | "excluded" = isExcluded
     ? "excluded"
@@ -1041,7 +1039,7 @@ export function computeRealtimeMetrics(
       return false;
     }
     const d = b.details || {};
-    if (d.is_deleted === true || d.is_permanently_deleted === true || d.is_test === true || isBlockedNewRspPressLogBrief(b)) {
+    if (d.is_deleted === true || d.is_permanently_deleted === true || d.is_test === true) {
       return false;
     }
     return true;
@@ -1662,7 +1660,7 @@ export function computeMemberPacingAlerts(
       return false;
     }
     const d = b.details || {};
-    if (d.is_deleted === true || d.is_permanently_deleted === true || d.is_test === true || isBlockedNewRspPressLogBrief(b)) {
+    if (d.is_deleted === true || d.is_permanently_deleted === true || d.is_test === true) {
       return false;
     }
     return true;

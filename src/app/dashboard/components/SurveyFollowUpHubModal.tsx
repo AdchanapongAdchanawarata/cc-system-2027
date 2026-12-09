@@ -13,6 +13,9 @@ import {
   Clock,
   Send,
   User,
+  Users,
+  Mail,
+  LayoutList,
   Sparkles,
 } from "lucide-react";
 import { getPendingSurveyTasks, buildSurveyFollowUpMessage } from "@/utils/dataIntegrityGuard";
@@ -35,6 +38,7 @@ export default function SurveyFollowUpHubModal({
 }: SurveyFollowUpHubModalProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [unitFilter, setUnitFilter] = useState<string>("all");
+  const [viewMode, setViewMode] = useState<"grouped" | "list">("grouped");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedLinkOnlyId, setCopiedLinkOnlyId] = useState<string | null>(null);
 
@@ -85,7 +89,96 @@ export default function SurveyFollowUpHubModal({
     });
   }, [completedTasksStats.pendingList, unitFilter, searchQuery, assigneeMap]);
 
+  const groupedByRequester = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        key: string;
+        requesterName: string;
+        teamName: string;
+        email: string;
+        tasks: any[];
+      }
+    >();
+
+    for (const b of filteredPending) {
+      const rawRequester = (b.coordinator_nickname || b.details?.client_name || "ไม่ระบุผู้สั่ง").toString().trim();
+      const rawTeam = (b.decision_maker || b.details?.team || "STeP").toString().trim();
+      const rawEmail = (b.requester_email || b.details?.email || "").toString().trim();
+      const normKey = `${rawRequester.toLowerCase()}__${rawTeam.toLowerCase()}`;
+
+      if (!groups.has(normKey)) {
+        groups.set(normKey, {
+          key: normKey,
+          requesterName: rawRequester,
+          teamName: rawTeam,
+          email: rawEmail,
+          tasks: [],
+        });
+      }
+      const entry = groups.get(normKey)!;
+      if (!entry.email && rawEmail) entry.email = rawEmail;
+      entry.tasks.push(b);
+    }
+
+    return Array.from(groups.values()).sort((a, b) => b.tasks.length - a.tasks.length);
+  }, [filteredPending]);
+
   if (!isOpen || typeof document === "undefined") return null;
+
+  const buildBundledFollowUpMessage = (group: {
+    requesterName: string;
+    teamName: string;
+    tasks: any[];
+  }) => {
+    const lines = group.tasks.map((b, idx) => {
+      const code =
+        b.details?.task_code ||
+        b.details?.rsp_code ||
+        b.details?.idc_code ||
+        b.details?.project_code ||
+        `CC-${String(b.id).slice(0, 4).toUpperCase()}`;
+      const { surveyUrl } = buildSurveyFollowUpMessage(b);
+      return `${idx + 1}. [${code}] ${b.project_name}\n   👉 ประเมินงานนี้: ${surveyUrl}`;
+    });
+
+    const subject = `[ทีม CC STeP] ขอความอนุเคราะห์ประเมินความพึงพอใจผลงานที่ส่งมอบแล้ว (${group.tasks.length} รายการ) - คุณ${group.requesterName}`;
+    const message =
+      `สวัสดีครับ/ค่ะ คุณ${group.requesterName} (${group.teamName})\n` +
+      `ทีมสร้างสรรค์และการสื่อสาร (CC TEAM - CMU STeP) ขอขอบพระคุณที่ไว้วางใจใช้บริการของทีมครับ 🙏✨\n\n` +
+      `ขอความอนุเคราะห์สละเวลาสั้นๆ ประเมินความพึงพอใจและข้อเสนอแนะสำหรับผลงานที่ส่งมอบเรียบร้อยแล้ว จำนวน ${group.tasks.length} รายการ ดังนี้ครับ:\n\n` +
+      lines.join("\n\n") +
+      `\n\nทุกความคิดเห็นของท่านมีความสำคัญต่อการยกระดับบริการของทีม CC ตามมาตรฐาน ISO 9001:2015 ขอขอบพระคุณเป็นอย่างยิ่งครับ/ค่ะ ❤️`;
+
+    return { subject, message };
+  };
+
+  const handleCopyBundledGroupMessage = (group: {
+    key: string;
+    requesterName: string;
+    teamName: string;
+    tasks: any[];
+  }) => {
+    const { message } = buildBundledFollowUpMessage(group);
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(message);
+      setCopiedId(`group_${group.key}`);
+      setTimeout(() => setCopiedId(null), 2500);
+    }
+  };
+
+  const handleSendBundledGmail = (group: {
+    requesterName: string;
+    teamName: string;
+    email: string;
+    tasks: any[];
+  }) => {
+    const { subject, message } = buildBundledFollowUpMessage(group);
+    const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&tf=1&to=${encodeURIComponent(
+      group.email || ""
+    )}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
+    window.open(gmailUrl, "_blank");
+  };
 
   const handleCopyFullMessage = (brief: any) => {
     const { message } = buildSurveyFollowUpMessage(brief);
@@ -169,8 +262,35 @@ export default function SurveyFollowUpHubModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
-            <div className="relative w-48 sm:w-56">
+          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end flex-wrap">
+            <div className="inline-flex bg-slate-200/80 p-0.5 rounded-xl border border-slate-300/60">
+              <button
+                type="button"
+                onClick={() => setViewMode("grouped")}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  viewMode === "grouped"
+                    ? "bg-white text-slate-900 shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Users size={13} className="text-amber-600" />
+                <span>จัดกลุ่มผู้สั่ง ({groupedByRequester.length} คน)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  viewMode === "list"
+                    ? "bg-white text-slate-900 shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <LayoutList size={13} />
+                <span>รายใบงาน ({filteredPending.length})</span>
+              </button>
+            </div>
+
+            <div className="relative w-44 sm:w-52">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -209,6 +329,146 @@ export default function SurveyFollowUpHubModal({
                 งานที่ส่งมอบแล้วได้รับผลประเมินความพึงพอใจครบถ้วน
               </p>
             </div>
+          ) : viewMode === "grouped" ? (
+            groupedByRequester.map((group) => {
+              const isGroupCopied = copiedId === `group_${group.key}`;
+              return (
+                <div
+                  key={group.key}
+                  className="p-4 rounded-2xl border border-slate-200 bg-white hover:border-amber-300 transition-all space-y-3 shadow-2xs"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-amber-100 text-amber-900 border border-amber-300 font-mono">
+                          รอประเมิน {group.tasks.length} งาน
+                        </span>
+                        <h4 className="text-sm sm:text-base font-black text-slate-900">
+                          คุณ{group.requesterName}
+                        </h4>
+                        <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                          {group.teamName}
+                        </span>
+                        {group.email && (
+                          <span className="text-[11px] text-slate-400 font-mono truncate">
+                            • {group.email}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyBundledGroupMessage(group)}
+                        className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs ${
+                          isGroupCopied
+                            ? "bg-emerald-600 text-white"
+                            : "bg-[#FF6200] hover:bg-[#e55800] text-white"
+                        }`}
+                        title="คัดลอกข้อความติดตามรวมทุกงานของผู้สั่งรายนี้สำหรับส่ง LINE"
+                      >
+                        {isGroupCopied ? (
+                          <>
+                            <Check size={14} />
+                            <span>คัดลอกชุดข้อความรวมแล้ว!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Send size={13} />
+                            <span>คัดลอกส่ง LINE รวบยอด ({group.tasks.length} งาน)</span>
+                          </>
+                        )}
+                      </button>
+
+                      {group.email && (
+                        <button
+                          type="button"
+                          onClick={() => handleSendBundledGmail(group)}
+                          className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 transition-all cursor-pointer"
+                          title="เปิด Gmail ส่งอีเมลติดตามผลประเมินรวบยอด"
+                        >
+                          <Mail size={13} className="text-rose-600" />
+                          <span>ส่ง Gmail รวม</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-50/90 rounded-xl border border-slate-200/70 divide-y divide-slate-200/60">
+                    {group.tasks.map((brief) => {
+                      const code =
+                        brief.details?.task_code ||
+                        brief.details?.rsp_code ||
+                        brief.details?.idc_code ||
+                        brief.details?.project_code ||
+                        `CC-${String(brief.id).slice(0, 4).toUpperCase()}`;
+                      const ownerName =
+                        assigneeMap[brief.assignee_id] || brief.details?.assignee_name || "ทีม CC";
+                      const completedDateStr = brief.completed_at
+                        ? new Date(brief.completed_at).toLocaleDateString("th-TH", {
+                            day: "numeric",
+                            month: "short",
+                            year: "2-digit",
+                          })
+                        : "-";
+                      return (
+                        <div
+                          key={brief.id}
+                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0 flex items-center gap-2 flex-1">
+                            <span className="px-1.5 py-0.5 rounded bg-slate-800 text-white font-mono font-bold text-[10px] shrink-0">
+                              {code}
+                            </span>
+                            <span
+                              onClick={() => {
+                                if (onSelectBrief) {
+                                  onSelectBrief(brief);
+                                  onClose();
+                                }
+                              }}
+                              className={`font-semibold text-slate-800 truncate ${
+                                onSelectBrief ? "hover:text-amber-600 cursor-pointer" : ""
+                              }`}
+                              title={brief.project_name}
+                            >
+                              {brief.project_name}
+                            </span>
+                            <span className="text-[11px] text-slate-400 shrink-0 hidden md:inline">
+                              ({ownerName} • {completedDateStr})
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyUrlOnly(brief)}
+                              className={`px-2 py-1 rounded-lg text-[11px] font-semibold border flex items-center gap-1 cursor-pointer ${
+                                copiedLinkOnlyId === brief.id
+                                  ? "bg-emerald-50 border-emerald-300 text-emerald-700"
+                                  : "bg-white hover:bg-slate-100 border-slate-200 text-slate-600"
+                              }`}
+                            >
+                              {copiedLinkOnlyId === brief.id ? <Check size={11} /> : <Copy size={11} />}
+                              <span>ลิงก์</span>
+                            </button>
+                            <a
+                              href={`/survey?briefId=${brief.id}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="p-1 rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-slate-800"
+                              title="เปิดหน้าแบบประเมิน"
+                            >
+                              <ExternalLink size={12} />
+                            </a>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })
           ) : (
             filteredPending.map((brief) => {
               const code = brief.details?.task_code || brief.details?.project_code || `CC-${brief.id.slice(0, 4).toUpperCase()}`;

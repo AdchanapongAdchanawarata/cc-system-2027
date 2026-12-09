@@ -32,7 +32,12 @@ import { Assignee3DAvatarBadge } from "@/components/Assignee3DAvatarBadge";
 import { isOperationalAssignee, ensureCoreOperationalAssignees, getAssigneeFallbackName, getHistoricalMemberName } from "@/utils/memberProfile";
 import { isCcPmProject } from "@/utils/stats";
 import { TaskRevisionEntry } from "@/utils/dataIntegrityGuard";
-import { resolvePmRevenueSector, resolveTaskGoalMapping } from "@/config/goalFrameworkConfig";
+import {
+  resolvePmRevenueSector,
+  resolveTaskGoalMapping,
+  PM_MILESTONE_STAGES,
+  resolvePmProjectMilestone,
+} from "@/config/goalFrameworkConfig";
 import { computeTaskGoalBreakdown } from "@/utils/okrSettings";
 
 const ALL_CATEGORIES_BY_UNIT: Record<string, { name: string; desc: string }[]> = {
@@ -2768,6 +2773,92 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                           fieldKey="profit" 
                           placeholder="0"
                         />
+                        {/* PM Project Milestone & Progress Tracker (TR01 Revenue & TR03 Profit Pipeline) */}
+                        <tr className="hover:bg-slate-50/80 transition-colors border-b border-slate-100 bg-indigo-50/25 flex flex-col sm:table-row">
+                          <td className="px-3 sm:px-4 py-2 sm:py-3 w-full sm:w-1/3 sm:border-r border-slate-100 bg-slate-50/40 align-top">
+                            <div className="flex items-center gap-2 text-indigo-900">
+                              <TrendingUp size={14} className="text-indigo-600 shrink-0" />
+                              <span className="font-semibold text-xs uppercase tracking-wider">งวดงาน &amp; ความคืบหน้า PM</span>
+                            </div>
+                            <p className="text-[10.5px] text-slate-500 mt-1 leading-snug">
+                              ติดตามสถานะดำเนินงาน ตรวจรับ และวางบิลก่อนปิดรับรู้รายได้จริง
+                            </p>
+                          </td>
+                          <td className="px-3 sm:px-4 py-2.5 sm:py-3 w-full sm:w-2/3 space-y-2.5">
+                            {(() => {
+                              const ms = resolvePmProjectMilestone(brief);
+                              const isClosed = brief.status === "completed";
+                              return (
+                                <>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {PM_MILESTONE_STAGES.filter((s) => s.key !== "closed" || isClosed).map((st) => {
+                                      const active = ms.stageKey === st.key;
+                                      return (
+                                        <button
+                                          key={st.key}
+                                          type="button"
+                                          disabled={isClosed}
+                                          onClick={() => {
+                                            onUpdateField(brief.id, "details", {
+                                              ...brief.details,
+                                              pm_milestone_stage: st.key,
+                                              pm_progress_pct: st.defaultPct,
+                                            });
+                                          }}
+                                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer border ${
+                                            active
+                                              ? "bg-indigo-600 text-white border-indigo-700 shadow-2xs"
+                                              : "bg-white text-slate-600 border-slate-200 hover:bg-indigo-50 hover:border-indigo-200"
+                                          } ${isClosed ? "opacity-75 cursor-default" : ""}`}
+                                        >
+                                          {st.shortLabel} ({st.defaultPct}%)
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+
+                                  <div className="flex items-center gap-3">
+                                    <input
+                                      type="range"
+                                      min={0}
+                                      max={99}
+                                      step={5}
+                                      disabled={isClosed}
+                                      value={ms.progressPct}
+                                      onChange={(e) => {
+                                        const pct = Math.max(0, Math.min(99, Number(e.target.value) || 0));
+                                        onUpdateField(brief.id, "details", {
+                                          ...brief.details,
+                                          pm_progress_pct: pct,
+                                        });
+                                      }}
+                                      className="flex-1 accent-indigo-600 cursor-pointer"
+                                    />
+                                    <span className="px-2.5 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 font-mono font-black text-xs border border-indigo-200 shrink-0">
+                                      {ms.progressPct}%
+                                    </span>
+                                  </div>
+
+                                  <input
+                                    type="text"
+                                    defaultValue={ms.note}
+                                    placeholder="หมายเหตุงวดงาน / สถานะตรวจรับ-วางบิล (เช่น ส่งงวดที่ 1 แล้ว รอตรวจรับ 25 ธ.ค.)"
+                                    onBlur={(e) => {
+                                      const nextNote = e.target.value.trim();
+                                      if (nextNote !== ms.note) {
+                                        onUpdateField(brief.id, "details", {
+                                          ...brief.details,
+                                          pm_milestone_note: nextNote,
+                                        });
+                                      }
+                                    }}
+                                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-indigo-400"
+                                  />
+                                </>
+                              );
+                            })()}
+                          </td>
+                        </tr>
                         {/* Work Type: DESIGN / CONTENT / PR */}
                         <tr className="hover:bg-slate-50/80 transition-colors border-b border-slate-100 bg-[#F4F4F2]/50 flex flex-col sm:table-row">
                           <td className="px-3 sm:px-4 py-2 sm:py-3 w-full sm:w-1/3 sm:border-r border-slate-100 bg-slate-50/40 align-middle">

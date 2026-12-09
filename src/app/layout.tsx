@@ -63,7 +63,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
 
                 // Purge legacy OKR & SW caches once when upgrading schema
                 try {
-                  var SCHEMA_TAG = 'cc_goal_ui_v10_20261209';
+                  var SCHEMA_TAG = 'cc_goal_ui_v11_20261209';
                   if (localStorage.getItem('cc_goal_ui_schema') !== SCHEMA_TAG) {
                     localStorage.setItem('cc_goal_ui_schema', SCHEMA_TAG);
                     localStorage.removeItem('cc_okr_settings_v1');
@@ -73,7 +73,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                     if ('caches' in window) {
                       caches.keys().then(function(keys) {
                         keys.forEach(function(k) {
-                          if (k !== 'cc-system-v10-survey-title-20261209') caches.delete(k);
+                          if (k !== 'cc-system-v11-seven-upgrades-20261209') caches.delete(k);
                         });
                       });
                     }
@@ -85,9 +85,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                   var refreshing = false;
                   navigator.serviceWorker.addEventListener('controllerchange', function() {
                     if (refreshing) return;
-                    if (sessionStorage.getItem('cc_sw_reloaded_v10')) return;
+                    if (sessionStorage.getItem('cc_sw_reloaded_v11')) return;
                     refreshing = true;
-                    sessionStorage.setItem('cc_sw_reloaded_v10', '1');
+                    sessionStorage.setItem('cc_sw_reloaded_v11', '1');
                     window.location.reload();
                   });
                   window.addEventListener('load', function() {

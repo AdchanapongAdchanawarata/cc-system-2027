@@ -230,17 +230,17 @@ export async function runAutomatedDatabaseIntegrityHeal(
       const d = b.details || {};
       if (d.is_deleted || d.is_permanently_deleted || d.is_test) continue;
 
-      // Permanent Guardrail: If an unrefreshed external browser tab submitted `/rsp-press-form`
-      // with legacy hardcoded `assignee_id` (Oat) and zero manual assignment history (`!d.assigned_at`),
+      // Permanent Guardrail: If an unrefreshed external browser tab submitted `/rsp-press-form` or `/idc-form`
+      // with legacy hardcoded `assignee_id` and zero manual assignment history (`!d.assigned_at`),
       // automatically move it into `UNASSIGNED` (`assignee_id: null`).
-      if (
-        d.source === "rsp_press_form" &&
+      const isLegacyPreAssignedIntake =
+        (d.source === "rsp_press_form" || d.source === "idc_form" || Boolean(d.idc_code)) &&
         b.status === "pending" &&
         b.assignee_id &&
         !b.in_progress_at &&
         !d.assigned_at &&
-        (!Array.isArray(d.revision_history) || d.revision_history.length === 0)
-      ) {
+        (!Array.isArray(d.revision_history) || d.revision_history.length === 0);
+      if (isLegacyPreAssignedIntake) {
         const cleanDetails = { ...d };
         delete cleanDetails.assignee_name;
         delete cleanDetails.kanban_order;

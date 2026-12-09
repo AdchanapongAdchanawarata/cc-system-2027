@@ -19,10 +19,12 @@ import SupabaseCategoryManager from "./SupabaseCategoryManager";
 import { 
   getStorageQuotaStats, 
   purgeCompletedTaskAttachments, 
+  purgeOldPurgedTasksArchival,
   purgeLocalCache, 
   exportDatabaseBackup, 
   type StorageQuotaStats 
 } from "@/utils/storageQuotaService";
+import { callServerAdminAction } from "@/utils/adminApiClient";
 import { 
   getStoredOKRSettings, 
   saveStoredOKRSettings, 
@@ -206,6 +208,35 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
       `⚡ ล้างแคชเบราว์เซอร์สำเร็จเรียบร้อย! คืนพื้นที่ได้ ~${res.freedKb} KB (ลบแคชไป ${res.removedKeysCount} รายการ • ปัจจุบันเหลือ ${res.remainingKb} KB) โดยข้อมูลสำคัญและการเข้าสู่ระบบยังคงปลอดภัย 100%`
     );
     refreshQuotaStats();
+  };
+
+  const handleSafeVacuumPurgedRows = async () => {
+    if (isReadOnly) {
+      alert("โหมดผู้เข้าชม (Viewer Mode): เฉพาะผู้ดูแลระบบเท่านั้นที่สามารถทำรายการนี้ได้");
+      return;
+    }
+    const ok = confirm(
+      "ยืนยันรัน Safe Vacuum ล้าง/บีบอัดข้อมูลขยะถาวร (Purged Rows) บน Supabase หรือไม่?\n\n" +
+      "• ระบบจะล็อกตัวนับรหัสงาน (DS70, CT70, PR70, IT70, IDC70, RSP70) สูงสุดไว้ก่อน 100% ไม่ให้รหัสย้อนกลับ\n" +
+      "• ล้างและบีบอัดเฉพาะแถวที่ถูกลบถาวรแล้ว (status = purged) ไม่กระทบงานปกติหรืองานในถังขยะพักไว้"
+    );
+    if (!ok) return;
+    setIsCleaning(true);
+    try {
+      const res = await purgeOldPurgedTasksArchival(0);
+      if (!res.success) {
+        setCleanMessage(`❌ ปฏิเสธหรือเกิดข้อผิดพลาด: ${res.error || "ไม่สามารถรัน Safe Vacuum ได้"}`);
+      } else {
+        setCleanMessage(
+          `🧹 Safe Vacuum สำเร็จ! จัดการแถวขยะ Purged ไป ${res.purgedCount} รายการ (ลบจริง ${res.physicallyDeletedCount || 0} แถว • บีบอัดคืนพื้นที่ ${res.compactedCount || 0} แถว • คืนพื้นที่ ~${res.freedKb || 0} KB) โดยรหัสงานและงานใช้งานจริงปลอดภัย 100%`
+        );
+      }
+      await refreshQuotaStats();
+    } catch (e: any) {
+      setCleanMessage(`❌ เกิดข้อผิดพลาด: ${e.message}`);
+    } finally {
+      setIsCleaning(false);
+    }
   };
 
   const handleExportBackup = async () => {
@@ -516,59 +547,18 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
     if (!confirmed) return;
 
     try {
-      // 1. อัปเดตใบงานใน Supabase: งาน Completed เก็บชื่อประวัติไว้ | งานยังไม่เสร็จนำชื่อออกอัตโนมัติ
-      const { data: allBriefs } = await supabase
-        .from('briefs')
-        .select('id, status, assignee_id, details');
-
-      for (const b of allBriefs || []) {
-        if (!b) continue;
-        const details = b.details || {};
-        const isPurgedOrDeleted = b.status === 'purged' || details.is_deleted === true || details.is_permanently_deleted === true;
-        const isCompleted = !isPurgedOrDeleted && (b.status === 'completed' || b.status === 'complete');
-        const isOwner = b.assignee_id === id;
-        const rawAsts: any[] = Array.isArray(details.assistants) ? details.assistants : [];
-        const hasAst = rawAsts.some((ast: any) => ast && ast.assignee_id === id);
-
-        if (!isOwner && !hasAst) continue;
-
-        if (isCompleted) {
-          const nextAssistants = rawAsts.map((ast: any) =>
-            ast && ast.assignee_id === id
-              ? { ...ast, historical_name: ast.historical_name || name }
-              : ast
-          );
-          const nextDetails = {
-            ...details,
-            ...(isOwner ? { historical_owner_name: details.historical_owner_name || name, historical_owner_id: id } : {}),
-            ...(hasAst ? { assistants: nextAssistants } : {}),
-          };
-          const updatePayload: any = { details: nextDetails };
-          // ปลด Foreign Key assignee_id หลังประทับชื่อประวัติลง details.historical_owner_name เรียบร้อยแล้ว
-          if (isOwner) {
-            updatePayload.assignee_id = null;
-          }
-          await supabase.from('briefs').update(updatePayload).eq('id', b.id);
-        } else {
-          const nextAssistants = rawAsts.filter((ast: any) => ast && ast.assignee_id !== id);
-          const nextDetails = {
-            ...details,
-            ...(hasAst ? { assistants: nextAssistants } : {}),
-          };
-          const updatePayload: any = { details: nextDetails };
-          if (isOwner) {
-            updatePayload.assignee_id = null;
-          }
-          await supabase.from('briefs').update(updatePayload).eq('id', b.id);
-        }
+      // 1. เรียกผ่าน Server-Side Admin API Guard เพื่อตรวจสอบสิทธิ์ Admin จริงบนเซิร์ฟเวอร์และล้าง FK / เก็บประวัติ Completed อย่างปลอดภัย
+      const serverRes = await callServerAdminAction("delete_team_member", {
+        memberId: id,
+        memberName: name,
+      });
+      if (!serverRes.success) {
+        throw new Error(serverRes.error || "ไม่มีสิทธิ์ระดับผู้ดูแลระบบ (Admin)");
       }
 
       // 2. นำเฉพาะแถวของสมาชิกคนนี้ออกจากตารางจัดสรรค่า R01–R08 โดยไม่รีเซ็ตสัดส่วนคนอื่น
       const updatedOkr = await removeMemberFromOKRSettings(id, name);
       setOkrState(updatedOkr);
-
-      // 3. ลบรายชื่อออกจากตาราง assignees เพื่อให้หายไปจากทุกหน้าในระบบทันที
-      await supabase.from('assignees').delete().eq('id', id);
 
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new Event('cc_assignees_updated'));
@@ -2173,6 +2163,17 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
 
                     <button
                       type="button"
+                      onClick={handleSafeVacuumPurgedRows}
+                      disabled={isCleaning}
+                      className="px-3.5 py-2 text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 rounded-full inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs disabled:opacity-50"
+                      title="ล้างและบีบอัดแถวขยะถาวร (status = purged) บน Supabase โดยไม่กระทบเลขรันรหัสงาน"
+                    >
+                      <Database size={13} />
+                      <span>Safe Vacuum ขยะ Purged</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => setShowCleanConfirmModal(true)}
                       className="px-4 py-2 text-xs font-bold text-white bg-[#E03131] hover:bg-[#c92a2a] rounded-full inline-flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95"
                       title="ล้างไฟล์แนบของโครงการที่เสร็จสิ้นหรือยกเลิกแล้วเพื่อคืนพื้นที่ โดยเก็บประวัติงานไว้"
@@ -2228,7 +2229,9 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                     </div>
                     <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono">
                       <span>ใช้ไป {quotaStats?.dbPercentage || 0}%</span>
-                      <span>บันทึก {quotaStats?.dbRowCount || 0} เรคอร์ด</span>
+                      <span>
+                        งานจริง {quotaStats?.activeBriefsCount ?? quotaStats?.dbRowCount ?? 0} • Purged {quotaStats?.purgedRowsCount ?? 0}
+                      </span>
                     </div>
                   </div>
 

@@ -524,18 +524,14 @@ export default function TeamActionPlanReportDetail() {
   const saveToStorage = async (items: ActionPlanItem[]) => {
     setPlans(items);
     if (typeof window !== "undefined") {
-      localStorage.setItem("cc_team_action_plan_v2_fy70", JSON.stringify(items));
       localStorage.setItem("cc_team_action_plan_v1", JSON.stringify(items));
     }
     try {
-      const supabase = createClient();
-      await supabase
-        .from("okr_settings")
-        .update({
-          target_value: JSON.stringify(items),
-          updated_at: new Date().toISOString()
-        })
-        .eq("description", "CONFIG_TEAM_ACTION_PLAN_JSON");
+      await setCloudJson(
+        CLOUD_KEYS.TEAM_ACTION_PLAN,
+        items,
+        "cc_team_action_plan_v2_fy70"
+      );
     } catch (err) {
       console.warn("Failed to persist action plans to cloud:", err);
     }

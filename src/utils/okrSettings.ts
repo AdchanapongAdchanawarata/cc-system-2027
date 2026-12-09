@@ -2,6 +2,7 @@
 // ระบบจัดการและคำนวณตัวชี้วัดใหม่ทั้งหมด: KPI (1, 2, 4, 5, 14) • TR (TR01–TR03) • R (R01–R08)
 // ยกเลิกตัวชี้วัด KR1–KR4, R1–R9 และ TIP1–TIP10 เดิมทั้งหมด
 import { createClient } from "./supabase/client";
+import { callServerAdminAction } from "./adminApiClient";
 import { getStandardPriceForTask, isQuotationTask } from "./pricing";
 import {
   ALL_CANONICAL_R_CODES,
@@ -605,6 +606,19 @@ export async function saveOKRSettingsToSupabase(
     lastUpdated: new Date().toISOString(),
   };
   saveStoredOKRSettings(normalized);
+
+  // When invoked from browser, enforce Server-Side Admin API Guard
+  if (typeof window !== "undefined") {
+    const guardRes = await callServerAdminAction("save_okr_allocations", {
+      stateJson: normalized,
+    });
+    if (guardRes.success) {
+      return { success: true };
+    }
+    if (guardRes.error?.includes("403") || guardRes.error?.includes("เฉพาะผู้ดูแลระบบ")) {
+      return { success: false, error: guardRes.error };
+    }
+  }
 
   try {
     const supabase = createClient();

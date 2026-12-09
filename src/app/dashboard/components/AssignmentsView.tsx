@@ -39,7 +39,10 @@ import {
   getSlaPreOverdueStatus,
 } from "@/utils/dataIntegrityGuard";
 import { reconcileRspPressLogToUnassignedTasks } from "@/utils/rspPressTaskSync";
+import { reconcileIdcRecordsToUnassignedTasks } from "@/utils/idcTaskSync";
 import { computeTaskGoalBreakdown } from "@/utils/okrSettings";
+import { resolvePmProjectMilestone } from "@/config/goalFrameworkConfig";
+import { callServerAdminAction } from "@/utils/adminApiClient";
 
 // Custom Clockwise Overdue Icon matching user's reference (circular arrow with clock hands)
 export function OverdueClockIcon({ size = 20, className = "text-[#E03131]" }: { size?: number; className?: string }) {
@@ -251,6 +254,14 @@ export default function AssignmentsView() {
     initialDate?: string;
   }>({ isOpen: false });
 
+  // Admin Batch Update Mode State (Bulk Status / Assignee / Deadline Reschedule)
+  const [isBatchMode, setIsBatchMode] = useState(false);
+  const [selectedBatchIds, setSelectedBatchIds] = useState<string[]>([]);
+  const [batchStatus, setBatchStatus] = useState<string>("");
+  const [batchAssigneeId, setBatchAssigneeId] = useState<string>("__unchanged__");
+  const [batchDeadline, setBatchDeadline] = useState<string>("");
+  const [isBatchSaving, setIsBatchSaving] = useState(false);
+
   // Active Card Tooltip Portal State (Unclipped Top Layer - Frosted White Glass)
   const [activeCardTooltip, setActiveCardTooltip] = useState<{
     top: number;
@@ -403,9 +414,11 @@ export default function AssignmentsView() {
       setBriefs(prev => (prev.some(b => b.id === created.id) ? prev : [...prev, created]));
     };
     window.addEventListener("cc_rsp_task_created", handleRspTaskCreated);
+    window.addEventListener("cc_idc_task_created", handleRspTaskCreated);
     return () => {
       window.removeEventListener("cc_briefs_updated", handleRemoteBriefUpdate);
       window.removeEventListener("cc_rsp_task_created", handleRspTaskCreated);
+      window.removeEventListener("cc_idc_task_created", handleRspTaskCreated);
     };
   }, [selectedBrief]);
 
@@ -564,10 +577,14 @@ export default function AssignmentsView() {
     const { data: okrData } = await supabase.from('okr_settings').select('id, type, description').eq('is_active', true).not('description', 'like', 'CONFIG_%');
     if (okrData) setOkrs(okrData);
 
-    // Run non-destructive background integrity guard & RSP Press Release -> UNASSIGNED auto-reconciliation
-    reconcileRspPressLogToUnassignedTasks(supabase)
-      .then((reconciled) => {
-        if (Array.isArray(reconciled) && reconciled.length > 0) {
+    // Run non-destructive background integrity guard & RSP / IDC -> UNASSIGNED auto-reconciliation
+    Promise.all([
+      reconcileRspPressLogToUnassignedTasks(supabase),
+      reconcileIdcRecordsToUnassignedTasks(supabase),
+    ])
+      .then(([rspReconciled, idcReconciled]) => {
+        const reconciled = [...(rspReconciled || []), ...(idcReconciled || [])];
+        if (reconciled.length > 0) {
           setBriefs((prev) => {
             const existingIds = new Set(prev.map((b) => b.id));
             const additions = reconciled.filter((b: any) => b?.id && !existingIds.has(b.id));
@@ -584,6 +601,74 @@ export default function AssignmentsView() {
   const effectiveRole = typeof window !== "undefined" ? (localStorage.getItem("cc_user_role") || currentActor.role || "assignee") : currentActor.role;
   const isNamedJobOrAdmin = currentActor.email.toLowerCase().includes("adchanapong") || currentActor.name.includes("จ๊อบ");
   const isAdmin = effectiveRole === "admin" || (isNamedJobOrAdmin && effectiveRole !== "assignee" && effectiveRole !== "viewer");
+
+  const toggleBatchSelectBrief = (briefId: string) => {
+    setSelectedBatchIds((prev) =>
+      prev.includes(briefId) ? prev.filter((id) => id !== briefId) : [...prev, briefId]
+    );
+  };
+
+  const handleExecuteBatchUpdate = async () => {
+    if (!isAdmin) {
+      alert("เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่สามารถใช้โหมดจัดการกลุ่มงานได้");
+      return;
+    }
+    if (selectedBatchIds.length === 0) {
+      alert("กรุณาเลือกงานอย่างน้อย 1 งาน");
+      return;
+    }
+    if (!batchStatus && batchAssigneeId === "__unchanged__" && !batchDeadline) {
+      alert("กรุณาเลือกสิ่งที่ต้องการอัปเดตอย่างน้อย 1 อย่าง (สถานะ / ผู้รับผิดชอบ / กำหนดส่งใหม่)");
+      return;
+    }
+
+    const updatesPayload: Record<string, any> = {};
+    if (batchStatus) updatesPayload.status = batchStatus;
+    if (batchAssigneeId !== "__unchanged__") {
+      updatesPayload.assignee_id = batchAssigneeId === "__unassigned__" ? null : batchAssigneeId;
+      const foundMember = assignees.find((a) => a.id === batchAssigneeId);
+      if (foundMember) updatesPayload.assignee_name = foundMember.name;
+    }
+    if (batchDeadline) updatesPayload.deadline = batchDeadline;
+
+    const ok = confirm(
+      `ยืนยันอัปเดตงานที่เลือกพร้อมกัน จำนวน ${selectedBatchIds.length} งาน หรือไม่?`
+    );
+    if (!ok) return;
+
+    setIsBatchSaving(true);
+    try {
+      const res = await callServerAdminAction<{
+        updatedCount: number;
+        updatedRows: Brief[];
+      }>("batch_update_briefs", {
+        briefIds: selectedBatchIds,
+        updates: updatesPayload,
+      });
+
+      if (!res.success) {
+        alert(`❌ ไม่สามารถอัปเดตกลุ่มงานได้: ${res.error}`);
+        return;
+      }
+
+      if (Array.isArray(res.updatedRows) && res.updatedRows.length > 0) {
+        const updatedMap = new Map(res.updatedRows.map((r) => [r.id, r]));
+        setBriefs((prev) =>
+          prev.map((b) => (updatedMap.has(b.id) ? { ...b, ...updatedMap.get(b.id)! } : b))
+        );
+      }
+
+      showToast(`✅ อัปเดตกลุ่มงานสำเร็จ ${res.updatedCount} งาน`);
+      setSelectedBatchIds([]);
+      setBatchStatus("");
+      setBatchAssigneeId("__unchanged__");
+      setBatchDeadline("");
+    } catch (err: any) {
+      alert(`เกิดข้อผิดพลาด: ${err?.message || "กรุณาลองใหม่อีกครั้ง"}`);
+    } finally {
+      setIsBatchSaving(false);
+    }
+  };
 
   const updateFieldInternal = async (id: string, updates: any) => {
     if (isViewer) {
@@ -1562,7 +1647,7 @@ export default function AssignmentsView() {
   // Active briefs (Filter out trashed & purged briefs)
   const activeBriefs = briefs.filter(b => !b.details?.is_deleted && !b.details?.is_permanently_deleted && b.status !== 'purged');
 
-  // Helper to accurately match task to unit tab (Both Internal and PR tabs include RSP tasks)
+  // Helper to accurately match task to unit tab (PR+Internal include RSP tasks; Creative+Internal include IDC tasks)
   const isBriefInUnitTab = (b: Brief, tab: string) => {
     if (tab === "All CC") return true;
     const targetUnit = tab.toLowerCase();
@@ -1571,8 +1656,13 @@ export default function AssignmentsView() {
                       (b.details?.rsp_code || "").startsWith("RSP") ||
                       b.details?.source === "rsp_press_form" ||
                       (b.project_name || "").startsWith("[RSP]");
-    if (targetUnit === "internal") return briefUnit === "internal" || isRspTask;
+    const isIdcTask = (b.details?.task_code || "").startsWith("IDC") ||
+                      (b.details?.idc_code || "").startsWith("IDC") ||
+                      b.details?.source === "idc_form" ||
+                      (b.project_name || "").startsWith("[ศูนย์ออกแบบนวัตกรรม]");
+    if (targetUnit === "internal") return briefUnit === "internal" || isRspTask || isIdcTask;
     if (targetUnit === "pr") return briefUnit === "pr" || isRspTask;
+    if (targetUnit === "creative") return briefUnit === "creative" || isIdcTask;
     return briefUnit === targetUnit;
   };
 
@@ -1737,6 +1827,27 @@ export default function AssignmentsView() {
               เกินกำหนด
             </button>
           </div>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsBatchMode((prev) => {
+                  if (prev) setSelectedBatchIds([]);
+                  return !prev;
+                });
+              }}
+              className={`h-7 px-2.5 rounded-xl text-[11px] font-bold border transition-all flex items-center gap-1 cursor-pointer shrink-0 shadow-2xs ${
+                isBatchMode
+                  ? "bg-indigo-600 text-white border-indigo-700"
+                  : "bg-surface border-surface-border text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200"
+              }`}
+              title="โหมดจัดการหลายงานพร้อมกันสำหรับ Admin (เคลียร์งานค้าง / เลื่อนเดดไลน์ / มอบหมายกลุ่ม)"
+            >
+              <KanbanSquare size={12} />
+              <span>{isBatchMode ? `โหมดกลุ่ม (${selectedBatchIds.length})` : "จัดการกลุ่ม"}</span>
+            </button>
+          )}
         </div>
 
         {/* Right Side: Search + กรองคน + History Controls + Trash Bin (Single Unified Row) */}
@@ -2165,6 +2276,100 @@ export default function AssignmentsView() {
         </div>
       </div>
 
+      {/* Admin Batch Update Control Bar */}
+      {isAdmin && isBatchMode && (
+        <div className="mb-2 px-3 py-2 rounded-xl bg-indigo-50/90 border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 animate-in fade-in duration-150">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white font-mono font-bold text-[11px]">
+              เลือกแล้ว {selectedBatchIds.length} งาน
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const startToday = new Date().setHours(0, 0, 0, 0);
+                const overdueIds = displayBriefs
+                  .filter((b) => {
+                    if (b.status !== "pending" && b.status !== "in_progress") return false;
+                    const dl = b.details?.publish_date || b.deadline || b.details?.target_deadline;
+                    return Boolean(dl && new Date(dl).getTime() < startToday);
+                  })
+                  .map((b) => b.id);
+                setSelectedBatchIds(overdueIds);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold border border-rose-200 cursor-pointer"
+            >
+              เลือกงานเกินกำหนดทั้งหมด (Overdue)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const openIds = displayBriefs
+                  .filter((b) => b.status === "pending" || b.status === "in_progress")
+                  .map((b) => b.id);
+                setSelectedBatchIds(openIds);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 font-semibold border border-slate-200 cursor-pointer"
+            >
+              เลือกงานกำลังทำทั้งหมด
+            </button>
+            {selectedBatchIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedBatchIds([])}
+                className="px-2 py-1 rounded-lg text-slate-500 hover:text-slate-800 font-semibold cursor-pointer"
+              >
+                ล้างที่เลือก
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <select
+              value={batchStatus}
+              onChange={(e) => setBatchStatus(e.target.value)}
+              className="h-7 px-2 rounded-lg bg-white border border-indigo-200 text-xs font-semibold text-slate-800"
+            >
+              <option value="">-- ไม่เปลี่ยนสถานะ --</option>
+              <option value="pending">ย้ายไป รอทำ (Pending)</option>
+              <option value="in_progress">ย้ายไป กำลังทำ (In Progress)</option>
+              <option value="completed">ย้ายไป ส่งมอบสำเร็จ (Completed)</option>
+              <option value="cancelled">ย้ายไป ยกเลิก (Cancelled)</option>
+            </select>
+
+            <select
+              value={batchAssigneeId}
+              onChange={(e) => setBatchAssigneeId(e.target.value)}
+              className="h-7 px-2 rounded-lg bg-white border border-indigo-200 text-xs font-semibold text-slate-800"
+            >
+              <option value="__unchanged__">-- ไม่เปลี่ยนคนรับผิดชอบ --</option>
+              <option value="__unassigned__">ปลดเป็น รอมอบหมาย (Unassigned)</option>
+              {assignees.map((a) => (
+                <option key={a.id} value={a.id}>
+                  มอบหมาย: {a.name}
+                </option>
+              ))}
+            </select>
+
+            <input
+              type="date"
+              value={batchDeadline}
+              onChange={(e) => setBatchDeadline(e.target.value)}
+              title="เลื่อนวันกำหนดส่งใหม่พร้อมกัน"
+              className="h-7 px-2 rounded-lg bg-white border border-indigo-200 text-xs font-mono text-slate-800"
+            />
+
+            <button
+              type="button"
+              disabled={isBatchSaving || selectedBatchIds.length === 0}
+              onClick={handleExecuteBatchUpdate}
+              className="h-7 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+            >
+              {isBatchSaving ? "กำลังบันทึก..." : `บันทึก (${selectedBatchIds.length})`}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Floating Action Toast */}
       {actionToast && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-full shadow-2xl text-xs font-medium flex items-center gap-2 animate-in fade-in slide-in-from-bottom-3 duration-200 border border-slate-700">
@@ -2310,13 +2515,34 @@ export default function AssignmentsView() {
                     )}
 
                     <div 
-                      draggable
-                      onDragStart={(e) => handleDragStart(e, brief.id)}
+                      draggable={!isBatchMode}
+                      onDragStart={(e) => !isBatchMode && handleDragStart(e, brief.id)}
                       onDragEnd={handleDragEnd}
                       onDragOver={(e) => handleCardDragOver(e, brief.id, col.id)}
-                      onClick={() => setSelectedBrief(brief)}
-                      className="bg-surface p-2.5 rounded-xl border border-surface-border shadow-2xs hover:shadow-md hover:border-slate-300 dark:hover:border-zinc-700 transition-all cursor-grab active:cursor-grabbing group flex flex-col justify-between relative min-h-[105px] select-none"
+                      onClick={() => {
+                        if (isBatchMode) {
+                          toggleBatchSelectBrief(brief.id);
+                        } else {
+                          setSelectedBrief(brief);
+                        }
+                      }}
+                      className={`bg-surface p-2.5 rounded-xl border shadow-2xs hover:shadow-md transition-all group flex flex-col justify-between relative min-h-[105px] select-none ${
+                        isBatchMode
+                          ? selectedBatchIds.includes(brief.id)
+                            ? "border-indigo-500 ring-2 ring-indigo-400/50 bg-indigo-50/30 cursor-pointer"
+                            : "border-surface-border hover:border-indigo-300 cursor-pointer"
+                          : "border-surface-border hover:border-slate-300 dark:hover:border-zinc-700 cursor-grab active:cursor-grabbing"
+                      }`}
                     >
+                    {isBatchMode && (
+                      <input
+                        type="checkbox"
+                        checked={selectedBatchIds.includes(brief.id)}
+                        onChange={() => toggleBatchSelectBrief(brief.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-3.5 h-3.5 accent-indigo-600 rounded cursor-pointer absolute top-2.5 left-2.5 z-30"
+                      />
+                    )}
                     {/* Corner Status Icons: Overdue Clock (นาฬิกา) or Urgent Flame (ไฟ) */}
                     {isOverdue ? (
                       <div 
@@ -2351,7 +2577,7 @@ export default function AssignmentsView() {
                     ) : null}
 
                     {/* Card Header: Task Code + SLA Warning Badge */}
-                    <div className={`flex items-center gap-1.5 min-w-0 mb-1 select-none ${hasTopBadge ? 'pr-6' : 'pr-0'}`}>
+                    <div className={`flex items-center gap-1.5 min-w-0 mb-1 select-none ${hasTopBadge ? 'pr-6' : 'pr-0'} ${isBatchMode ? 'pl-5' : ''}`}>
                       <span className={`font-bold text-[11px] sm:text-xs shrink-0 ${
                         brief.unit?.toLowerCase() === "creative" ? "text-[#7c3aed] dark:text-[#c4b5fd]" : 
                         brief.unit?.toLowerCase() === "content" ? "text-[#db2777] dark:text-[#f472b6]" : 
@@ -2529,6 +2755,17 @@ export default function AssignmentsView() {
                                   <span>{rLabel}</span>
                                   {primaryBaht > 0 && <span>• ฿{primaryBaht.toLocaleString()}</span>}
                                 </span>
+                                {goal.isPM && (() => {
+                                  const pmMs = resolvePmProjectMilestone(brief);
+                                  return (
+                                    <span
+                                      className="ml-1 inline-flex items-center gap-0.5 text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 shrink-0"
+                                      title={`สถานะโครงการ PM: ${pmMs.stageLabel} (${pmMs.progressPct}%)`}
+                                    >
+                                      🎯 {pmMs.progressPct}% • {pmMs.shortLabel}
+                                    </span>
+                                  );
+                                })()}
                                 <div className="hidden group-hover/goal:flex flex-col absolute left-0 bottom-full mb-1.5 z-50 p-2.5 bg-neutral-900/95 backdrop-blur-md text-white rounded-xl border border-white/20 text-left pointer-events-none font-sans min-w-[210px] max-w-[270px] shadow-none space-y-1">
                                   <span className="text-[8.5px] font-mono tracking-[0.15em] text-orange-400 uppercase font-bold border-b border-white/10 pb-1">
                                     {goal.bucket === "completed" ? "KPI • TR • R (สำเร็จจริง)" : "KPI • TR • R (Pipeline)"}

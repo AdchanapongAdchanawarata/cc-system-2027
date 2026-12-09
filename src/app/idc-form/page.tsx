@@ -17,16 +17,11 @@ import {
   Copy
 } from "lucide-react";
 import Link from "next/link";
-import { createClient } from "@/utils/supabase/client";
 import ModernSelect, { ModernSelectOption } from "@/components/ModernSelect";
 import { generateNextTaskCode } from "@/utils/taskCodeService";
 import { getSavedContact, saveContact, ContactProfile } from "@/utils/contactMemory";
 import ContactMemoryBanner from "@/components/ContactMemoryBanner";
-import { enforceCanonicalBriefIntegrity } from "@/utils/dataIntegrityGuard";
-
-// Assignee Pim (พิม AC) ID
-const PIM_ASSIGNEE_ID = "47adfbc2-8d0e-4dc7-87ad-98895be82026";
-const PIM_NAME = "พิม AC";
+import { submitIdcRecordAtomically } from "@/utils/idcTaskSync";
 
 type ServiceConsultationType =
   | "product_design"
@@ -185,8 +180,6 @@ export default function IDCFormPage() {
         email: formData.email.trim()
       });
 
-      const supabase = createClient();
-
       // Generate guaranteed sequential task code for FY70 starting at IDC70-1
       const generatedCode = await generateNextTaskCode("IDC");
 
@@ -204,110 +197,38 @@ export default function IDCFormPage() {
         const qty = serviceQuantities[s] || 1;
         return qty > 1 ? `${name} (${qty} ชิ้น)` : name;
       });
-      const serviceLabel = selectedLabels.join(", ") || "งานให้คำปรึกษา";
 
-      const isGov = formData.organizationType === 'government';
-      const orgText = isGov ? 'ภาครัฐ' : 'ภาคเอกชน';
-      const sectorKey = isGov ? 'government' : 'private';
+      const newRecord = {
+        id: `idc-rec-${nowTimestamp}`,
+        code: generatedCode,
+        date: today,
+        clientName: formData.clientName.trim(),
+        companyName: formData.companyName.trim(),
+        organizationType: formData.organizationType,
+        businessType: formData.businessType,
+        businessTypeOther: formData.businessTypeOther.trim(),
+        address: formData.address.trim(),
+        taxId: formData.taxId.trim(),
+        phone: formData.phone.trim(),
+        email: formData.email.trim(),
+        serviceMain: formData.serviceMain,
+        services: formData.services,
+        serviceLabels: selectedLabels,
+        serviceOtherDetail: formData.serviceOtherDetail.trim(),
+        pieceCount: totalPieces,
+        serviceQuantities: serviceQuantities,
+        projectBrief: formData.projectBrief.trim(),
+        assignee: "รอมอบหมาย (Unassigned)",
+        revenue: 0,
+        status: "pending",
+        surveyToken: token,
+        surveySent: false
+      };
 
-      // 1. Insert into Supabase 'briefs' table (Task รวม - Unit Internal, Assignee: พิม)
-      const taskTitle = `[ศูนย์ออกแบบนวัตกรรม] ให้คำปรึกษา: ${serviceLabel} - ${formData.companyName.trim()}`;
-
-      const canonical = enforceCanonicalBriefIntegrity({
-        unit: 'internal',
-        project_name: taskTitle,
-        decision_maker: orgText,
-        details: {
-          category: 'ให้คำปรึกษาด้านการออกแบบ',
-          pm_work_type: 'creative',
-          pm_work_category: serviceLabel,
-          service_category: serviceLabel,
-          service_label: serviceLabel,
-          service_main: serviceLabel,
-          task_code: generatedCode,
-          idc_code: generatedCode,
-          client_name: formData.clientName.trim(),
-          company_name: formData.companyName.trim(),
-          organization: 'STeP',
-          organization_type: sectorKey,
-          client_sector: sectorKey,
-          team: orgText,
-          deadline: today,
-          submission_date: today,
-          date: today,
-          phone: formData.phone.trim(),
-          email: formData.email.trim(),
-          tax_id: formData.taxId.trim(),
-          address: formData.address.trim(),
-          business_type: formData.businessType,
-          business_type_other: formData.businessTypeOther.trim(),
-          services: formData.services,
-          service_labels: selectedLabels,
-          service_quantities: serviceQuantities,
-          service_other_detail: formData.serviceOtherDetail.trim(),
-          piece_count: totalPieces,
-          save_cost: 3500,
-          description: formData.projectBrief.trim() || `คำขอรับคำปรึกษาศูนย์ออกแบบและพัฒนานวัตกรรม: ${serviceLabel}\nผู้รับบริการ: ${formData.clientName.trim()} (${formData.companyName.trim()})\nเบอร์โทร: ${formData.phone.trim()}`,
-          project_brief: formData.projectBrief.trim(),
-          details: formData.projectBrief.trim() || `คำขอรับคำปรึกษาศูนย์ออกแบบและพัฒนานวัตกรรม: ${serviceLabel}\nผู้รับบริการ: ${formData.clientName.trim()} (${formData.companyName.trim()})\nเบอร์โทร: ${formData.phone.trim()}`,
-          survey_token: token,
-          survey_sent: false,
-          assignee_name: PIM_NAME,
-        },
-      });
-
-      const { error: briefError } = await supabase.from('briefs').insert([{
-        project_name: taskTitle,
-        unit: 'internal',
-        status: 'pending',
-        priority: 'Medium',
-        deadline: today, // Requirement: Deadline (กำหนดส่ง) คือวันที่กรอกข้อมูลเข้ามา
-        assignee_id: PIM_ASSIGNEE_ID,
-        coordinator_nickname: formData.clientName.trim(),
-        requester_email: formData.email.trim() || 'idc@step.cmu.ac.th',
-        decision_maker: canonical.decision_maker,
-        okr_links: canonical.okr_links,
-        details: canonical.details
-      }]);
-
-      if (briefError) {
-        console.error("Error inserting brief to Supabase:", briefError);
-      }
-
-      // 2. Persist to LocalStorage for IDC Report Dataset (cc_idc_records_v1)
-      if (typeof window !== "undefined") {
-        try {
-          const saved = localStorage.getItem("cc_idc_records_v1");
-          const existing = saved ? JSON.parse(saved) : [];
-          const newRecord = {
-            id: `idc-rec-${nowTimestamp}`,
-            code: generatedCode,
-            date: today,
-            clientName: formData.clientName.trim(),
-            companyName: formData.companyName.trim(),
-            organizationType: formData.organizationType,
-            businessType: formData.businessType,
-            businessTypeOther: formData.businessTypeOther.trim(),
-            address: formData.address.trim(),
-            taxId: formData.taxId.trim(),
-            phone: formData.phone.trim(),
-            email: formData.email.trim(),
-            serviceMain: formData.serviceMain,
-            serviceOtherDetail: formData.serviceOtherDetail.trim(),
-            pieceCount: totalPieces,
-            serviceQuantities: serviceQuantities,
-            projectBrief: formData.projectBrief.trim(),
-            assignee: PIM_NAME,
-            revenue: 0,
-            status: "pending",
-            surveyToken: token,
-            surveySent: false
-          };
-          localStorage.setItem("cc_idc_records_v1", JSON.stringify([newRecord, ...existing]));
-        } catch (storageErr) {
-          console.error("Error updating local storage:", storageErr);
-        }
-      }
+      // ซิงค์อัตโนมัติทั้ง 2 ทางแบบ Atomic:
+      // 1) บันทึกเข้าชุดข้อมูลศูนย์ออกแบบนวัตกรรม (CONFIG_IDC_RECORDS_JSON)
+      // 2) สร้างการ์ดงานเข้าคอลัมน์ UNASSIGNED (status: "pending", assignee_id: null) ในหน้า Tasks เสมอ 100%
+      await submitIdcRecordAtomically(newRecord);
 
       setSubmittedCode(generatedCode);
     } catch (err) {
@@ -384,7 +305,7 @@ export default function IDCFormPage() {
             <div className="space-y-1.5">
               <h2 className="text-xl font-black text-slate-900">บันทึกคำขอรับคำปรึกษาเรียบร้อยแล้ว</h2>
               <p className="text-xs text-slate-500">
-                ข้อมูลของท่านได้ถูกส่งเข้าระบบงาน CC Team เรียบร้อยแล้ว เจ้าหน้าที่ (คุณพิม) จะประสานงานกลับเพื่อยืนยันวันเวลานัดหมาย
+                ข้อมูลของท่านได้ถูกส่งเข้าคิวรอมอบหมายงาน (UNASSIGNED) ของทีม CC เรียบร้อยแล้ว เจ้าหน้าที่ที่ได้รับมอบหมายจะประสานงานกลับเพื่อยืนยันวันเวลานัดหมาย
               </p>
             </div>
 

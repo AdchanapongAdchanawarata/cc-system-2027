@@ -194,21 +194,21 @@ export async function generateNextTaskCode(prefix: TaskPrefix): Promise<string> 
       }
     }
 
-    // For RSP prefix: also scan CONFIG_RSP_PRESS_RECORDS_JSON because new RSP Press Release Log
-    // entries live exclusively in RSP Press Report (okr_settings) and are NOT inserted into briefs.
-    if (prefix === "RSP") {
-      const { data: rspRow } = await supabase
+    // For RSP / IDC prefixes: also scan cloud dataset records in okr_settings
+    if (prefix === "RSP" || prefix === "IDC") {
+      const cloudKey = prefix === "RSP" ? "CONFIG_RSP_PRESS_RECORDS_JSON" : "CONFIG_IDC_RECORDS_JSON";
+      const { data: cloudRow } = await supabase
         .from("okr_settings")
         .select("target_value")
-        .eq("description", "CONFIG_RSP_PRESS_RECORDS_JSON")
+        .eq("description", cloudKey)
         .maybeSingle();
 
-      if (rspRow?.target_value) {
+      if (cloudRow?.target_value) {
         try {
-          const rspItems = JSON.parse(rspRow.target_value);
-          if (Array.isArray(rspItems)) {
-            const pattern = new RegExp(`^RSP${FISCAL_YEAR}-(\\d+)$`);
-            for (const item of rspItems) {
+          const cloudItems = JSON.parse(cloudRow.target_value);
+          if (Array.isArray(cloudItems)) {
+            const pattern = new RegExp(`^${prefix}${FISCAL_YEAR}-(\\d+)$`);
+            for (const item of cloudItems) {
               const candidate = (item?.code || "").toString().toUpperCase().trim();
               const match = candidate.match(pattern);
               if (match && match[1]) {

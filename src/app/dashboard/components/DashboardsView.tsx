@@ -48,6 +48,7 @@ import {
   PersonShare,
   isCcPmProject
 } from "@/utils/stats";
+import { resolvePmProjectMilestone } from "@/config/goalFrameworkConfig";
 import MemberTimelineChart, { StockTimeframe, TimelineGranularity } from "./charts/MemberTimelineChart";
 import AnalyticsChartContainer from "./charts/AnalyticsChartContainer";
 import DualAssistantBarChart from "./charts/DualAssistantBarChart";
@@ -3955,6 +3956,148 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                   </div>
                 </div>
               )}
+
+              {/* PM Projects Milestone & Pipeline Tracker (TR01 Revenue & TR03 Profit) */}
+              {(() => {
+                const pmProjects = effectiveBriefs.filter(
+                  (b) =>
+                    isCcPmProject(b) &&
+                    b.status !== "cancelled" &&
+                    b.status !== "purged" &&
+                    !b.details?.is_deleted &&
+                    !b.details?.is_permanently_deleted
+                );
+                if (pmProjects.length === 0) return null;
+
+                const totalPmRev = pmProjects.reduce((s, b) => s + (Number(b.details?.revenue) || 0), 0);
+                const totalPmProfit = pmProjects.reduce(
+                  (s, b) =>
+                    s +
+                    (b.details?.profit !== undefined
+                      ? Number(b.details.profit) || 0
+                      : Math.max(0, (Number(b.details?.revenue) || 0) - (Number(b.details?.cost) || 0))),
+                  0
+                );
+                const avgProgress = Math.round(
+                  pmProjects.reduce((s, b) => s + resolvePmProjectMilestone(b).progressPct, 0) /
+                    Math.max(1, pmProjects.length)
+                );
+
+                return (
+                  <div className="bg-surface border border-surface-border rounded-2xl p-5 shadow-2xs space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="p-2 rounded-xl bg-indigo-600 text-white shadow-2xs">
+                          <Briefcase size={15} />
+                        </span>
+                        <div>
+                          <h4 className="text-sm font-black text-slate-900 dark:text-zinc-100">
+                            สถานะงวดงานและความคืบหน้าโครงการ PM (TR01 รายได้ • TR03 กำไร)
+                          </h4>
+                          <p className="text-xs text-slate-500">
+                            ติดตามความคืบหน้าแต่ละโครงการก่อนปิดรับรู้รายได้จริง (คลิกที่แถวโครงการเพื่ออัปเดตสถานะงวดงาน/วางบิล)
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-3 py-1 rounded-full text-xs font-mono font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                          {pmProjects.length} โครงการ • เฉลี่ย {avgProgress}%
+                        </span>
+                        <span className="px-3 py-1 rounded-full text-xs font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                          รายรับรวม ฿{totalPmRev.toLocaleString()} • กำไรรวม ฿{totalPmProfit.toLocaleString()}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {pmProjects.map((b) => {
+                        const ms = resolvePmProjectMilestone(b);
+                        const sector = resolvePmRevenueSector(b);
+                        const sectorBadge =
+                          sector === "private"
+                            ? { text: "ภาคเอกชน (R01•R06)", cls: "bg-amber-50 text-amber-800 border-amber-200" }
+                            : sector === "cmu"
+                            ? { text: "มช. / CMU (R03•R08)", cls: "bg-purple-50 text-purple-800 border-purple-200" }
+                            : { text: "ภาครัฐ (R02•R07)", cls: "bg-blue-50 text-blue-800 border-blue-200" };
+                        const rev = Number(b.details?.revenue) || 0;
+                        const cost = Number(b.details?.cost) || 0;
+                        const profit =
+                          b.details?.profit !== undefined
+                            ? Number(b.details.profit) || 0
+                            : Math.max(0, rev - cost);
+                        const code =
+                          b.details?.task_code ||
+                          resolveTaskCode({ unit: b.unit, id: b.id, created_at: b.created_at });
+                        const ownerName =
+                          assignees.find((a) => a.id === b.assignee_id)?.name ||
+                          b.details?.assignee_name ||
+                          "รอมอบหมาย";
+                        const isDone = b.status === "completed";
+
+                        return (
+                          <button
+                            key={b.id}
+                            type="button"
+                            onClick={() => setSelectedBriefForModal(b)}
+                            className="text-left p-3.5 rounded-2xl border border-slate-200 hover:border-indigo-400 bg-white dark:bg-zinc-900 hover:bg-indigo-50/20 transition-all space-y-2.5 cursor-pointer shadow-2xs"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                                  <span className="px-2 py-0.5 rounded bg-slate-900 text-white font-mono font-bold text-[10.5px]">
+                                    {code}
+                                  </span>
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${sectorBadge.cls}`}>
+                                    {sectorBadge.text}
+                                  </span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      isDone
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : "bg-indigo-100 text-indigo-800"
+                                    }`}
+                                  >
+                                    {ms.shortLabel}
+                                  </span>
+                                </div>
+                                <div className="text-xs font-bold text-slate-900 dark:text-zinc-100 line-clamp-2">
+                                  {b.project_name}
+                                </div>
+                              </div>
+                              <span className="px-2 py-0.5 rounded-lg bg-indigo-600 text-white font-mono font-black text-xs shrink-0">
+                                {ms.progressPct}%
+                              </span>
+                            </div>
+
+                            <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  isDone ? "bg-emerald-500" : "bg-indigo-600"
+                                }`}
+                                style={{ width: `${Math.max(4, ms.progressPct)}%` }}
+                              />
+                            </div>
+
+                            <div className="flex items-center justify-between text-[11px] text-slate-600 font-mono flex-wrap gap-1">
+                              <span>PM: <strong className="font-sans text-slate-800">{ownerName}</strong></span>
+                              <span>
+                                รายรับ <strong className="text-slate-900">฿{rev.toLocaleString()}</strong> • กำไร{" "}
+                                <strong className="text-emerald-700">฿{profit.toLocaleString()}</strong>
+                              </span>
+                            </div>
+
+                            {ms.note && (
+                              <div className="text-[11px] text-indigo-700 bg-indigo-50/80 px-2.5 py-1 rounded-lg border border-indigo-100 truncate">
+                                📌 {ms.note}
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Satisfaction Survey Analytics Chart (5-Dimension Quality Index) */}
               <SatisfactionSurveyChart briefs={effectiveBriefs} />

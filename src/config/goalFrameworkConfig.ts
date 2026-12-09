@@ -528,3 +528,84 @@ export function resolveTaskGoalMapping(brief: any): TaskGoalMappingResult {
     descriptionLabel: "ภาระงานภายใน STeP: มูลค่า Save Cost เชื่อมเข้า TR02 • R04 (รายจ่ายที่ลดลงจากการให้บริการภายใน STeP)",
   };
 }
+
+// ============================================================================
+// PM PROJECT MILESTONE & PROGRESS STAGES (TR01 Revenue & TR03 Profit Pipeline)
+// ============================================================================
+
+export type PmMilestoneStageKey =
+  | "proposal"
+  | "kickoff"
+  | "execution"
+  | "inspection"
+  | "billing"
+  | "closed";
+
+export interface PmMilestoneStageDefinition {
+  key: PmMilestoneStageKey;
+  label: string;
+  shortLabel: string;
+  defaultPct: number;
+}
+
+export const PM_MILESTONE_STAGES: PmMilestoneStageDefinition[] = [
+  { key: "proposal", label: "1. เตรียมโครงการ / สัญญา", shortLabel: "เตรียมสัญญา", defaultPct: 10 },
+  { key: "kickoff", label: "2. เริ่มดำเนินงาน (Kickoff)", shortLabel: "เริ่มงาน", defaultPct: 25 },
+  { key: "execution", label: "3. ดำเนินงาน / ส่งมอบงวดกลาง", shortLabel: "ส่งงวดกลาง", defaultPct: 50 },
+  { key: "inspection", label: "4. รอตรวจรับผลงาน", shortLabel: "รอตรวจรับ", defaultPct: 75 },
+  { key: "billing", label: "5. วางบิล / รอเบิกจ่ายรายได้", shortLabel: "วางบิล/รอเบิก", defaultPct: 90 },
+  { key: "closed", label: "6. ปิดโครงการ / รับรู้รายได้แล้ว", shortLabel: "รับรู้รายได้แล้ว", defaultPct: 100 },
+];
+
+export function resolvePmProjectMilestone(brief: any): {
+  stageKey: PmMilestoneStageKey;
+  stageLabel: string;
+  shortLabel: string;
+  progressPct: number;
+  note: string;
+} {
+  const status = String(brief?.status || "").toLowerCase();
+  const d = brief?.details || {};
+  const note = (d.pm_milestone_note || "").toString().trim();
+
+  if (status === "completed" || status === "complete") {
+    return {
+      stageKey: "closed",
+      stageLabel: "6. ปิดโครงการ / รับรู้รายได้แล้ว",
+      shortLabel: "รับรู้รายได้แล้ว",
+      progressPct: 100,
+      note,
+    };
+  }
+
+  const savedStage = d.pm_milestone_stage as PmMilestoneStageKey | undefined;
+  const matchedStage = PM_MILESTONE_STAGES.find((s) => s.key === savedStage);
+  const rawPct =
+    d.pm_progress_pct !== undefined && d.pm_progress_pct !== null && d.pm_progress_pct !== ""
+      ? Math.max(0, Math.min(99, Math.round(Number(d.pm_progress_pct) || 0)))
+      : matchedStage
+      ? Math.min(99, matchedStage.defaultPct)
+      : status === "in_progress"
+      ? 25
+      : 10;
+
+  const effectiveStage =
+    matchedStage ||
+    (rawPct >= 85
+      ? PM_MILESTONE_STAGES[4]
+      : rawPct >= 70
+      ? PM_MILESTONE_STAGES[3]
+      : rawPct >= 45
+      ? PM_MILESTONE_STAGES[2]
+      : rawPct >= 20
+      ? PM_MILESTONE_STAGES[1]
+      : PM_MILESTONE_STAGES[0]);
+
+  return {
+    stageKey: effectiveStage.key,
+    stageLabel: effectiveStage.label,
+    shortLabel: effectiveStage.shortLabel,
+    progressPct: rawPct,
+    note,
+  };
+}

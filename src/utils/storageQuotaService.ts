@@ -1,7 +1,11 @@
 import { createClient } from "./supabase/client";
+import { callServerAdminAction } from "./adminApiClient";
 
 export interface StorageQuotaStats {
   dbRowCount: number;
+  activeBriefsCount?: number;
+  purgedRowsCount?: number;
+  uncompactedPurgedCount?: number;
   dbEstimatedMb: number;
   dbLimitMb: number;
   dbPercentage: number;
@@ -31,6 +35,9 @@ export const BROWSER_LOCALSTORAGE_LIMIT_KB = 5120; // 5 MB
 export async function getStorageQuotaStats(): Promise<StorageQuotaStats> {
   const supabase = createClient();
   let dbRowCount = 0;
+  let activeBriefsCount = 0;
+  let purgedRowsCount = 0;
+  let uncompactedPurgedCount = 0;
   let completedBriefsCount = 0;
   let purgeableFilesCount = 0;
   let purgeableEstimatedMb = 0;
@@ -46,6 +53,12 @@ export async function getStorageQuotaStats(): Promise<StorageQuotaStats> {
 
     if (briefs && briefs.length > 0) {
       briefs.forEach((b: any) => {
+        if (b.status === "purged" || b.details?.is_permanently_deleted) {
+          purgedRowsCount++;
+          if (!b.details?.is_compacted) uncompactedPurgedCount++;
+          return;
+        }
+        activeBriefsCount++;
         const isFinished = b.status === "completed" || b.status === "cancelled";
         if (isFinished) completedBriefsCount++;
 
@@ -115,6 +128,9 @@ export async function getStorageQuotaStats(): Promise<StorageQuotaStats> {
 
   return {
     dbRowCount,
+    activeBriefsCount,
+    purgedRowsCount,
+    uncompactedPurgedCount,
     dbEstimatedMb: estimatedDbMb,
     dbLimitMb: SUPABASE_FREE_DB_LIMIT_MB,
     dbPercentage,
@@ -234,11 +250,31 @@ export async function purgeCompletedTaskAttachments(): Promise<{
  * Permanently clean/delete tasks that have status 'purged' or 'is_permanently_deleted'
  * and were purged more than 90 days ago to protect Supabase Free Tier storage.
  */
-export async function purgeOldPurgedTasksArchival(daysThreshold: number = 90): Promise<{
+export async function purgeOldPurgedTasksArchival(daysThreshold: number = 30): Promise<{
   success: boolean;
   purgedCount: number;
+  physicallyDeletedCount?: number;
+  compactedCount?: number;
+  freedKb?: number;
   error?: string;
 }> {
+  if (typeof window !== "undefined") {
+    const res = await callServerAdminAction<{
+      purgedCount: number;
+      physicallyDeletedCount?: number;
+      compactedCount?: number;
+      freedKb?: number;
+    }>("vacuum_purged_briefs", { daysThreshold });
+    return {
+      success: res.success,
+      purgedCount: res.purgedCount || 0,
+      physicallyDeletedCount: res.physicallyDeletedCount || 0,
+      compactedCount: res.compactedCount || 0,
+      freedKb: res.freedKb || 0,
+      error: res.error,
+    };
+  }
+
   const supabase = createClient();
   try {
     const cutoffDate = new Date();

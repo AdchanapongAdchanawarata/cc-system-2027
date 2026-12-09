@@ -56,6 +56,10 @@ import "react-datepicker/dist/react-datepicker.css";
 import { format, parseISO, isValid } from "date-fns";
 import ModernSelect, { ModernSelectOption } from "@/components/ModernSelect";
 import { getCloudJson, setCloudJson, CLOUD_KEYS } from "@/utils/cloudSyncService";
+import {
+  submitIdcRecordAtomically,
+  reconcileIdcRecordsToUnassignedTasks,
+} from "@/utils/idcTaskSync";
 
 export type StockTimeframe = "1D" | "1W" | "1M" | "3M" | "6M" | "1Y" | "YTD" | "ALL" | "CUSTOM";
 
@@ -319,7 +323,9 @@ export default function InnovationDesignCenterReport({
     return [];
   });
 
-  // Load IDC records from Supabase cloud database
+  const hasLoadedCloudIdcRef = useRef(false);
+
+  // Load IDC records from Supabase cloud database (and auto-reconcile any missing IDC70-* tasks into UNASSIGNED)
   useEffect(() => {
     async function loadCloudIdc() {
       try {
@@ -337,15 +343,19 @@ export default function InnovationDesignCenterReport({
           );
           setRecords(clean);
         }
+        hasLoadedCloudIdcRef.current = true;
+        await reconcileIdcRecordsToUnassignedTasks();
       } catch (err) {
+        hasLoadedCloudIdcRef.current = true;
         console.warn("Failed to load IDC records from cloud:", err);
       }
     }
     loadCloudIdc();
   }, []);
 
-  // Save IDC records to Supabase cloud + localStorage cache
+  // Save IDC records to Supabase cloud + localStorage cache (only AFTER initial cloud load completes!)
   useEffect(() => {
+    if (!hasLoadedCloudIdcRef.current) return;
     if (records) {
       setCloudJson(CLOUD_KEYS.IDC_RECORDS, records, "cc_idc_records_v4_fy70");
     }
@@ -1390,9 +1400,6 @@ export default function InnovationDesignCenterReport({
     const today = new Date().toISOString().split("T")[0];
     const newToken = `survey-${Date.now().toString(36)}`;
 
-    const PIM_ID = "47adfbc2-8d0e-4dc7-87ad-98895be82026";
-    const PIM_NAME = "พิม AC";
-
     const serviceMap: Record<ServiceMainCategory, string> = {
       product_design: "ออกแบบผลิตภัณฑ์",
       packaging_design: "ออกแบบบรรจุภัณฑ์",
@@ -1409,65 +1416,7 @@ export default function InnovationDesignCenterReport({
       const qty = serviceQuantities[s] || 1;
       return qty > 1 ? `${name} (${qty} ชิ้น)` : name;
     });
-    const serviceLabel = selectedLabels.join(", ") || "งานให้คำปรึกษา";
 
-    // 1. Insert into Supabase 'briefs' table as an Internal Task assigned to Pim
-    try {
-      const supabase = createClient();
-      const taskTitle = `[ศูนย์ออกแบบนวัตกรรม] ให้คำปรึกษา: ${serviceLabel} - ${formData.companyName.trim()}`;
-
-      const { data: insertedData, error: briefError } = await supabase.from('briefs').insert([{
-        project_name: taskTitle,
-        unit: 'internal',
-        status: 'pending',
-        priority: 'Medium',
-        assignee_id: PIM_ID,
-        coordinator_nickname: formData.clientName.trim(),
-        requester_email: formData.email.trim() || 'idc@step.cmu.ac.th',
-        decision_maker: formData.organizationType === 'government' ? 'ภาครัฐ' : 'ภาคเอกชน',
-        details: {
-          date: today,
-          category: 'Design',
-          service_category: 'Innovation Design Center',
-          idc_code: newCode,
-          client_name: formData.clientName.trim(),
-          company_name: formData.companyName.trim(),
-          organization: formData.organizationType === 'government' ? 'ภาครัฐ' : 'ภาคเอกชน',
-          organization_type: formData.organizationType,
-          phone: formData.phone.trim(),
-          email: formData.email.trim(),
-          tax_id: formData.taxId.trim(),
-          address: formData.address.trim(),
-          business_type: formData.businessType,
-          business_type_other: formData.businessTypeOther.trim(),
-          services: selectedServices,
-          service_labels: selectedLabels,
-          service_quantities: serviceQuantities,
-          service_main: selectedServices[0] || 'other',
-          service_label: serviceLabel,
-          service_other_detail: formData.serviceOtherDetail.trim(),
-          piece_count: totalPieces,
-          revenue: 0,
-          description: formData.projectBrief.trim() || `คำขอรับคำปรึกษาศูนย์ออกแบบและพัฒนานวัตกรรม: ${serviceLabel}\nผู้รับบริการ: ${formData.clientName.trim()} (${formData.companyName.trim()})\nเบอร์โทร: ${formData.phone.trim()}`,
-          project_brief: formData.projectBrief.trim(),
-          details: formData.projectBrief.trim() || `คำขอรับคำปรึกษาศูนย์ออกแบบและพัฒนานวัตกรรม: ${serviceLabel}\nผู้รับบริการ: ${formData.clientName.trim()} (${formData.companyName.trim()})\nเบอร์โทร: ${formData.phone.trim()}`,
-          survey_token: newToken,
-          survey_sent: false,
-          assignee_name: PIM_NAME,
-          team: 'CC'
-        }
-      }]).select();
-
-      if (briefError) {
-        console.error("Error creating task in Supabase:", briefError);
-      } else {
-        await fetchPMData();
-      }
-    } catch (err) {
-      console.error("Failed to insert brief:", err);
-    }
-
-    // 2. Add to IDC local records dataset
     const newRec: IDCRecord = {
       id: `idc-rec-${Date.now()}`,
       code: newCode,
@@ -1485,14 +1434,27 @@ export default function InnovationDesignCenterReport({
       serviceOtherDetail: formData.serviceOtherDetail.trim(),
       pieceCount: totalPieces,
       projectBrief: formData.projectBrief.trim(),
-      assignee: PIM_NAME,
+      assignee: "รอมอบหมาย (Unassigned)",
       revenue: 0,
       status: "pending",
       surveyToken: newToken,
       surveySent: false
     };
 
-    setRecords(prev => [newRec, ...prev.filter(r => r.code !== newCode)]);
+    try {
+      const { updatedRecords } = await submitIdcRecordAtomically({
+        ...newRec,
+        services: selectedServices,
+        serviceLabels: selectedLabels,
+        serviceQuantities,
+      });
+      setRecords(updatedRecords as IDCRecord[]);
+      await fetchPMData();
+    } catch (err) {
+      console.error("Failed to submit IDC consultation record:", err);
+      alert("เกิดข้อผิดพลาดในการบันทึกข้อมูลและสร้างการ์ดงาน กรุณาลองใหม่อีกครั้ง");
+      return;
+    }
 
     // Reset Form
     setFormData({
@@ -1514,7 +1476,7 @@ export default function InnovationDesignCenterReport({
       projectBrief: ""
     });
 
-    alert(`✅ บันทึกข้อมูลคำขอเข้ารับบริการสำเร็จ!\n\n📋 รหัสคำขอ: ${newCode}\n📌 ข้อมูลแสดงในตารางชุดข้อมูลศูนย์ออกแบบและพัฒนานวัตกรรม และขึ้นไปที่ Kanban Board รวม (ประเภทงาน Internal / ผู้รับผิดชอบ พิม AC) เรียบร้อยแล้วครับ`);
+    alert(`✅ บันทึกข้อมูลคำขอเข้ารับบริการสำเร็จ!\n\n📋 รหัสคำขอ: ${newCode}\n📌 ข้อมูลแสดงในตารางชุดข้อมูลศูนย์ออกแบบและพัฒนานวัตกรรม และส่งเข้าช่อง UNASSIGNED (รอมอบหมาย) ในหน้า Tasks เรียบร้อยแล้วครับ`);
     setActiveTab("records");
   };
 

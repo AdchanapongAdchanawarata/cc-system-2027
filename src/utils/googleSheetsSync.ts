@@ -1,48 +1,153 @@
 /**
- * Google Sheets (R & KR) Synchronization Utility
- * Supports ALL_KR2026_PROD Google Spreadsheet for Team T18
- * 
+ * Google Sheets (R & TR/KR) Synchronization Utility
+ * Supports ALL_KR2026_PROD Google Spreadsheet for Team T18 (CC TEAM)
+ *
  * Target Google Sheet URL:
  * https://docs.google.com/spreadsheets/d/1fjfd7oPCqmfARPjf3XDy1QhcwSbQddMA2C1r0GzxjL0/edit
- * - Tab Data_R (gid=1435414436): Weekly every Friday at 17:00 (Cumulative current total per member)
- * - Tab Data_KR (gid=1942308549): Monthly every last day of month at 17:00 (Cumulative current total for team)
+ * - Settings_Teams   (gid=1936899980): T18 = CC
+ * - Settings_Members (gid=90348230):   CC01..CC12 (CC07 = TC; all historical/current STK values transfer 100% to CC07 TC)
+ * - Settings_R       (gid=420771824):  T18R1..T18R8 (NO leading zero)
+ * - Settings_KR      (gid=1966485521): T18TR1..T18TR3 (NO leading zero)
+ * - Data_R           (gid=1435414436): Strictly non-overlapping weekly buckets (W1..W4) within each month
+ * - Data_KR          (gid=1942308549): Monthly team totals (T18TR1..T18TR3) strictly matching SUM(Data_R) of that month
  */
 
 import {
-  isPmRevenueProject,
-  resolvePmRevenueSector,
-  isR05CmuOrRspSaveCostTask,
-} from '@/utils/okrSettings';
-import { getBriefSaveCost } from '@/utils/stats';
+  computeTaskGoalBreakdown,
+  RCode,
+} from "@/utils/okrSettings";
 
 export interface TeamMemberConfig {
-  memberId: string;       // CC01 - CC12
-  code: string;           // AA, WK, IK, ...
-  displayName: string;    // จ๊อบ AA, วา WK, ...
-  email: string;          // adchanapong@step.cmu.ac.th, ...
+  memberId: string;        // CC01 - CC12 (matches Settings_Members gid=90348230 exactly)
+  code: string;            // AA, WK, IK, RL, AC, LLP, TC, MTN, CNB, SRL, KYK, TTY
+  displayName: string;     // จ๊อบ AA, วา WK, ...
+  email: string;           // adchanapong@step.cmu.ac.th, ...
   unit: string;
+  primaryUuid?: string;    // Canonical Supabase assignees.id
+  aliasUuids?: string[];   // Transferred/historical UUIDs (e.g. STK -> CC07 TC)
+  aliasCodes?: string[];   // Transferred/alternate codes (e.g. STK, ลูกอิน -> CC07; SLR -> CC10)
+  aliasEmails?: string[];  // Transferred/historical emails
 }
+
+export const GOOGLE_SHEET_ID = "1fjfd7oPCqmfARPjf3XDy1QhcwSbQddMA2C1r0GzxjL0";
+export const DATA_R_GID = "1435414436";
+export const DATA_KR_GID = "1942308549";
 
 export const TEAM_ID = "T18";
 export const TARGET_FY = 2570;
 
+/**
+ * Official 12 members matching Settings_Members (gid=90348230) 100%.
+ * Rule #1: All R values of STK (ลูกอิน STK, b04669b5-6e86-4629-9e66-57d464881653)
+ * transfer 100% to TC (เตนท์ TC) under memberId CC07.
+ */
 export const TEAM_MEMBERS: TeamMemberConfig[] = [
-  { memberId: "CC01", code: "AA", displayName: "จ๊อบ AA", email: "adchanapong@step.cmu.ac.th", unit: "management" },
-  { memberId: "CC02", code: "WK", displayName: "วา WK", email: "wasita@step.cmu.ac.th", unit: "creative" },
-  { memberId: "CC03", code: "IK", displayName: "ก้อง IK", email: "itsara@step.cmu.ac.th", unit: "creative" },
-  { memberId: "CC04", code: "RL", displayName: "จอย RL", email: "ratiporn@step.cmu.ac.th", unit: "creative" },
-  { memberId: "CC05", code: "AC", displayName: "พิม AC", email: "autcharaporn@step.cmu.ac.th", unit: "creative" },
-  { memberId: "CC06", code: "LLP", displayName: "เยียร์ LLP", email: "lalipat@step.cmu.ac.th", unit: "creative" },
-  { memberId: "CC07", code: "MTN", displayName: "นิน MTN", email: "matanin@step.cmu.ac.th", unit: "creative" },
-  { memberId: "CC08", code: "CNB", displayName: "โอ๊ต CNB", email: "chonnikarn@step.cmu.ac.th", unit: "pr" },
-  { memberId: "CC09", code: "SRL", displayName: "เอ็นจอย SLR", email: "siriluk@step.cmu.ac.th", unit: "content" },
-  { memberId: "CC10", code: "KYK", displayName: "แก้ว KYK", email: "kanyakorn@step.cmu.ac.th", unit: "content" },
-  { memberId: "CC11", code: "TTY", displayName: "ต้า TTY", email: "thitiya@step.cmu.ac.th", unit: "pr" },
-  { memberId: "CC12", code: "TC", displayName: "เตนท์ TC", email: "thanchanok@step.cmu.ac.th", unit: "pr" },
+  {
+    memberId: "CC01",
+    code: "AA",
+    displayName: "จ๊อบ AA",
+    email: "adchanapong@step.cmu.ac.th",
+    unit: "management",
+    primaryUuid: "18c2cc99-e677-43fd-bbaf-fcb83e23210e",
+  },
+  {
+    memberId: "CC02",
+    code: "WK",
+    displayName: "วา WK",
+    email: "wasita@step.cmu.ac.th",
+    unit: "creative",
+    primaryUuid: "daca31a4-5efd-475e-80ee-b9f38dd381cb",
+  },
+  {
+    memberId: "CC03",
+    code: "IK",
+    displayName: "ก้อง IK",
+    email: "itsara@step.cmu.ac.th",
+    unit: "creative",
+    primaryUuid: "fa87becd-45b3-4590-b381-ded430ce7975",
+  },
+  {
+    memberId: "CC04",
+    code: "RL",
+    displayName: "จอย RL",
+    email: "ratiporn@step.cmu.ac.th",
+    unit: "creative",
+    primaryUuid: "d99de87a-eb50-4383-a050-1f24a52b4620",
+  },
+  {
+    memberId: "CC05",
+    code: "AC",
+    displayName: "พิม AC",
+    email: "autcharaporn@step.cmu.ac.th",
+    unit: "creative",
+    primaryUuid: "47adfbc2-8d0e-4dc7-87ad-98895be82026",
+  },
+  {
+    memberId: "CC06",
+    code: "LLP",
+    displayName: "เยียร์ LLP",
+    email: "lalipat@step.cmu.ac.th",
+    unit: "creative",
+    primaryUuid: "7800682c-8aed-45cf-ab31-45473fd16e3d",
+  },
+  {
+    memberId: "CC07",
+    code: "TC",
+    displayName: "เตนท์ TC",
+    email: "thanchanok@step.cmu.ac.th",
+    unit: "pr",
+    primaryUuid: "2971fb2a-26b3-41ce-a595-c27cfe4a3f41",
+    aliasUuids: ["b04669b5-6e86-4629-9e66-57d464881653"],
+    aliasCodes: ["STK", "ลูกอิน"],
+    aliasEmails: ["suthiarpa@step.cmu.ac.th"],
+  },
+  {
+    memberId: "CC08",
+    code: "MTN",
+    displayName: "นิน MTN",
+    email: "matanin@step.cmu.ac.th",
+    unit: "creative",
+    primaryUuid: "82faa669-a2b6-4497-88cf-8556a867176f",
+  },
+  {
+    memberId: "CC09",
+    code: "CNB",
+    displayName: "โอ๊ต CNB",
+    email: "chonnikarn@step.cmu.ac.th",
+    unit: "pr",
+    primaryUuid: "e2c2672d-81c4-411d-89e9-bcbb6eb374f5",
+  },
+  {
+    memberId: "CC10",
+    code: "SRL",
+    displayName: "เอ็นจอย SLR",
+    email: "siriluk@step.cmu.ac.th",
+    unit: "content",
+    primaryUuid: "a2cf6e47-fc1c-4c19-b080-fe4b57f4a66a",
+    aliasCodes: ["SLR"],
+  },
+  {
+    memberId: "CC11",
+    code: "KYK",
+    displayName: "แก้ว KYK",
+    email: "kanyakorn@step.cmu.ac.th",
+    unit: "content",
+    primaryUuid: "3ab19406-29cc-4430-b4bf-2cfe9a1c29b7",
+  },
+  {
+    memberId: "CC12",
+    code: "TTY",
+    displayName: "ต้า TTY",
+    email: "thitiya@step.cmu.ac.th",
+    unit: "pr",
+    primaryUuid: "6984154a-2975-4040-a557-aec9d090377f",
+  },
 ];
 
 export interface RDefinition {
-  rId: string;
+  rId: string;           // Exact Settings_R ID: T18R1 .. T18R8
+  canonicalCode: RCode;  // Internal canonical code: R01 .. R08
+  trId: string;          // Exact Settings_KR ID: T18TR1 .. T18TR3
   name: string;
   unit: string;
   target: number;
@@ -52,73 +157,89 @@ export interface RDefinition {
 
 export const R_DEFINITIONS: RDefinition[] = [
   {
-    rId: "T18R01",
-    name: "รายได้ที่มาจากภาคเอกชน (KPI 1 • TR01)",
+    rId: "T18R1",
+    canonicalCode: "R01",
+    trId: "T18TR1",
+    name: "รายได้ที่มาจากภาคเอกชน",
     unit: "บาท",
     target: 500000,
     fy: 2570,
-    description: "รายรับโครงการบริหารจัดการและบริการของทีมจากภาคเอกชน ประจำเดือน"
+    description: "รายรับโครงการบริหารจัดการและบริการของทีมจากภาคเอกชน ประจำเดือน (KPI 1 • TR01)",
   },
   {
-    rId: "T18R02",
-    name: "รายได้ที่มาจากภาครัฐ (KPI 2 • TR01)",
+    rId: "T18R2",
+    canonicalCode: "R02",
+    trId: "T18TR1",
+    name: "รายได้ที่มาจากภาครัฐ",
     unit: "บาท",
     target: 9000000,
     fy: 2570,
-    description: "รายรับโครงการบริหารจัดการและบริการของทีมจากภาครัฐบาล ประจำเดือน"
+    description: "รายรับโครงการบริหารจัดการและบริการของทีมจากภาครัฐบาล ประจำเดือน (KPI 2 • TR01)",
   },
   {
-    rId: "T18R03",
-    name: "รายได้ที่มาจาก มช. (KPI 4 • TR01)",
+    rId: "T18R3",
+    canonicalCode: "R03",
+    trId: "T18TR1",
+    name: "รายได้ที่มาจาก มช.",
     unit: "บาท",
     target: 1000000,
     fy: 2570,
-    description: "รายรับโครงการบริหารจัดการและบริการของทีมจากมหาวิทยาลัยเชียงใหม่ ประจำเดือน"
+    description: "รายรับโครงการบริหารจัดการและบริการของทีมจากมหาวิทยาลัยเชียงใหม่ ประจำเดือน (KPI 4 • TR01)",
   },
   {
-    rId: "T18R04",
-    name: "รายจ่ายที่ลดลงจากการให้บริการภายใน STeP (KPI 5 • TR02)",
+    rId: "T18R4",
+    canonicalCode: "R04",
+    trId: "T18TR2",
+    name: "รายจ่ายที่ลดลงจากการให้บริการภายใน STeP",
     unit: "บาท",
     target: 4000000,
     fy: 2570,
-    description: "มูลค่า Save Cost จากงานบริการภายในองค์กร STeP ประจำเดือน"
+    description: "มูลค่า Save Cost จากงานบริการภายในองค์กร STeP ประจำเดือน (KPI 5 • TR02)",
   },
   {
-    rId: "T18R05",
-    name: "รายจ่ายที่ลดลงจากการให้บริการภายใน CMU และ RSP (KPI 5 • TR02)",
+    rId: "T18R5",
+    canonicalCode: "R05",
+    trId: "T18TR2",
+    name: "รายจ่ายที่ลดลงจากการให้บริการภายใน CMU และ RSP",
     unit: "บาท",
     target: 1000000,
     fy: 2570,
-    description: "มูลค่า Save Cost จากงานบริการภายใน CMU และเครือข่าย RSP (รวม NMCO) ประจำเดือน"
+    description: "มูลค่า Save Cost จากงานบริการภายใน CMU และเครือข่าย RSP (รวม NMCO) ประจำเดือน (KPI 5 • TR02)",
   },
   {
-    rId: "T18R06",
-    name: "กำไรที่มาจากรายได้ที่มาจากภาคเอกชน (KPI 14 • TR03)",
+    rId: "T18R6",
+    canonicalCode: "R06",
+    trId: "T18TR3",
+    name: "กำไรที่มาจากรายได้ที่มาจากภาคเอกชน",
     unit: "บาท",
     target: 100000,
     fy: 2570,
-    description: "กำไรสุทธิโครงการบริหารจัดการจากภาคเอกชน ประจำเดือน"
+    description: "กำไรสุทธิโครงการบริหารจัดการจากภาคเอกชน ประจำเดือน (KPI 14 • TR03)",
   },
   {
-    rId: "T18R07",
-    name: "กำไรที่มาจากรายได้ที่มาจากภาครัฐ (KPI 14 • TR03)",
+    rId: "T18R7",
+    canonicalCode: "R07",
+    trId: "T18TR3",
+    name: "กำไรที่มาจากรายได้ที่มาจากภาครัฐ",
     unit: "บาท",
     target: 300000,
     fy: 2570,
-    description: "กำไรสุทธิโครงการบริหารจัดการจากภาครัฐ ประจำเดือน"
+    description: "กำไรสุทธิโครงการบริหารจัดการจากภาครัฐ ประจำเดือน (KPI 14 • TR03)",
   },
   {
-    rId: "T18R08",
-    name: "กำไรที่มาจากรายได้ที่มาจาก มช. (KPI 14 • TR03)",
+    rId: "T18R8",
+    canonicalCode: "R08",
+    trId: "T18TR3",
+    name: "กำไรที่มาจากรายได้ที่มาจาก มช.",
     unit: "บาท",
     target: 100000,
     fy: 2570,
-    description: "กำไรสุทธิโครงการบริหารจัดการจากมหาวิทยาลัยเชียงใหม่ ประจำเดือน"
-  }
+    description: "กำไรสุทธิโครงการบริหารจัดการจากมหาวิทยาลัยเชียงใหม่ ประจำเดือน (KPI 14 • TR03)",
+  },
 ];
 
 export interface KRDefinition {
-  krId: string;
+  krId: string; // Exact Settings_KR ID: T18TR1, T18TR2, T18TR3
   name: string;
   unit: string;
   target: number;
@@ -128,245 +249,434 @@ export interface KRDefinition {
 
 export const KR_DEFINITIONS: KRDefinition[] = [
   {
-    krId: "T18TR01",
-    name: "รายได้ที่มาจากการให้บริการของทีม (KPI 1, 2, 4)",
+    krId: "T18TR1",
+    name: "รายได้ที่มาจากการให้บริการของทีม",
     unit: "บาท",
     target: 10500000,
     fy: 2570,
-    description: "รายรับรวมจากการให้บริการของทีมประจำเดือน (R01 + R02 + R03)"
+    description: "รายรับรวมจากการให้บริการของทีมประจำเดือน (T18R1 + T18R2 + T18R3)",
   },
   {
-    krId: "T18TR02",
-    name: "รายจ่ายที่ลดลงจากการให้บริการของทีม (KPI 5)",
+    krId: "T18TR2",
+    name: "รายจ่ายที่ลดลงจากการให้บริการของทีม",
     unit: "บาท",
     target: 5000000,
     fy: 2570,
-    description: "มูลค่ารายจ่ายที่ลดลงรวมจากการให้บริการของทีมประจำเดือน (R04 + R05)"
+    description: "มูลค่ารายจ่ายที่ลดลงรวมจากการให้บริการของทีมประจำเดือน (T18R4 + T18R5)",
   },
   {
-    krId: "T18TR03",
-    name: "กำไรที่มาจากการให้บริการของทีม (KPI 14 กำไร/คน)",
+    krId: "T18TR3",
+    name: "กำไรที่มาจากการให้บริการของทีม",
     unit: "บาท",
     target: 500000,
     fy: 2570,
-    description: "กำไรสุทธิรวมจากการให้บริการของทีมประจำเดือน (R06 + R07 + R08)"
-  }
+    description: "กำไรสุทธิรวมจากการให้บริการของทีมประจำเดือน (T18R6 + T18R7 + T18R8)",
+  },
 ];
 
 export interface SheetDataRRow {
-  month: string;       // e.g. "SEP"
-  week: string;        // e.g. "W4"
+  month: string;       // e.g. "OCT", "NOV", "DEC"
+  week: string;        // Strictly "W1" | "W2" | "W3" | "W4"
   teamId: string;      // "T18"
   memberId: string;    // "CC01" - "CC12"
-  rId: string;         // "T18R1" - "T18R9"
-  value: number;       // Current cumulative total or 0
-  timestamp: string;   // e.g. "9/23/2026 17:00:00"
-  updatedBy: string;   // e.g. "adchanapong@step.cmu.ac.th"
+  rId: string;         // "T18R1" - "T18R8"
+  value: number;       // Strictly non-overlapping weekly value in Baht
+  timestamp: string;   // M/D/YYYY
+  updatedBy: string;   // member email
   fy: number;          // 2570
 }
 
 export interface SheetDataKRRow {
-  month: string;       // e.g. "SEP"
+  month: string;       // e.g. "OCT", "NOV", "DEC"
   teamId: string;      // "T18"
-  krId: string;        // "T18KR1" - "T18KR4"
-  value: number;       // Current cumulative total or 0
-  timestamp: string;   // e.g. "9/30/2026 17:00:00"
-  updatedBy: string;   // e.g. "adchanapong@step.cmu.ac.th"
+  krId: string;        // "T18TR1" - "T18TR3"
+  value: number;       // Monthly team total in Baht (=== SUM of all members' R in that month)
+  timestamp: string;   // M/D/YYYY
+  updatedBy: string;   // lead email
   fy: number;          // 2570
-  reference: string;   // e.g. "รายงานผลการดำเนินงาน CC TEAM ประจำเดือน SEP 2570"
+  reference: string;
 }
 
+const CANONICAL_R_TO_SHEET_RID: Record<RCode, string> = {
+  R01: "T18R1",
+  R02: "T18R2",
+  R03: "T18R3",
+  R04: "T18R4",
+  R05: "T18R5",
+  R06: "T18R6",
+  R07: "T18R7",
+  R08: "T18R8",
+};
+
+export const VALID_SHEET_WEEKS = ["W1", "W2", "W3", "W4"] as const;
+export type SheetWeekCode = (typeof VALID_SHEET_WEEKS)[number];
+
 // -------------------------------------------------------------
-// Date Formatting Helpers
+// Date Formatting Helpers (Asia/Bangkok Timezone Safe)
 // -------------------------------------------------------------
 
 const MONTH_NAMES = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
-export function getMonthCode(date: Date = new Date()): string {
-  return MONTH_NAMES[date.getMonth()];
+export function toBangkokDate(date: Date = new Date()): Date {
+  return new Date(date.toLocaleString("en-US", { timeZone: "Asia/Bangkok" }));
 }
 
-export function getWeekCode(date: Date = new Date()): string {
-  const day = date.getDate();
-  const weekNum = Math.min(5, Math.ceil(day / 7));
-  return `W${weekNum}`;
+export function getMonthCode(date: Date = new Date()): string {
+  const bkk = toBangkokDate(date);
+  return MONTH_NAMES[bkk.getMonth()];
+}
+
+/**
+ * ALL_KR2026_PROD Data_R uses strictly W1..W4:
+ * - W1: days 1–7
+ * - W2: days 8–14
+ * - W3: days 15–21
+ * - W4: days 22–end of month (28/29/30/31)
+ */
+export function getWeekCode(date: Date = new Date()): SheetWeekCode {
+  const bkk = toBangkokDate(date);
+  const day = bkk.getDate();
+  const weekNum = Math.max(1, Math.min(4, Math.ceil(day / 7)));
+  return `W${weekNum}` as SheetWeekCode;
 }
 
 export function getFiscalYear(date: Date = new Date()): number {
   // Standard Fiscal Year for CC System is 2570 (October 2569 - September 2570 / 2026-2027)
-  const month = date.getMonth();
-  const yearCE = date.getFullYear();
+  const bkk = toBangkokDate(date);
+  const month = bkk.getMonth();
+  const yearCE = bkk.getFullYear();
   const fyCE = month >= 9 ? yearCE + 1 : yearCE;
   const calculatedFY = fyCE + 543;
   return Math.max(TARGET_FY, calculatedFY);
 }
 
 export function formatTimestamp(date: Date = new Date()): string {
-  // Format matching ALL_KR2026_PROD: M/D/YYYY (no time)
-  const m = date.getMonth() + 1;
-  const d = date.getDate();
-  const y = date.getFullYear();
+  const bkk = toBangkokDate(date);
+  const m = bkk.getMonth() + 1;
+  const d = bkk.getDate();
+  const y = bkk.getFullYear();
   return `${m}/${d}/${y}`;
 }
 
+export function getEndOfMonthTimestamp(yearCE: number, monthIndex: number, capAtNow: boolean = true): string {
+  const nowBkk = toBangkokDate(new Date());
+  if (capAtNow && nowBkk.getFullYear() === yearCE && nowBkk.getMonth() === monthIndex) {
+    return `${monthIndex + 1}/${nowBkk.getDate()}/${yearCE}`;
+  }
+  const lastDay = new Date(yearCE, monthIndex + 1, 0).getDate();
+  return `${monthIndex + 1}/${lastDay}/${yearCE}`;
+}
+
 // -------------------------------------------------------------
-// Computation Engine: Calculate R (Individual) & KR (Team)
+// Task Completion Date & Member Resolution Helpers
 // -------------------------------------------------------------
 
-/**
- * ตรวจสอบว่าภารกิจหรือผลงานนี้เกิดขึ้นและแล้วเสร็จในเดือนเป้าหมาย (asOfDate) หรือไม่
- * ตามกฎเหล็ก: คิดเฉพาะข้อมูลของเดือนนั้นๆ เท่านั้น ไม่รวมสะสมข้ามเดือน
- */
-export function isTaskInTargetMonth(task: any, asOfDate: Date = new Date()): boolean {
-  if (!task) return false;
+export function getTaskCompletionBangkokDate(task: any): Date | null {
+  if (!task) return null;
 
-  // แปลง asOfDate เป็นเวลาตามเขตประเทศไทย (Asia/Bangkok)
-  const asOfBkk = new Date(asOfDate.toLocaleString("en-US", { timeZone: "Asia/Bangkok" }));
-  const targetYear = asOfBkk.getFullYear();
-  const targetMonth = asOfBkk.getMonth(); // 0 to 11
-
-  // สำหรับงานที่เสร็จสิ้น ใช้วันที่ส่งมอบ/เสร็จสิ้นจริงเป็นเกณฑ์สูงสุด
-  let dateRaw: string | number | null = 
-    task.completed_at || 
-    task.details?.completed_at || 
+  let dateRaw: string | number | null =
+    task.completed_at ||
+    task.details?.completed_at ||
     task.details?.delivery_date;
 
-  if (!dateRaw && task.status === "completed" && task.updated_at) {
+  if (!dateRaw && (task.status === "completed" || task.status === "complete") && task.updated_at) {
     dateRaw = task.updated_at;
   }
-
-  // หากไม่มี timestamp การเสร็จสิ้น ให้ใช้ deadline หรือ created_at
   if (!dateRaw) {
     dateRaw = task.deadline || task.created_at;
   }
-
-  if (!dateRaw) return false;
+  if (!dateRaw) return null;
 
   const d = new Date(dateRaw);
-  if (isNaN(d.getTime())) return false;
-
-  const taskBkk = new Date(d.toLocaleString("en-US", { timeZone: "Asia/Bangkok" }));
-  return taskBkk.getFullYear() === targetYear && taskBkk.getMonth() === targetMonth;
+  if (isNaN(d.getTime())) return null;
+  return toBangkokDate(d);
 }
 
+/**
+ * ตรวจสอบว่าภารกิจหรือผลงานนี้เสร็จสมบูรณ์ในเดือนเป้าหมาย (asOfDate) หรือไม่
+ * กฎเหล็ก: คิดเฉพาะข้อมูลของเดือนนั้นๆ เท่านั้น ไม่รวมสะสมข้ามเดือน
+ */
+export function isTaskInTargetMonth(task: any, asOfDate: Date = new Date()): boolean {
+  const taskBkk = getTaskCompletionBangkokDate(task);
+  if (!taskBkk) return false;
+  const asOfBkk = toBangkokDate(asOfDate);
+  return taskBkk.getFullYear() === asOfBkk.getFullYear() && taskBkk.getMonth() === asOfBkk.getMonth();
+}
+
+export function getTaskSheetWeekCode(task: any): SheetWeekCode {
+  const taskBkk = getTaskCompletionBangkokDate(task);
+  if (!taskBkk) return "W4";
+  const day = taskBkk.getDate();
+  const weekNum = Math.max(1, Math.min(4, Math.ceil(day / 7)));
+  return `W${weekNum}` as SheetWeekCode;
+}
+
+/**
+ * Resolves any assignee UUID, name, code, or email to its official Settings_Members ID (CC01 - CC12).
+ * Transfers 100% of STK (ลูกอิน STK) to CC07 (เตนท์ TC).
+ */
+export function resolveSheetMemberConfig(
+  assigneeId?: string | null,
+  nameOrEmailHint?: string | null,
+  assignees: any[] = []
+): TeamMemberConfig {
+  const cleanId = (assigneeId || "").toString().trim();
+
+  // 1. Direct primary/alias UUID or CCxx match
+  if (cleanId) {
+    for (const m of TEAM_MEMBERS) {
+      if (
+        m.memberId === cleanId ||
+        m.primaryUuid === cleanId ||
+        (m.aliasUuids && m.aliasUuids.includes(cleanId))
+      ) {
+        return m;
+      }
+    }
+
+    // Lookup in DB assignees table if a new UUID was created
+    const dbAssignee = (assignees || []).find((a) => a && a.id === cleanId);
+    if (dbAssignee) {
+      const dbEmail = (dbAssignee.email || "").toString().trim().toLowerCase();
+      const dbName = (dbAssignee.name || dbAssignee.full_name || "").toString().trim();
+      for (const m of TEAM_MEMBERS) {
+        if (dbEmail && (m.email.toLowerCase() === dbEmail || m.aliasEmails?.some((e) => e.toLowerCase() === dbEmail))) {
+          return m;
+        }
+        if (
+          dbName &&
+          (dbName.includes(m.code) ||
+            dbName.includes(m.displayName) ||
+            m.aliasCodes?.some((ac) => dbName.includes(ac)))
+        ) {
+          return m;
+        }
+      }
+    }
+  }
+
+  // 2. Fallback match by historical name / code / email hint
+  const hint = (nameOrEmailHint || "").toString().trim();
+  if (hint) {
+    const hintLower = hint.toLowerCase();
+    for (const m of TEAM_MEMBERS) {
+      if (m.email.toLowerCase() === hintLower || m.aliasEmails?.some((e) => e.toLowerCase() === hintLower)) {
+        return m;
+      }
+      if (
+        hint.includes(m.code) ||
+        hint.includes(m.displayName) ||
+        m.aliasCodes?.some((ac) => hint.includes(ac))
+      ) {
+        return m;
+      }
+    }
+  }
+
+  // 3. Defensive fallback to Team Lead (CC01) so zero Baht is ever lost outside CC01..CC12
+  return TEAM_MEMBERS[0];
+}
+
+// -------------------------------------------------------------
+// Core Computation Engine: Non-Overlapping Weekly R & Exact Monthly TR
+// -------------------------------------------------------------
+
+function filterValidCompletedTasksForMonth(tasks: any[], asOfDate: Date): any[] {
+  return (tasks || []).filter((t) => {
+    if (!t) return false;
+    const rawStatus = String(t.status || "").toLowerCase();
+    if (rawStatus !== "completed" && rawStatus !== "complete") return false;
+    const d = t.details || {};
+    if (d.is_deleted === true || d.is_permanently_deleted === true || d.is_test === true) return false;
+    const title = String(t.project_name || t.title || "").toLowerCase();
+    if (title.includes("stress-test") || title.includes("benchmark_test")) return false;
+    return isTaskInTargetMonth(t, asOfDate);
+  });
+}
+
+export interface MonthlyComputedMatrix {
+  month: string;
+  fy: number;
+  timestamp: string;
+  completedTaskCount: number;
+  /** week -> memberId -> rId -> Baht */
+  weeklyByMemberR: Record<SheetWeekCode, Record<string, Record<string, number>>>;
+  /** memberId -> rId -> Baht (sum across W1..W4) */
+  monthlyByMemberR: Record<string, Record<string, number>>;
+  /** krId (T18TR1..T18TR3) -> Baht (exact sum across all 12 members) */
+  trTotals: Record<string, number>;
+  /** rId (T18R1..T18R8) -> Baht (exact sum across all 12 members) */
+  rTotals: Record<string, number>;
+}
+
+/**
+ * Single Source of Truth monthly computation:
+ * - Partitions completed tasks of the target month into disjoint W1..W4 buckets
+ * - Transfers 100% of STK shares to CC07 (เตนท์ TC)
+ * - Uses Exact Remainder Attribution from computeTaskGoalBreakdown so SUM(R across CC01..CC12) === TR to the exact single Baht
+ */
+export function computeMonthlySheetMatrix(
+  tasks: any[] = [],
+  assignees: any[] = [],
+  asOfDate: Date = new Date()
+): MonthlyComputedMatrix {
+  const bkk = toBangkokDate(asOfDate);
+  const month = getMonthCode(asOfDate);
+  const fy = getFiscalYear(asOfDate);
+  const timestamp = getEndOfMonthTimestamp(bkk.getFullYear(), bkk.getMonth(), true);
+
+  const weeklyByMemberR: Record<SheetWeekCode, Record<string, Record<string, number>>> = {
+    W1: {},
+    W2: {},
+    W3: {},
+    W4: {},
+  };
+  const monthlyByMemberR: Record<string, Record<string, number>> = {};
+  const rTotals: Record<string, number> = {};
+
+  for (const rDef of R_DEFINITIONS) {
+    rTotals[rDef.rId] = 0;
+  }
+
+  for (const m of TEAM_MEMBERS) {
+    monthlyByMemberR[m.memberId] = {};
+    for (const w of VALID_SHEET_WEEKS) {
+      weeklyByMemberR[w][m.memberId] = {};
+      for (const rDef of R_DEFINITIONS) {
+        weeklyByMemberR[w][m.memberId][rDef.rId] = 0;
+      }
+    }
+    for (const rDef of R_DEFINITIONS) {
+      monthlyByMemberR[m.memberId][rDef.rId] = 0;
+    }
+  }
+
+  const completedTasks = filterValidCompletedTasksForMonth(tasks, asOfDate);
+
+  for (const task of completedTasks) {
+    const week = getTaskSheetWeekCode(task);
+    const breakdown = computeTaskGoalBreakdown(task);
+    if (breakdown.bucket !== "completed") continue;
+
+    const ownerMember = resolveSheetMemberConfig(
+      breakdown.ownerAssigneeId,
+      breakdown.historicalOwnerName || task.assignee_name,
+      assignees
+    );
+
+    for (const entry of breakdown.rEntries) {
+      const sheetRId = CANONICAL_R_TO_SHEET_RID[entry.rCode];
+      if (!sheetRId || entry.amountBaht <= 0) continue;
+
+      let allocatedAstBaht = 0;
+      for (const ast of entry.assistantBreakdown) {
+        if (ast.baht <= 0) continue;
+        const astMember = resolveSheetMemberConfig(ast.assigneeId, ast.historicalName, assignees);
+        weeklyByMemberR[week][astMember.memberId][sheetRId] += ast.baht;
+        monthlyByMemberR[astMember.memberId][sheetRId] += ast.baht;
+        allocatedAstBaht += ast.baht;
+      }
+
+      const exactOwnerBaht = Math.max(0, entry.amountBaht - allocatedAstBaht);
+      if (exactOwnerBaht > 0) {
+        weeklyByMemberR[week][ownerMember.memberId][sheetRId] += exactOwnerBaht;
+        monthlyByMemberR[ownerMember.memberId][sheetRId] += exactOwnerBaht;
+      }
+
+      rTotals[sheetRId] += allocatedAstBaht + exactOwnerBaht;
+    }
+  }
+
+  const trTotals: Record<string, number> = {
+    T18TR1: (rTotals.T18R1 || 0) + (rTotals.T18R2 || 0) + (rTotals.T18R3 || 0),
+    T18TR2: (rTotals.T18R4 || 0) + (rTotals.T18R5 || 0),
+    T18TR3: (rTotals.T18R6 || 0) + (rTotals.T18R7 || 0) + (rTotals.T18R8 || 0),
+  };
+
+  return {
+    month,
+    fy,
+    timestamp,
+    completedTaskCount: completedTasks.length,
+    weeklyByMemberR,
+    monthlyByMemberR,
+    trTotals,
+    rTotals,
+  };
+}
+
+export interface CalculateRRowsOptions {
+  /**
+   * - "weekly_nonzero" (default for Data_R sheet sync & TSV/CSV):
+   *   Emits strictly non-overlapping W1..W4 rows where value > 0, PLUS value=0 resets
+   *   for any existingSheetKeys passed in so stale non-zero cells in Google Sheets are zeroed out.
+   * - "monthly_summary" (96 rows = 12 members × 8 Rs aggregated across the entire month):
+   *   Useful for UI summary display where each member has 1 combined row for the selected month.
+   */
+  mode?: "weekly_nonzero" | "monthly_summary";
+  /**
+   * Existing Data_R composite keys ("MONTH_WEEK_T18_MEMBERID_RID") currently in Google Sheets
+   * that should be explicitly zeroed out if their recalculated value is 0.
+   */
+  existingSheetKeys?: Set<string>;
+}
+
+/**
+ * Generates Data_R rows for the target month without intra-month weekly double-counting.
+ * Summing the returned rows across the month ALWAYS equals calculateAllKRRows() 100% to the exact Baht.
+ */
 export function calculateAllRRows(
   tasks: any[] = [],
   assignees: any[] = [],
   asOfDate: Date = new Date(),
-  updatedBy: string = "adchanapong@step.cmu.ac.th"
+  updatedBy: string = "adchanapong@step.cmu.ac.th",
+  options: CalculateRRowsOptions = {}
 ): SheetDataRRow[] {
-  const month = getMonthCode(asOfDate);
-  const week = getWeekCode(asOfDate);
-  const fy = getFiscalYear(asOfDate);
-  const timestamp = formatTimestamp(asOfDate);
-
+  const mode = options.mode || "weekly_nonzero";
+  const existingKeys = options.existingSheetKeys;
+  const matrix = computeMonthlySheetMatrix(tasks, assignees, asOfDate);
   const rows: SheetDataRRow[] = [];
-  const validTasks = (tasks || []).filter(
-    t => t && t.status !== "purged" && !t.details?.is_deleted && !t.details?.is_permanently_deleted && !t.details?.is_test && t.status !== "cancelled"
-  );
 
-  // Match tasks for each of the 12 members
-  for (const member of TEAM_MEMBERS) {
-    const dbAssignee = assignees.find(a => 
-      (a.email && member.email && a.email.toLowerCase().trim() === member.email.toLowerCase().trim()) ||
-      a.id === member.memberId || 
-      (a.name && (a.name.includes(member.code) || a.name.includes(member.displayName)))
-    );
-    const targetAssigneeId = dbAssignee ? dbAssignee.id : null;
-
-    // Filter member's completed tasks strictly belonging to this target month
-    const completedTasks = validTasks.filter(t => {
-      if (!t || t.status !== "completed") return false;
-      if (!isTaskInTargetMonth(t, asOfDate)) return false;
-      const isOwner = targetAssigneeId ? t.assignee_id === targetAssigneeId : false;
-      const isNameOwner = t.assignee_name && (t.assignee_name.includes(member.code) || t.assignee_name.includes(member.displayName));
-      const isAssistant = Array.isArray(t.details?.assistants) && t.details.assistants.some((ast: any) => 
-        (targetAssigneeId && ast.assignee_id === targetAssigneeId) ||
-        (ast.name && ast.name.includes(member.code))
-      );
-      return isOwner || isNameOwner || isAssistant;
-    });
-
-    const valuesMap: Record<string, number> = {
-      T18R01: 0,
-      T18R02: 0,
-      T18R03: 0,
-      T18R04: 0,
-      T18R05: 0,
-      T18R06: 0,
-      T18R07: 0,
-      T18R08: 0,
-    };
-
-    completedTasks.forEach(t => {
-      const details = t.details || {};
-      const isOwner = targetAssigneeId
-        ? t.assignee_id === targetAssigneeId
-        : Boolean(t.assignee_name && (t.assignee_name.includes(member.code) || t.assignee_name.includes(member.displayName)));
-      const assistants = (details.assistants || []).filter((a: any) => (a.assignee_id || a.name) && Number(a.percentage) > 0);
-
-      let sharePct = 100;
-      if (assistants.length > 0) {
-        if (isOwner) {
-          const totalAst = assistants.reduce((s: number, a: any) => s + (Number(a.percentage) || 0), 0);
-          sharePct = Math.max(0, 100 - totalAst);
-        } else {
-          const ast = assistants.find((a: any) =>
-            (targetAssigneeId && a.assignee_id === targetAssigneeId) ||
-            (a.name && a.name.includes(member.code))
-          );
-          sharePct = Number(ast?.percentage) || 0;
-        }
-      } else if (!isOwner) {
-        sharePct = 0;
+  if (mode === "monthly_summary") {
+    const summaryWeek = getWeekCode(asOfDate);
+    for (const member of TEAM_MEMBERS) {
+      for (const rDef of R_DEFINITIONS) {
+        rows.push({
+          month: matrix.month,
+          week: summaryWeek,
+          teamId: TEAM_ID,
+          memberId: member.memberId,
+          rId: rDef.rId,
+          value: matrix.monthlyByMemberR[member.memberId]?.[rDef.rId] ?? 0,
+          timestamp: matrix.timestamp,
+          updatedBy: member.email || updatedBy,
+          fy: matrix.fy,
+        });
       }
+    }
+    return rows;
+  }
 
-      if (sharePct <= 0) return;
-
-      if (isPmRevenueProject(t)) {
-        const rev = Math.max(0, Number(details.revenue) || 0);
-        const cost = Math.max(0, Number(details.cost) || 0);
-        const profit = details.profit !== undefined && details.profit !== null && details.profit !== ""
-          ? Math.max(0, Number(details.profit))
-          : Math.max(0, rev - cost);
-        const revShare = Math.round((rev * sharePct) / 100);
-        const profShare = Math.round((profit * sharePct) / 100);
-        const sector = resolvePmRevenueSector(t);
-
-        if (sector === "private") {
-          valuesMap.T18R01 += revShare;
-          valuesMap.T18R06 += profShare;
-        } else if (sector === "cmu") {
-          valuesMap.T18R03 += revShare;
-          valuesMap.T18R08 += profShare;
-        } else {
-          valuesMap.T18R02 += revShare;
-          valuesMap.T18R07 += profShare;
-        }
-      } else {
-        const saveCost = getBriefSaveCost(t);
-        const saveShare = Math.round((saveCost * sharePct) / 100);
-        if (isR05CmuOrRspSaveCostTask(t)) {
-          valuesMap.T18R05 += saveShare;
-        } else {
-          valuesMap.T18R04 += saveShare;
+  // Default: "weekly_nonzero" — strictly non-overlapping W1..W4 rows
+  for (const week of VALID_SHEET_WEEKS) {
+    for (const member of TEAM_MEMBERS) {
+      for (const rDef of R_DEFINITIONS) {
+        const val = matrix.weeklyByMemberR[week]?.[member.memberId]?.[rDef.rId] ?? 0;
+        const compositeKey = `${matrix.month}_${week}_${TEAM_ID}_${member.memberId}_${rDef.rId}`;
+        if (val > 0 || (existingKeys && existingKeys.has(compositeKey))) {
+          rows.push({
+            month: matrix.month,
+            week,
+            teamId: TEAM_ID,
+            memberId: member.memberId,
+            rId: rDef.rId,
+            value: val,
+            timestamp: matrix.timestamp,
+            updatedBy: member.email || updatedBy,
+            fy: matrix.fy,
+          });
         }
       }
-    });
-
-    // Push 8 rows (R01-R08) for this member
-    for (const rDef of R_DEFINITIONS) {
-      rows.push({
-        month,
-        week,
-        teamId: TEAM_ID,
-        memberId: member.memberId,
-        rId: rDef.rId,
-        value: valuesMap[rDef.rId] ?? 0,
-        timestamp,
-        updatedBy: member.email || updatedBy,
-        fy,
-      });
     }
   }
 
@@ -376,61 +686,39 @@ export function calculateAllRRows(
 export function calculateAllKRRows(
   tasks: any[] = [],
   asOfDate: Date = new Date(),
-  updatedBy: string = "adchanapong@step.cmu.ac.th"
+  updatedBy: string = "adchanapong@step.cmu.ac.th",
+  assignees: any[] = []
 ): SheetDataKRRow[] {
-  const month = getMonthCode(asOfDate);
-  const fy = getFiscalYear(asOfDate);
-  const timestamp = formatTimestamp(asOfDate);
-  const validTasks = (tasks || []).filter(
-    t => t && t.status !== "purged" && !t.details?.is_deleted && !t.details?.is_permanently_deleted && !t.details?.is_test && t.status !== "cancelled"
-  );
+  const matrix = computeMonthlySheetMatrix(tasks, assignees, asOfDate);
 
-  // กรองเฉพาะงานที่ส่งมอบสำเร็จในเดือนเป้าหมาย (asOfDate) เท่านั้น
-  const completedTasks = validTasks.filter(t => t.status === "completed" && isTaskInTargetMonth(t, asOfDate));
-
-  let tr01Revenue = 0;
-  let tr02SaveCost = 0;
-  let tr03Profit = 0;
-
-  for (const t of completedTasks) {
-    const details = t.details || {};
-    if (isPmRevenueProject(t)) {
-      const rev = Math.max(0, Number(details.revenue) || 0);
-      const cost = Math.max(0, Number(details.cost) || 0);
-      const profit = details.profit !== undefined && details.profit !== null && details.profit !== ""
-        ? Math.max(0, Number(details.profit))
-        : Math.max(0, rev - cost);
-      tr01Revenue += rev;
-      tr03Profit += profit;
-    } else {
-      tr02SaveCost += getBriefSaveCost(t);
-    }
-  }
+  const tr1 = matrix.trTotals.T18TR1 || 0;
+  const tr2 = matrix.trTotals.T18TR2 || 0;
+  const tr3 = matrix.trTotals.T18TR3 || 0;
 
   const valuesMap: Record<string, { value: number; ref: string }> = {
-    T18TR01: {
-      value: tr01Revenue,
-      ref: `รายได้ที่มาจากการให้บริการของทีม CC ประจำเดือน ${month} ${fy} (R01+R02+R03: ฿${tr01Revenue.toLocaleString()})`
+    T18TR1: {
+      value: tr1,
+      ref: `รายได้ที่มาจากการให้บริการของทีม CC ประจำเดือน ${matrix.month} ${matrix.fy} (T18R1 ฿${(matrix.rTotals.T18R1 || 0).toLocaleString()} + T18R2 ฿${(matrix.rTotals.T18R2 || 0).toLocaleString()} + T18R3 ฿${(matrix.rTotals.T18R3 || 0).toLocaleString()} = ฿${tr1.toLocaleString()})`,
     },
-    T18TR02: {
-      value: tr02SaveCost,
-      ref: `รายจ่ายที่ลดลงจากการให้บริการของทีม CC ประจำเดือน ${month} ${fy} (R04+R05: ฿${tr02SaveCost.toLocaleString()})`
+    T18TR2: {
+      value: tr2,
+      ref: `รายจ่ายที่ลดลงจากการให้บริการของทีม CC ประจำเดือน ${matrix.month} ${matrix.fy} (T18R4 ฿${(matrix.rTotals.T18R4 || 0).toLocaleString()} + T18R5 ฿${(matrix.rTotals.T18R5 || 0).toLocaleString()} = ฿${tr2.toLocaleString()})`,
     },
-    T18TR03: {
-      value: tr03Profit,
-      ref: `กำไรที่มาจากการให้บริการของทีม CC ประจำเดือน ${month} ${fy} (R06+R07+R08: ฿${tr03Profit.toLocaleString()})`
-    }
+    T18TR3: {
+      value: tr3,
+      ref: `กำไรที่มาจากการให้บริการของทีม CC ประจำเดือน ${matrix.month} ${matrix.fy} (T18R6 ฿${(matrix.rTotals.T18R6 || 0).toLocaleString()} + T18R7 ฿${(matrix.rTotals.T18R7 || 0).toLocaleString()} + T18R8 ฿${(matrix.rTotals.T18R8 || 0).toLocaleString()} = ฿${tr3.toLocaleString()})`,
+    },
   };
 
-  return KR_DEFINITIONS.map(krDef => ({
-    month,
+  return KR_DEFINITIONS.map((krDef) => ({
+    month: matrix.month,
     teamId: TEAM_ID,
     krId: krDef.krId,
     value: valuesMap[krDef.krId]?.value ?? 0,
-    timestamp,
+    timestamp: matrix.timestamp,
     updatedBy,
-    fy,
-    reference: valuesMap[krDef.krId]?.ref ?? ""
+    fy: matrix.fy,
+    reference: valuesMap[krDef.krId]?.ref ?? "",
   }));
 }
 
@@ -439,32 +727,31 @@ export function calculateAllKRRows(
 // -------------------------------------------------------------
 
 export function rRowsToTSV(rows: SheetDataRRow[]): string {
-  // Google Sheets Tab-Separated Values (no header row for direct paste at the bottom)
   return rows
-    .map(r => `${r.month}\t${r.week}\t${r.teamId}\t${r.memberId}\t${r.rId}\t${r.value}\t${r.timestamp}\t${r.updatedBy}\t${r.fy}`)
-    .join('\n');
+    .map((r) => `${r.month}\t${r.week}\t${r.teamId}\t${r.memberId}\t${r.rId}\t${r.value}\t${r.timestamp}\t${r.updatedBy}\t${r.fy}`)
+    .join("\n");
 }
 
 export function rRowsToCSV(rows: SheetDataRRow[]): string {
   const header = "Month,Week,TeamID,MemberID,R_ID,Value,Timestamp,UpdatedBy,FY";
-  const lines = rows.map(r => 
-    `"${r.month}","${r.week}","${r.teamId}","${r.memberId}","${r.rId}",${r.value},"${r.timestamp}","${r.updatedBy}",${r.fy}`
+  const lines = rows.map(
+    (r) => `"${r.month}","${r.week}","${r.teamId}","${r.memberId}","${r.rId}",${r.value},"${r.timestamp}","${r.updatedBy}",${r.fy}`
   );
-  return [header, ...lines].join('\n');
+  return [header, ...lines].join("\n");
 }
 
 export function krRowsToTSV(rows: SheetDataKRRow[]): string {
   return rows
-    .map(r => `${r.month}\t${r.teamId}\t${r.krId}\t${r.value}\t${r.timestamp}\t${r.updatedBy}\t${r.fy}\t${r.reference.replace(/\t/g, ' ')}`)
-    .join('\n');
+    .map((r) => `${r.month}\t${r.teamId}\t${r.krId}\t${r.value}\t${r.timestamp}\t${r.updatedBy}\t${r.fy}\t${r.reference.replace(/\t/g, " ")}`)
+    .join("\n");
 }
 
 export function krRowsToCSV(rows: SheetDataKRRow[]): string {
   const header = "Month,TeamID,KR_ID,Value,Timestamp,UpdatedBy,FY,Reference";
-  const lines = rows.map(r => 
-    `"${r.month}","${r.teamId}","${r.krId}",${r.value},"${r.timestamp}","${r.updatedBy}",${r.fy},"${r.reference.replace(/"/g, '""')}"`
+  const lines = rows.map(
+    (r) => `"${r.month}","${r.teamId}","${r.krId}",${r.value},"${r.timestamp}","${r.updatedBy}",${r.fy},"${r.reference.replace(/"/g, '""')}"`
   );
-  return [header, ...lines].join('\n');
+  return [header, ...lines].join("\n");
 }
 
 // -------------------------------------------------------------
@@ -474,28 +761,17 @@ export function krRowsToCSV(rows: SheetDataKRRow[]): string {
 export const GOOGLE_APPS_SCRIPT_TEMPLATE = `/**
  * Google Apps Script Web App for ALL_KR2026_PROD
  * Spreadsheet ID: 1fjfd7oPCqmfARPjf3XDy1QhcwSbQddMA2C1r0GzxjL0
- * 
+ *
  * Features:
  * - Smart Upsert: Updates existing rows in-place by Primary Key (ZERO DUPLICATES!)
  * - Script Lock: Prevents simultaneous writes and race conditions
  * - Deduplicate Tool: Run 'deduplicateSheets()' in Apps Script to clean past duplicates
- * 
- * Instructions:
- * 1. Open your Google Sheet
- * 2. Click Extensions > Apps Script
- * 3. Replace all code with this script
- * 4. Click Deploy > Manage Deployments > Edit (or New Deployment)
- * 5. Select type: "Web app"
- * 6. Set Description: "CC System Sync Webhook (Anti-Duplicate Upsert)"
- * 7. Set "Execute as": "Me"
- * 8. Set "Who has access": "Anyone"
- * 9. Click Deploy and copy the Web App URL into CC System!
  */
 
 function doPost(e) {
   var lock = LockService.getScriptLock();
   try {
-    lock.waitLock(30000); // Wait up to 30s
+    lock.waitLock(30000);
   } catch (t) {
     return ContentService.createTextOutput(JSON.stringify({ status: "error", message: "Script lock timeout" }))
       .setMimeType(ContentService.MimeType.JSON);
@@ -505,10 +781,8 @@ function doPost(e) {
     var raw = e.postData.contents;
     var payload = JSON.parse(raw);
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    
-    // ------------------------------------------------------------------
-    // 1. Data_R (Weekly 9 metrics per member) - Composite Key: Month_Week_TeamID_MemberID_R_ID
-    // ------------------------------------------------------------------
+
+    // 1. Data_R - Composite Key: Month_Week_TeamID_MemberID_R_ID
     if (payload.type === "Data_R") {
       var sheet = ss.getSheetByName("Data_R");
       if (!sheet) {
@@ -517,18 +791,17 @@ function doPost(e) {
       }
       var rows = payload.rows || [];
       var lastRow = sheet.getLastRow();
-      
-      // Index existing rows
+
       var existingMap = {};
-      if (lastRow > 1) {
-        var existingData = sheet.getRange(2, 1, lastRow - 1, 5).getValues();
+      if (lastRow >= 1) {
+        var existingData = sheet.getRange(1, 1, lastRow, 5).getValues();
         for (var i = 0; i < existingData.length; i++) {
-          var k = String(existingData[i][0]).trim() + "_" + 
-                  String(existingData[i][1]).trim() + "_" + 
-                  String(existingData[i][2]).trim() + "_" + 
-                  String(existingData[i][3]).trim() + "_" + 
+          var k = String(existingData[i][0]).trim() + "_" +
+                  String(existingData[i][1]).trim() + "_" +
+                  String(existingData[i][2]).trim() + "_" +
+                  String(existingData[i][3]).trim() + "_" +
                   String(existingData[i][4]).trim();
-          existingMap[k] = i + 2; // 1-indexed row in sheet
+          existingMap[k] = i + 1;
         }
       }
 
@@ -537,19 +810,17 @@ function doPost(e) {
 
       for (var j = 0; j < rows.length; j++) {
         var r = rows[j];
-        var rowKey = String(r.month).trim() + "_" + 
-                     String(r.week).trim() + "_" + 
-                     String(r.teamId).trim() + "_" + 
-                     String(r.memberId).trim() + "_" + 
+        var rowKey = String(r.month).trim() + "_" +
+                     String(r.week).trim() + "_" +
+                     String(r.teamId).trim() + "_" +
+                     String(r.memberId).trim() + "_" +
                      String(r.rId).trim();
 
         if (existingMap[rowKey]) {
-          // Row already exists! Update in-place (Value, Timestamp, UpdatedBy, FY)
           var targetRow = existingMap[rowKey];
           sheet.getRange(targetRow, 6, 1, 4).setValues([[r.value, r.timestamp, r.updatedBy, r.fy]]);
           updatedCount++;
         } else {
-          // New row to append
           rowsToAppend.push([r.month, r.week, r.teamId, r.memberId, r.rId, r.value, r.timestamp, r.updatedBy, r.fy]);
         }
       }
@@ -559,18 +830,16 @@ function doPost(e) {
         sheet.getRange(startRow, 1, rowsToAppend.length, 9).setValues(rowsToAppend);
       }
 
-      return ContentService.createTextOutput(JSON.stringify({ 
-        status: "success", 
-        type: "Data_R", 
-        inserted: rowsToAppend.length, 
+      return ContentService.createTextOutput(JSON.stringify({
+        status: "success",
+        type: "Data_R",
+        inserted: rowsToAppend.length,
         updated: updatedCount,
         total: rows.length
       })).setMimeType(ContentService.MimeType.JSON);
     }
-    
-    // ------------------------------------------------------------------
-    // 2. Data_KR (Monthly 4 metrics for team) - Composite Key: Month_TeamID_KR_ID
-    // ------------------------------------------------------------------
+
+    // 2. Data_KR - Composite Key: Month_TeamID_KR_ID
     if (payload.type === "Data_KR") {
       var sheet = ss.getSheetByName("Data_KR");
       if (!sheet) {
@@ -579,16 +848,15 @@ function doPost(e) {
       }
       var rows = payload.rows || [];
       var lastRow = sheet.getLastRow();
-      
-      // Index existing rows
+
       var existingMap = {};
-      if (lastRow > 1) {
-        var existingData = sheet.getRange(2, 1, lastRow - 1, 3).getValues();
+      if (lastRow >= 1) {
+        var existingData = sheet.getRange(1, 1, lastRow, 3).getValues();
         for (var i = 0; i < existingData.length; i++) {
-          var k = String(existingData[i][0]).trim() + "_" + 
-                  String(existingData[i][1]).trim() + "_" + 
+          var k = String(existingData[i][0]).trim() + "_" +
+                  String(existingData[i][1]).trim() + "_" +
                   String(existingData[i][2]).trim();
-          existingMap[k] = i + 2;
+          existingMap[k] = i + 1;
         }
       }
 
@@ -597,17 +865,15 @@ function doPost(e) {
 
       for (var j = 0; j < rows.length; j++) {
         var r = rows[j];
-        var rowKey = String(r.month).trim() + "_" + 
-                     String(r.teamId).trim() + "_" + 
+        var rowKey = String(r.month).trim() + "_" +
+                     String(r.teamId).trim() + "_" +
                      String(r.krId).trim();
 
         if (existingMap[rowKey]) {
-          // Row already exists! Update in-place (Value, Timestamp, UpdatedBy, FY, Reference)
           var targetRow = existingMap[rowKey];
           sheet.getRange(targetRow, 4, 1, 5).setValues([[r.value, r.timestamp, r.updatedBy, r.fy, r.reference || ""]]);
           updatedCount++;
         } else {
-          // New row to append
           rowsToAppend.push([r.month, r.teamId, r.krId, r.value, r.timestamp, r.updatedBy, r.fy, r.reference || ""]);
         }
       }
@@ -617,10 +883,10 @@ function doPost(e) {
         sheet.getRange(startRow, 1, rowsToAppend.length, 8).setValues(rowsToAppend);
       }
 
-      return ContentService.createTextOutput(JSON.stringify({ 
-        status: "success", 
-        type: "Data_KR", 
-        inserted: rowsToAppend.length, 
+      return ContentService.createTextOutput(JSON.stringify({
+        status: "success",
+        type: "Data_KR",
+        inserted: rowsToAppend.length,
         updated: updatedCount,
         total: rows.length
       })).setMimeType(ContentService.MimeType.JSON);
@@ -645,62 +911,5 @@ function doGet(e) {
     mode: "Smart Upsert (Anti-Duplicate Enabled)",
     time: new Date().toISOString()
   })).setMimeType(ContentService.MimeType.JSON);
-}
-
-/**
- * ฟังก์ชันทำความสะอาดข้อมูลซ้ำซ้อนในชีต Data_R และ Data_KR
- * (เลือกฟังก์ชันนี้แล้วกดปุ่ม Run ได้เลยในหน้า Apps Script)
- */
-function deduplicateSheets() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  
-  // 1. ทำความสะอาด Data_R
-  var sheetR = ss.getSheetByName("Data_R");
-  if (sheetR) {
-    var lastRowR = sheetR.getLastRow();
-    if (lastRowR > 1) {
-      var allDataR = sheetR.getRange(2, 1, lastRowR - 1, 9).getValues();
-      var seenR = {};
-      var uniqueDataR = [];
-      // วนลูปจากล่างขึ้นบนเพื่อเก็บแถวล่าสุดไว้
-      for (var i = allDataR.length - 1; i >= 0; i--) {
-        var r = allDataR[i];
-        var k = String(r[0]).trim() + "_" + String(r[1]).trim() + "_" + String(r[2]).trim() + "_" + String(r[3]).trim() + "_" + String(r[4]).trim();
-        if (k !== "____" && !seenR[k]) {
-          seenR[k] = true;
-          uniqueDataR.unshift(r);
-        }
-      }
-      sheetR.getRange(2, 1, lastRowR - 1, 9).clearContent();
-      if (uniqueDataR.length > 0) {
-        sheetR.getRange(2, 1, uniqueDataR.length, 9).setValues(uniqueDataR);
-      }
-      Logger.log("Data_R ล้างข้อมูลซ้ำเรียบร้อย: เหลือ " + uniqueDataR.length + " แถวจากเดิม " + allDataR.length);
-    }
-  }
-
-  // 2. ทำความสะอาด Data_KR
-  var sheetKR = ss.getSheetByName("Data_KR");
-  if (sheetKR) {
-    var lastRowKR = sheetKR.getLastRow();
-    if (lastRowKR > 1) {
-      var allDataKR = sheetKR.getRange(2, 1, lastRowKR - 1, 8).getValues();
-      var seenKR = {};
-      var uniqueDataKR = [];
-      for (var j = allDataKR.length - 1; j >= 0; j--) {
-        var kr = allDataKR[j];
-        var kk = String(kr[0]).trim() + "_" + String(kr[1]).trim() + "_" + String(kr[2]).trim();
-        if (kk !== "__" && !seenKR[kk]) {
-          seenKR[kk] = true;
-          uniqueDataKR.unshift(kr);
-        }
-      }
-      sheetKR.getRange(2, 1, lastRowKR - 1, 8).clearContent();
-      if (uniqueDataKR.length > 0) {
-        sheetKR.getRange(2, 1, uniqueDataKR.length, 8).setValues(uniqueDataKR);
-      }
-      Logger.log("Data_KR ล้างข้อมูลซ้ำเรียบร้อย: เหลือ " + uniqueDataKR.length + " แถวจากเดิม " + allDataKR.length);
-    }
-  }
 }
 `;

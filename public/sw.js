@@ -1,5 +1,5 @@
 // CC System Service Worker - Fresh Network First & Legacy Cache Cleaner
-const CACHE_NAME = 'cc-system-v12-safe-gmail-bundle-20261209';
+const CACHE_NAME = 'cc-system-v13-t18-sheets-tr-r-sync-20261209';
 const STATIC_ASSETS = [
   '/favicon.ico',
   '/manifest.webmanifest',

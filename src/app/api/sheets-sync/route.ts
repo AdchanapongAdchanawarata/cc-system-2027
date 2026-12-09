@@ -1,20 +1,23 @@
-import { NextResponse } from 'next/server';
-import nodemailer from 'nodemailer';
-import { createClient } from '@supabase/supabase-js';
-import { 
-  calculateAllRRows, 
-  calculateAllKRRows, 
-  TEAM_MEMBERS, 
-  R_DEFINITIONS, 
+import { NextResponse } from "next/server";
+import nodemailer from "nodemailer";
+import { createClient } from "@supabase/supabase-js";
+import {
+  calculateAllRRows,
+  calculateAllKRRows,
+  computeMonthlySheetMatrix,
+  TEAM_ID,
+  TEAM_MEMBERS,
+  R_DEFINITIONS,
   KR_DEFINITIONS,
-  getMonthCode, 
-  getWeekCode, 
+  GOOGLE_SHEET_ID,
+  DATA_R_GID,
+  getMonthCode,
+  getWeekCode,
   getFiscalYear,
   SheetDataRRow,
-  SheetDataKRRow
-} from '@/utils/googleSheetsSync';
+  SheetDataKRRow,
+} from "@/utils/googleSheetsSync";
 
-// Initialize Supabase admin/anon client
 function getSupabase() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -36,9 +39,9 @@ async function getSyncRecord(key: string): Promise<any> {
   if (!supabase) return null;
   try {
     const { data } = await supabase
-      .from('system_settings')
-      .select('value, updated_at')
-      .eq('key', key)
+      .from("system_settings")
+      .select("value, updated_at")
+      .eq("key", key)
       .maybeSingle();
     if (!data) return null;
     try {
@@ -61,14 +64,99 @@ async function saveSyncRecord(key: string, record: any): Promise<void> {
   const supabase = getSupabase();
   if (!supabase) return;
   try {
-    await supabase.from('system_settings').upsert({
+    await supabase.from("system_settings").upsert({
       key,
       value: JSON.stringify(record),
-      updated_at: new Date().toISOString()
+      updated_at: new Date().toISOString(),
     });
   } catch (err) {
     console.warn(`[SHEETS SYNC] Could not write sync record for ${key}:`, err);
   }
+}
+
+// ----------------------------------------------------------------------
+// Live Data_R Existing-Key Inspector (Zero-Reset Self-Healing)
+// ----------------------------------------------------------------------
+function parseCsvLine(line: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      out.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+
+async function fetchExistingT18SheetRKeys(targetMonths?: Set<string>): Promise<{
+  canonicalKeys: Set<string>;
+  legacyNonZeroRows: SheetDataRRow[];
+}> {
+  const canonicalKeys = new Set<string>();
+  const legacyNonZeroRows: SheetDataRRow[] = [];
+  const validCanonicalRIds = new Set(R_DEFINITIONS.map((r) => r.rId));
+
+  try {
+    const csvUrl = `https://docs.google.com/spreadsheets/d/${GOOGLE_SHEET_ID}/export?format=csv&gid=${DATA_R_GID}`;
+    const res = await fetch(csvUrl, { cache: "no-store", redirect: "follow" });
+    if (!res.ok) return { canonicalKeys, legacyNonZeroRows };
+    const text = await res.text();
+    const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    for (const line of lines) {
+      const cols = parseCsvLine(line);
+      if (cols.length < 6) continue;
+      const month = String(cols[0] || "").trim();
+      const week = String(cols[1] || "").trim();
+      const teamId = String(cols[2] || "").trim();
+      const memberId = String(cols[3] || "").trim();
+      const rId = String(cols[4] || "").trim();
+      const val = Number(cols[5]) || 0;
+      const fy = Number(cols[8]) || 2570;
+
+      if (teamId !== TEAM_ID) continue;
+      if (targetMonths && !targetMonths.has(month)) continue;
+
+      if (validCanonicalRIds.has(rId)) {
+        if (val !== 0) {
+          canonicalKeys.add(`${month}_${week}_${TEAM_ID}_${memberId}_${rId}`);
+        }
+      } else if (val !== 0) {
+        // Zero out any legacy R code (e.g. T18R01..T18R08 or STK row) if present so sheet sum never inflates
+        legacyNonZeroRows.push({
+          month,
+          week,
+          teamId: TEAM_ID,
+          memberId,
+          rId,
+          value: 0,
+          timestamp: String(cols[6] || "").trim(),
+          updatedBy: "adchanapong@step.cmu.ac.th",
+          fy,
+        });
+      }
+    }
+  } catch (err) {
+    console.warn("[SHEETS SYNC] Could not inspect live Data_R CSV for zero-reset:", err);
+  }
+
+  return { canonicalKeys, legacyNonZeroRows };
 }
 
 // Nodemailer Transporter Helper
@@ -86,33 +174,44 @@ function getEmailTransporter() {
         secure: smtpPort === 465,
         auth: { user: smtpUser, pass: smtpPass },
       }),
-      fromEmail: smtpUser
+      fromEmail: smtpUser,
     };
   }
   return null;
 }
 
 // ----------------------------------------------------------------------
-// Email Dispatch Helper for R & KR Sync
+// Email Dispatch Helper for R & TR/KR Sync
 // ----------------------------------------------------------------------
-
-async function sendSyncEmails(type: 'R' | 'KR', data: { rRows?: SheetDataRRow[]; krRows?: SheetDataKRRow[]; asOfDate: Date; week?: string; month: string; fy: number }) {
+async function sendSyncEmails(
+  type: "R" | "KR",
+  data: {
+    rRows?: SheetDataRRow[];
+    krRows?: SheetDataKRRow[];
+    asOfDate: Date;
+    week?: string;
+    month: string;
+    fy: number;
+  }
+) {
   const emailSender = getEmailTransporter();
-  const allRecipientEmails = TEAM_MEMBERS.map(m => m.email).filter(Boolean);
-  const sheetUrl = "https://docs.google.com/spreadsheets/d/1fjfd7oPCqmfARPjf3XDy1QhcwSbQddMA2C1r0GzxjL0/edit";
+  const allRecipientEmails = TEAM_MEMBERS.map((m) => m.email).filter(Boolean);
+  const sheetUrl = `https://docs.google.com/spreadsheets/d/${GOOGLE_SHEET_ID}/edit`;
 
   let subject = "";
   let htmlContent = "";
   let textContent = "";
 
-  if (type === 'R' && data.rRows) {
-    subject = `[CC TEAM] รายงานการนำส่งค่า R ประจำสัปดาห์ (${data.week} ${data.month} FY${data.fy}) สู่ระบบองค์กรเรียบร้อยแล้ว`;
-    
-    // Group rows by member
-    const memberSummaryRows = TEAM_MEMBERS.map(member => {
-      const memberRows = data.rRows!.filter(r => r.memberId === member.memberId);
+  if (type === "R" && data.rRows) {
+    subject = `[CC TEAM] รายงานการนำส่งค่า R (T18R1–T18R8) ประจำเดือน ${data.month} (${data.week} FY${data.fy}) สู่ระบบองค์กรเรียบร้อยแล้ว`;
+
+    // Sum across all weekly buckets (W1..W4) for each member
+    const memberSummaryRows = TEAM_MEMBERS.map((member) => {
+      const memberRows = data.rRows!.filter((r) => r.memberId === member.memberId);
       const rMap: Record<string, number> = {};
-      memberRows.forEach(r => { rMap[r.rId] = r.value; });
+      memberRows.forEach((r) => {
+        rMap[r.rId] = (rMap[r.rId] || 0) + (Number(r.value) || 0);
+      });
       return { member, rMap };
     });
 
@@ -141,17 +240,17 @@ async function sendSyncEmails(type: 'R' | 'KR', data: { rRows?: SheetDataRRow[];
       <div class="container">
         <div class="header">
           <span class="badge">ระบบนำส่งข้อมูลอัตโนมัติ • Team T18</span>
-          <h1>รายงานการนำส่งค่า R (R01–R08) ประจำสัปดาห์สู่ระบบองค์กร (STeP)</h1>
+          <h1>รายงานการนำส่งค่า R (T18R1–T18R8) สู่ระบบองค์กร (STeP)</h1>
           <p class="meta">
-            รอบสัปดาห์: <strong>${data.week} เดือน ${data.month} (ปีงบประมาณ ${data.fy})</strong><br>
-            วันเวลานำส่ง: <strong>วันศุกร์ เวลา 17.00 น. (${data.asOfDate.toLocaleDateString('th-TH', { dateStyle: 'full' })})</strong><br>
-            จำนวนข้อมูลที่นำส่ง: <strong>${data.rRows.length} รายการ (12 บุคลากร × 8 ค่า R01–R08)</strong>
+            รอบเดือน: <strong>${data.month} (${data.week} • ปีงบประมาณ ${data.fy})</strong><br>
+            วันเวลานำส่ง: <strong>${data.asOfDate.toLocaleDateString("th-TH", { dateStyle: "full" })}</strong><br>
+            จำนวนรายการที่มีผลงานในเดือนนี้: <strong>${data.rRows.length} รายการรายสัปดาห์แบบไม่ซ้ำซ้อน (ผลรวมตรงกับ TR 100%)</strong>
           </p>
         </div>
 
         <p style="font-size: 13px; color: #3F3F46;">
           เรียน สมาชิกทีมสร้างสรรค์และการสื่อสาร (CC TEAM) ทุกท่าน,<br><br>
-          ระบบได้ประมวลผลผลงานประจำเดือนของบุคลากรรายบุคคลทั้ง 8 ตัวแปร (T18R01 – T18R08) และนำส่งเข้าสู่ตาราง <strong>Data_R</strong> ใน Google Sheet <code>ALL_KR2026_PROD</code> ขององค์กรเรียบร้อยแล้ว โดยมีสรุปค่า R ของแต่ละท่านดังนี้:
+          ระบบได้ประมวลผลผลงานเฉพาะเดือน <strong>${data.month}</strong> ของบุคลากรรายบุคคลทั้ง 8 ตัวแปร (<code>T18R1</code> – <code>T18R8</code>) และนำส่งเข้าสู่ตาราง <strong>Data_R</strong> ใน Google Sheet <code>ALL_KR2026_PROD</code> เรียบร้อยแล้ว โดยมีสรุปยอดรวมประจำเดือนของแต่ละท่านดังนี้:
         </p>
 
         <table>
@@ -159,31 +258,35 @@ async function sendSyncEmails(type: 'R' | 'KR', data: { rRows?: SheetDataRRow[];
             <tr>
               <th>รหัส</th>
               <th>ชื่อบุคลากร</th>
-              <th style="text-align:right">R01 (รายได้เอกชน)</th>
-              <th style="text-align:right">R02 (รายได้รัฐ)</th>
-              <th style="text-align:right">R03 (รายได้ มช.)</th>
-              <th style="text-align:right">R04 (ลดจ่าย STeP)</th>
-              <th style="text-align:right">R05 (ลดจ่าย CMU/RSP)</th>
-              <th style="text-align:right">R06 (กำไรเอกชน)</th>
-              <th style="text-align:right">R07 (กำไรรัฐ)</th>
-              <th style="text-align:right">R08 (กำไร มช.)</th>
+              <th style="text-align:right">T18R1</th>
+              <th style="text-align:right">T18R2</th>
+              <th style="text-align:right">T18R3</th>
+              <th style="text-align:right">T18R4</th>
+              <th style="text-align:right">T18R5</th>
+              <th style="text-align:right">T18R6</th>
+              <th style="text-align:right">T18R7</th>
+              <th style="text-align:right">T18R8</th>
             </tr>
           </thead>
           <tbody>
-            ${memberSummaryRows.map(({ member, rMap }) => `
+            ${memberSummaryRows
+              .map(
+                ({ member, rMap }) => `
               <tr>
                 <td><strong>${member.memberId}</strong></td>
                 <td>${member.displayName}</td>
-                <td class="num">฿${(rMap['T18R01'] || 0).toLocaleString()}</td>
-                <td class="num">฿${(rMap['T18R02'] || 0).toLocaleString()}</td>
-                <td class="num">฿${(rMap['T18R03'] || 0).toLocaleString()}</td>
-                <td class="num">฿${(rMap['T18R04'] || 0).toLocaleString()}</td>
-                <td class="num">฿${(rMap['T18R05'] || 0).toLocaleString()}</td>
-                <td class="num">฿${(rMap['T18R06'] || 0).toLocaleString()}</td>
-                <td class="num">฿${(rMap['T18R07'] || 0).toLocaleString()}</td>
-                <td class="num">฿${(rMap['T18R08'] || 0).toLocaleString()}</td>
+                <td class="num">฿${(rMap["T18R1"] || 0).toLocaleString()}</td>
+                <td class="num">฿${(rMap["T18R2"] || 0).toLocaleString()}</td>
+                <td class="num">฿${(rMap["T18R3"] || 0).toLocaleString()}</td>
+                <td class="num">฿${(rMap["T18R4"] || 0).toLocaleString()}</td>
+                <td class="num">฿${(rMap["T18R5"] || 0).toLocaleString()}</td>
+                <td class="num">฿${(rMap["T18R6"] || 0).toLocaleString()}</td>
+                <td class="num">฿${(rMap["T18R7"] || 0).toLocaleString()}</td>
+                <td class="num">฿${(rMap["T18R8"] || 0).toLocaleString()}</td>
               </tr>
-            `).join('')}
+            `
+              )
+              .join("")}
           </tbody>
         </table>
 
@@ -199,11 +302,9 @@ async function sendSyncEmails(type: 'R' | 'KR', data: { rRows?: SheetDataRRow[];
     </html>
     `;
 
-    textContent = `[CC TEAM] รายงานการนำส่งค่า R ประจำสัปดาห์ (${data.week} ${data.month} FY${data.fy})\n\nเรียน ทีม CC ทุกท่าน\nระบบได้นำส่งค่า R ทั้ง 9 ค่าของ 12 บุคลากร (รวม ${data.rRows.length} รายการ) เข้าสู่ Google Sheet Data_R เรียบร้อยแล้ว ณ วันศุกร์ เวลา 17.00 น.\n\nดูข้อมูลได้ที่: ${sheetUrl}`;
-  } 
-  
-  else if (type === 'KR' && data.krRows) {
-    subject = `[CC TEAM] รายงานการนำส่งค่า KR ประจำเดือน (${data.month} FY${data.fy}) สู่ระบบองค์กรเรียบร้อยแล้ว`;
+    textContent = `[CC TEAM] รายงานการนำส่งค่า R (T18R1–T18R8) ประจำเดือน ${data.month} (${data.week} FY${data.fy})\n\nระบบได้นำส่งค่า R ของ 12 บุคลากร (${data.rRows.length} รายการรายสัปดาห์แบบไม่ซ้ำซ้อน ผลรวมตรงกับ TR 100%) เข้าสู่ Google Sheet Data_R เรียบร้อยแล้ว\n\nดูข้อมูลได้ที่: ${sheetUrl}`;
+  } else if (type === "KR" && data.krRows) {
+    subject = `[CC TEAM] รายงานการนำส่งค่า TR (T18TR1–T18TR3) ประจำเดือน (${data.month} FY${data.fy}) สู่ระบบองค์กรเรียบร้อยแล้ว`;
 
     htmlContent = `
     <!DOCTYPE html>
@@ -229,34 +330,31 @@ async function sendSyncEmails(type: 'R' | 'KR', data: { rRows?: SheetDataRRow[];
       <div class="container">
         <div class="header">
           <span class="badge">ระบบนำส่งข้อมูลอัตโนมัติ • Team T18</span>
-          <h1>รายงานการนำส่งค่า TR (TR01–TR03) ประจำเดือนสู่ระบบองค์กร (STeP)</h1>
+          <h1>รายงานการนำส่งค่า TR (T18TR1–T18TR3) ประจำเดือนสู่ระบบองค์กร (STeP)</h1>
           <p class="meta">
             รอบเดือน: <strong>ประจำเดือน ${data.month} (ปีงบประมาณ ${data.fy})</strong><br>
-            วันเวลานำส่ง: <strong>วันสุดท้ายของเดือน เวลา 17.00 น. (${data.asOfDate.toLocaleDateString('th-TH', { dateStyle: 'full' })})</strong><br>
-            สถานะ: <strong>นำส่งในฐานะทีม CC TEAM ครบทั้ง 3 ตัวแปรหลัก (TR01–TR03)</strong>
+            วันเวลานำส่ง: <strong>${data.asOfDate.toLocaleDateString("th-TH", { dateStyle: "full" })}</strong><br>
+            สถานะ: <strong>นำส่งในฐานะทีม CC TEAM ครบทั้ง 3 ตัวแปรหลัก (T18TR1–T18TR3)</strong>
           </p>
         </div>
 
-        <p style="font-size: 13px; color: #3F3F46;">
-          เรียน สมาชิกทีมสร้างสรรค์และการสื่อสาร (CC TEAM) ทุกท่าน,<br><br>
-          ระบบได้สรุปผลสัมฤทธิ์ตัวชี้วัดความสำเร็จของทีม (TR01–TR03) ทั้ง 3 ค่าประจำเดือน และนำส่งเข้าสู่ตาราง <strong>Data_KR</strong> ใน Google Sheet <code>ALL_KR2026_PROD</code> ขององค์กรเรียบร้อยแล้ว รายละเอียดดังนี้:
-        </p>
-
         <div style="margin: 24px 0;">
-          ${data.krRows.map(r => {
-            const def = KR_DEFINITIONS.find(k => k.krId === r.krId);
-            const isMoney = def?.unit === "บาท";
-            const valDisplay = isMoney ? `฿${r.value.toLocaleString()}` : `${r.value.toLocaleString()} ${def?.unit || ''}`;
-            return `
+          ${data.krRows
+            .map((r) => {
+              const def = KR_DEFINITIONS.find((k) => k.krId === r.krId);
+              const isMoney = def?.unit === "บาท";
+              const valDisplay = isMoney ? `฿${r.value.toLocaleString()}` : `${r.value.toLocaleString()} ${def?.unit || ""}`;
+              return `
               <div class="card">
                 <div>
-                  <div class="card-title">${r.krId}: ${def?.name || ''}</div>
+                  <div class="card-title">${r.krId}: ${def?.name || ""}</div>
                   <div class="card-desc">เป้าหมายประจำปี: ${def?.target.toLocaleString()} ${def?.unit} • ${r.reference}</div>
                 </div>
                 <div class="card-val">${valDisplay}</div>
               </div>
             `;
-          }).join('')}
+            })
+            .join("")}
         </div>
 
         <div style="text-align: center; margin: 28px 0;">
@@ -271,33 +369,29 @@ async function sendSyncEmails(type: 'R' | 'KR', data: { rRows?: SheetDataRRow[];
     </html>
     `;
 
-    textContent = `[CC TEAM] รายงานการนำส่งค่า KR ประจำเดือน (${data.month} FY${data.fy})\n\nเรียน ทีม CC ทุกท่าน\nระบบได้นำส่งค่า KR ทั้ง 4 ค่าของทีมเข้าสู่ Google Sheet Data_KR เรียบร้อยแล้ว ณ วันสุดท้ายของเดือน เวลา 17.00 น.\n\nดูข้อมูลได้ที่: ${sheetUrl}`;
+    textContent = `[CC TEAM] รายงานการนำส่งค่า TR (T18TR1–T18TR3) ประจำเดือน (${data.month} FY${data.fy})\n\nระบบได้นำส่งค่า TR ทั้ง 3 ค่าของทีมเข้าสู่ Google Sheet Data_KR เรียบร้อยแล้ว\n\nดูข้อมูลได้ที่: ${sheetUrl}`;
   }
 
-  // Live Send if SMTP is active
-  let emailResult: { sent: boolean; recipients: string[]; messageId?: string; error?: string } = {
+  const emailResult: { sent: boolean; recipients: string[]; messageId?: string; error?: string } = {
     sent: false,
-    recipients: allRecipientEmails
+    recipients: allRecipientEmails,
   };
 
   if (emailSender && allRecipientEmails.length > 0) {
     try {
       const info = await emailSender.transporter.sendMail({
         from: `"CC Quality & Reporting System" <${emailSender.fromEmail}>`,
-        to: allRecipientEmails.join(', '),
+        to: allRecipientEmails.join(", "),
         subject,
         text: textContent,
-        html: htmlContent
+        html: htmlContent,
       });
       emailResult.sent = true;
       emailResult.messageId = info.messageId;
-      console.log(`[GOOGLE SHEETS SYNC EMAIL DISPATCHED] Type: ${type}, MessageId: ${info.messageId} to ${allRecipientEmails.length} recipients`);
     } catch (err: any) {
       console.error(`[GOOGLE SHEETS SYNC EMAIL ERROR]`, err);
       emailResult.error = err.message;
     }
-  } else {
-    console.log(`[GOOGLE SHEETS SYNC EMAIL SIMULATED] (${type}) Recipient list:`, allRecipientEmails);
   }
 
   return emailResult;
@@ -306,10 +400,10 @@ async function sendSyncEmails(type: 'R' | 'KR', data: { rRows?: SheetDataRRow[];
 // ----------------------------------------------------------------------
 // Push to Google Apps Script Webhook
 // ----------------------------------------------------------------------
+const DEFAULT_WEBHOOK_URL =
+  "https://script.google.com/macros/s/AKfycbwgKuPmRorTPJH25vw8pmTCyJudJW3O7kq_5kp3Sa9tjYqHtK2pBDa-K4Fnj8OQZWrt5Q/exec";
 
-const DEFAULT_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbwgKuPmRorTPJH25vw8pmTCyJudJW3O7kq_5kp3Sa9tjYqHtK2pBDa-K4Fnj8OQZWrt5Q/exec";
-
-async function pushToGoogleSheetWebhook(payload: { type: 'Data_R' | 'Data_KR'; rows: any[] }) {
+async function pushToGoogleSheetWebhook(payload: { type: "Data_R" | "Data_KR"; rows: any[] }) {
   const webhookUrl = process.env.GOOGLE_SHEETS_WEBHOOK_URL || DEFAULT_WEBHOOK_URL;
   if (!webhookUrl) {
     return { pushed: false, message: "No GOOGLE_SHEETS_WEBHOOK_URL configured" };
@@ -317,13 +411,18 @@ async function pushToGoogleSheetWebhook(payload: { type: 'Data_R' | 'Data_KR'; r
 
   try {
     const res = await fetch(webhookUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      redirect: "follow",
     });
     const text = await res.text();
     let json: any = {};
-    try { json = JSON.parse(text); } catch { json = { text }; }
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = { text };
+    }
     return { pushed: true, response: json };
   } catch (err: any) {
     console.error(`[GOOGLE SHEETS WEBHOOK POST ERROR]`, err);
@@ -332,21 +431,20 @@ async function pushToGoogleSheetWebhook(payload: { type: 'Data_R' | 'Data_KR'; r
 }
 
 // ----------------------------------------------------------------------
-// Main Handler: GET (Preview & Health) / POST (Execute Sync)
+// Main Handler: GET (Preview & Health) / POST (Execute Sync & Backfill)
 // ----------------------------------------------------------------------
-
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const isAutoSync = searchParams.get('action') === 'auto_sync';
-  const isCheckStatus = searchParams.get('action') === 'check_status';
-  const monthParam = searchParams.get('month');
+  const isAutoSync = searchParams.get("action") === "auto_sync";
+  const isCheckStatus = searchParams.get("action") === "check_status";
+  const monthParam = searchParams.get("month");
 
   let now = new Date();
   if (monthParam) {
     const monthNames = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
     const mIdx = monthNames.indexOf(monthParam.toUpperCase());
     if (mIdx >= 0) {
-      const yr = Number(searchParams.get('year')) || now.getFullYear();
+      const yr = Number(searchParams.get("year")) || now.getFullYear();
       now = new Date(yr, mIdx, 15, 12, 0, 0);
     }
   }
@@ -355,20 +453,16 @@ export async function GET(request: Request) {
   const month = getMonthCode(now);
   const fy = getFiscalYear(now);
 
-  const syncKeyR = `sheets_sync_r_${fy}_${month}_${week}`;
-  const syncKeyKR = `sheets_sync_kr_${fy}_${month}`;
+  const syncKeyR = `sheets_sync_r_v2_${fy}_${month}_${week}`;
+  const syncKeyKR = `sheets_sync_kr_v2_${fy}_${month}`;
 
-  // Check sync status only
   if (isCheckStatus) {
-    const [recordR, recordKR] = await Promise.all([
-      getSyncRecord(syncKeyR),
-      getSyncRecord(syncKeyKR)
-    ]);
+    const [recordR, recordKR] = await Promise.all([getSyncRecord(syncKeyR), getSyncRecord(syncKeyKR)]);
     return NextResponse.json({
-      status: 'ok',
+      status: "ok",
       currentPeriod: { fy, month, week },
       R: { key: syncKeyR, isSynced: !!recordR?.syncedAt, record: recordR },
-      KR: { key: syncKeyKR, isSynced: !!recordKR?.syncedAt, record: recordKR }
+      KR: { key: syncKeyKR, isSynced: !!recordKR?.syncedAt, record: recordKR },
     });
   }
 
@@ -378,178 +472,122 @@ export async function GET(request: Request) {
 
   if (supabase) {
     const [tasksRes, assigneesRes] = await Promise.all([
-      supabase.from('briefs').select('*').neq('status', 'purged').limit(2000),
-      supabase.from('assignees').select('*').limit(100)
+      supabase.from("briefs").select("*").neq("status", "purged").limit(3000),
+      supabase.from("assignees").select("*").limit(100),
     ]);
     if (tasksRes.data) {
-      tasks = tasksRes.data.filter(t => t.status !== 'purged' && !t.details?.is_permanently_deleted);
+      tasks = tasksRes.data.filter((t) => t.status !== "purged" && !t.details?.is_permanently_deleted);
     }
     if (assigneesRes.data) assignees = assigneesRes.data;
   }
 
-  const rRows = calculateAllRRows(tasks, assignees, now);
-  const krRows = calculateAllKRRows(tasks, now);
+  const existingInfo = await fetchExistingT18SheetRKeys(new Set([month]));
+  const rRows = [
+    ...existingInfo.legacyNonZeroRows,
+    ...calculateAllRRows(tasks, assignees, now, undefined, {
+      mode: "weekly_nonzero",
+      existingSheetKeys: existingInfo.canonicalKeys,
+    }),
+  ];
+  const krRows = calculateAllKRRows(tasks, now, undefined, assignees);
+  const matrix = computeMonthlySheetMatrix(tasks, assignees, now);
 
-  // If called as auto_sync cron trigger
   if (isAutoSync) {
     const dayOfWeek = now.getDay(); // 5 = Friday
-    const hour = now.getHours();    // 17 = 17:00
-
-    // Check if tomorrow is next month (last day of month)
+    const hour = now.getHours(); // 17 = 17:00
     const tomorrow = new Date(now);
     tomorrow.setDate(tomorrow.getDate() + 1);
     const isLastDayOfMonth = tomorrow.getMonth() !== now.getMonth();
-
     const results: any = { executed: [] };
 
-    // Trigger R Sync on Friday >= 17:00 (with deduplication check)
     if (dayOfWeek === 5 && hour >= 17) {
       const existingR = await getSyncRecord(syncKeyR);
       if (!existingR?.syncedAt) {
         activeSyncLocks.add(syncKeyR);
         try {
-          const webhookRes = await pushToGoogleSheetWebhook({ type: 'Data_R', rows: rRows });
-          const emailRes = await sendSyncEmails('R', {
-            rRows,
-            asOfDate: now,
-            week,
-            month,
-            fy
-          });
+          const webhookRes = await pushToGoogleSheetWebhook({ type: "Data_R", rows: rRows });
+          // Co-upsert Data_KR silently so SUM(Data_R) === Data_KR holds true on every single day of the month
+          const krSilentRes = await pushToGoogleSheetWebhook({ type: "Data_KR", rows: krRows });
+          const emailRes = await sendSyncEmails("R", { rRows, asOfDate: now, week, month, fy });
           await saveSyncRecord(syncKeyR, {
             syncedAt: now.toISOString(),
             rowsCount: rRows.length,
-            trigger: 'cron_auto_sync'
+            trigger: "cron_auto_sync",
           });
-          results.executed.push({ type: 'Data_R', rowsCount: rRows.length, webhookRes, emailRes });
+          results.executed.push({
+            type: "Data_R",
+            rowsCount: rRows.length,
+            webhookRes,
+            krCoSynced: krSilentRes,
+            emailRes,
+          });
         } finally {
           activeSyncLocks.delete(syncKeyR);
         }
       } else {
-        results.executed.push({ type: 'Data_R', skipped: true, reason: 'Already synced for this week', record: existingR });
+        results.executed.push({ type: "Data_R", skipped: true, reason: "Already synced for this week", record: existingR });
       }
     }
 
-    // Trigger KR Sync on Last Day of Month >= 17:00 (with deduplication check)
     if (isLastDayOfMonth && hour >= 17) {
       const existingKR = await getSyncRecord(syncKeyKR);
       if (!existingKR?.syncedAt) {
         activeSyncLocks.add(syncKeyKR);
         try {
-          const webhookRes = await pushToGoogleSheetWebhook({ type: 'Data_KR', rows: krRows });
-          const emailRes = await sendSyncEmails('KR', {
-            krRows,
-            asOfDate: now,
-            month,
-            fy
-          });
+          await pushToGoogleSheetWebhook({ type: "Data_R", rows: rRows });
+          const webhookRes = await pushToGoogleSheetWebhook({ type: "Data_KR", rows: krRows });
+          const emailRes = await sendSyncEmails("KR", { krRows, asOfDate: now, month, fy });
           await saveSyncRecord(syncKeyKR, {
             syncedAt: now.toISOString(),
             rowsCount: krRows.length,
-            trigger: 'cron_auto_sync'
+            trigger: "cron_auto_sync",
           });
-          results.executed.push({ type: 'Data_KR', rowsCount: krRows.length, webhookRes, emailRes });
+          results.executed.push({ type: "Data_KR", rowsCount: krRows.length, webhookRes, emailRes });
         } finally {
           activeSyncLocks.delete(syncKeyKR);
         }
       } else {
-        results.executed.push({ type: 'Data_KR', skipped: true, reason: 'Already synced for this month', record: existingKR });
+        results.executed.push({ type: "Data_KR", skipped: true, reason: "Already synced for this month", record: existingKR });
       }
     }
 
     return NextResponse.json({
-      status: 'auto_sync_evaluated',
+      status: "auto_sync_evaluated",
       currentTime: now.toISOString(),
       dayOfWeek,
       hour,
       isLastDayOfMonth,
-      results
+      results,
     });
   }
 
   return NextResponse.json({
-    status: 'ok',
+    status: "ok",
     asOf: now.toISOString(),
     month,
     week,
     fy,
+    completedTaskCount: matrix.completedTaskCount,
+    trTotals: matrix.trTotals,
+    rTotals: matrix.rTotals,
     webhookConfigured: Boolean(process.env.GOOGLE_SHEETS_WEBHOOK_URL || DEFAULT_WEBHOOK_URL),
-    googleSheetUrl: "https://docs.google.com/spreadsheets/d/1fjfd7oPCqmfARPjf3XDy1QhcwSbQddMA2C1r0GzxjL0/edit",
+    googleSheetUrl: `https://docs.google.com/spreadsheets/d/${GOOGLE_SHEET_ID}/edit`,
     rRowsCount: rRows.length,
     krRowsCount: krRows.length,
-    rRows: rRows,
-    krRows: krRows,
+    rRows,
+    krRows,
     members: TEAM_MEMBERS,
     rDefinitions: R_DEFINITIONS,
-    krDefinitions: KR_DEFINITIONS
+    krDefinitions: KR_DEFINITIONS,
   });
 }
 
 export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => ({}));
-    const targetType: 'R' | 'KR' | 'both' = body.type || 'both';
+    const targetType: "R" | "KR" | "both" = body.type || "both";
     const isForce = Boolean(body.force);
-
-    const now = body.asOfDate ? new Date(body.asOfDate) : new Date();
-    const week = getWeekCode(now);
-    const month = getMonthCode(now);
-    const fy = getFiscalYear(now);
-
-    const syncKeyR = `sheets_sync_r_${fy}_${month}_${week}`;
-    const syncKeyKR = `sheets_sync_kr_${fy}_${month}`;
-
-    // 1. Concurrency guard (in-flight locks)
-    if (!isForce) {
-      if (targetType === 'R' && activeSyncLocks.has(syncKeyR)) {
-        return NextResponse.json({
-          status: 'skipped',
-          message: `การนำส่งค่า R ประจำสัปดาห์ (${week} ${month}) กำลังทำงานอยู่ กรุณารอสักครู่`,
-          inProgress: true
-        });
-      }
-      if (targetType === 'KR' && activeSyncLocks.has(syncKeyKR)) {
-        return NextResponse.json({
-          status: 'skipped',
-          message: `การนำส่งค่า KR ประจำเดือน (${month}) กำลังทำงานอยู่ กรุณารอสักครู่`,
-          inProgress: true
-        });
-      }
-
-      // 2. Idempotency Check: if already synced in current period, SKIP!
-      const [recordR, recordKR] = await Promise.all([
-        (targetType === 'R' || targetType === 'both') ? getSyncRecord(syncKeyR) : null,
-        (targetType === 'KR' || targetType === 'both') ? getSyncRecord(syncKeyKR) : null
-      ]);
-
-      if (targetType === 'R' && recordR?.syncedAt) {
-        return NextResponse.json({
-          status: 'skipped',
-          message: `รอบการนำส่งค่า R ประจำสัปดาห์ (${week} ${month} FY${fy}) ได้ถูกนำส่งไปเรียบร้อยแล้วเมื่อ ${new Date(recordR.syncedAt).toLocaleString('th-TH')}`,
-          alreadySynced: true,
-          syncedAt: recordR.syncedAt
-        });
-      }
-
-      if (targetType === 'KR' && recordKR?.syncedAt) {
-        return NextResponse.json({
-          status: 'skipped',
-          message: `รอบการนำส่งค่า KR ประจำเดือน (${month} FY${fy}) ได้ถูกนำส่งไปเรียบร้อยแล้วเมื่อ ${new Date(recordKR.syncedAt).toLocaleString('th-TH')}`,
-          alreadySynced: true,
-          syncedAt: recordKR.syncedAt
-        });
-      }
-
-      if (targetType === 'both' && recordR?.syncedAt && recordKR?.syncedAt) {
-        return NextResponse.json({
-          status: 'skipped',
-          message: `ข้อมูลทั้ง R (${week}) และ KR (${month}) ในรอบนี้ได้ถูกนำส่งไปเรียบร้อยแล้ว`,
-          alreadySynced: true,
-          syncedAtR: recordR.syncedAt,
-          syncedAtKR: recordKR.syncedAt
-        });
-      }
-    }
+    const skipEmail = Boolean(body.skipEmail);
 
     const supabase = getSupabase();
     let tasks: any[] = [];
@@ -557,104 +595,206 @@ export async function POST(request: Request) {
 
     if (supabase) {
       const [tasksRes, assigneesRes] = await Promise.all([
-        supabase.from('briefs').select('*').neq('status', 'purged').limit(2000),
-        supabase.from('assignees').select('*').limit(100)
+        supabase.from("briefs").select("*").neq("status", "purged").limit(3000),
+        supabase.from("assignees").select("*").limit(100),
       ]);
       if (tasksRes.data) {
-        tasks = tasksRes.data.filter(t => t.status !== 'purged' && !t.details?.is_permanently_deleted);
+        tasks = tasksRes.data.filter((t) => t.status !== "purged" && !t.details?.is_permanently_deleted);
       }
       if (assigneesRes.data) assignees = assigneesRes.data;
     }
 
+    // Multi-month historical backfill mode (e.g. [{ year: 2026, monthIndex: 9 }, { year: 2026, monthIndex: 10 }, { year: 2026, monthIndex: 11 }])
+    if (Array.isArray(body.backfillMonths) && body.backfillMonths.length > 0) {
+      const dates: Date[] = body.backfillMonths.map((item: { year: number; monthIndex: number }) => {
+        return new Date(Number(item.year), Number(item.monthIndex), 15, 12, 0, 0);
+      });
+      const targetMonthCodes = new Set(dates.map((d) => getMonthCode(d)));
+      const existingInfo = await fetchExistingT18SheetRKeys(targetMonthCodes);
+
+      const allRRows: SheetDataRRow[] = [...existingInfo.legacyNonZeroRows];
+      const allKRRows: SheetDataKRRow[] = [];
+      const monthlySummaries: any[] = [];
+
+      for (const dt of dates) {
+        const mRRows = calculateAllRRows(tasks, assignees, dt, body.updatedBy, {
+          mode: "weekly_nonzero",
+          existingSheetKeys: existingInfo.canonicalKeys,
+        });
+        const mKRRows = calculateAllKRRows(tasks, dt, body.updatedBy, assignees);
+        const matrix = computeMonthlySheetMatrix(tasks, assignees, dt);
+        allRRows.push(...mRRows);
+        allKRRows.push(...mKRRows);
+        monthlySummaries.push({
+          month: matrix.month,
+          fy: matrix.fy,
+          completedTasks: matrix.completedTaskCount,
+          rRowsCount: mRRows.length,
+          trTotals: matrix.trTotals,
+          rTotals: matrix.rTotals,
+        });
+      }
+
+      const webhookR = await pushToGoogleSheetWebhook({ type: "Data_R", rows: allRRows });
+      const webhookKR = await pushToGoogleSheetWebhook({ type: "Data_KR", rows: allKRRows });
+
+      return NextResponse.json({
+        status: "success",
+        mode: "backfill_months",
+        syncedAt: new Date().toISOString(),
+        totalRRows: allRRows.length,
+        totalKRRows: allKRRows.length,
+        monthlySummaries,
+        webhookR,
+        webhookKR,
+      });
+    }
+
+    const now = body.asOfDate ? new Date(body.asOfDate) : new Date();
+    const week = getWeekCode(now);
+    const month = getMonthCode(now);
+    const fy = getFiscalYear(now);
+
+    const syncKeyR = `sheets_sync_r_v2_${fy}_${month}_${week}`;
+    const syncKeyKR = `sheets_sync_kr_v2_${fy}_${month}`;
+
+    if (!isForce) {
+      if (targetType === "R" && activeSyncLocks.has(syncKeyR)) {
+        return NextResponse.json({
+          status: "skipped",
+          message: `การนำส่งค่า R ประจำสัปดาห์ (${week} ${month}) กำลังทำงานอยู่ กรุณารอสักครู่`,
+          inProgress: true,
+        });
+      }
+      if (targetType === "KR" && activeSyncLocks.has(syncKeyKR)) {
+        return NextResponse.json({
+          status: "skipped",
+          message: `การนำส่งค่า TR ประจำเดือน (${month}) กำลังทำงานอยู่ กรุณารอสักครู่`,
+          inProgress: true,
+        });
+      }
+
+      const [recordR, recordKR] = await Promise.all([
+        targetType === "R" || targetType === "both" ? getSyncRecord(syncKeyR) : null,
+        targetType === "KR" || targetType === "both" ? getSyncRecord(syncKeyKR) : null,
+      ]);
+
+      if (targetType === "R" && recordR?.syncedAt) {
+        return NextResponse.json({
+          status: "skipped",
+          message: `รอบการนำส่งค่า R ประจำสัปดาห์ (${week} ${month} FY${fy}) ได้ถูกนำส่งไปเรียบร้อยแล้ว`,
+          alreadySynced: true,
+          syncedAt: recordR.syncedAt,
+        });
+      }
+      if (targetType === "KR" && recordKR?.syncedAt) {
+        return NextResponse.json({
+          status: "skipped",
+          message: `รอบการนำส่งค่า TR ประจำเดือน (${month} FY${fy}) ได้ถูกนำส่งไปเรียบร้อยแล้ว`,
+          alreadySynced: true,
+          syncedAt: recordKR.syncedAt,
+        });
+      }
+      if (targetType === "both" && recordR?.syncedAt && recordKR?.syncedAt) {
+        return NextResponse.json({
+          status: "skipped",
+          message: `ข้อมูลทั้ง R (${week}) และ TR (${month}) ในรอบนี้ได้ถูกนำส่งไปเรียบร้อยแล้ว`,
+          alreadySynced: true,
+          syncedAtR: recordR.syncedAt,
+          syncedAtKR: recordKR.syncedAt,
+        });
+      }
+    }
+
+    const existingInfo = await fetchExistingT18SheetRKeys(new Set([month]));
+    const rRows = [
+      ...existingInfo.legacyNonZeroRows,
+      ...calculateAllRRows(tasks, assignees, now, body.updatedBy, {
+        mode: "weekly_nonzero",
+        existingSheetKeys: existingInfo.canonicalKeys,
+      }),
+    ];
+    const krRows = calculateAllKRRows(tasks, now, body.updatedBy, assignees);
+
     const syncResults: any = {};
 
-    // 1. Sync R
-    if (targetType === 'R' || targetType === 'both') {
+    if (targetType === "R" || targetType === "both") {
       const recordR = isForce ? null : await getSyncRecord(syncKeyR);
       if (!recordR?.syncedAt || isForce) {
         activeSyncLocks.add(syncKeyR);
         try {
-          const rRows = calculateAllRRows(tasks, assignees, now, body.updatedBy);
-          const webhookRes = await pushToGoogleSheetWebhook({ type: 'Data_R', rows: rRows });
-          const emailRes = await sendSyncEmails('R', {
-            rRows,
-            asOfDate: now,
-            week,
-            month,
-            fy
-          });
+          const webhookRes = await pushToGoogleSheetWebhook({ type: "Data_R", rows: rRows });
+          // Co-upsert Data_KR if targetType is 'R' so SUM(Data_R) === Data_KR is always reconciled
+          const coSyncedKR =
+            targetType === "R" ? await pushToGoogleSheetWebhook({ type: "Data_KR", rows: krRows }) : null;
+          const emailRes = skipEmail
+            ? { sent: false, skipped: true }
+            : await sendSyncEmails("R", { rRows, asOfDate: now, week, month, fy });
 
           await saveSyncRecord(syncKeyR, {
             syncedAt: now.toISOString(),
             rowsCount: rRows.length,
-            trigger: body.updatedBy || 'user_manual'
+            trigger: body.updatedBy || "user_manual",
           });
 
           syncResults.R = {
             success: true,
             count: rRows.length,
             webhook: webhookRes,
-            email: emailRes
+            coSyncedKR,
+            email: emailRes,
           };
         } finally {
           activeSyncLocks.delete(syncKeyR);
         }
       } else {
-        syncResults.R = {
-          skipped: true,
-          message: 'Already synced for this period',
-          record: recordR
-        };
+        syncResults.R = { skipped: true, message: "Already synced for this period", record: recordR };
       }
     }
 
-    // 2. Sync KR
-    if (targetType === 'KR' || targetType === 'both') {
+    if (targetType === "KR" || targetType === "both") {
       const recordKR = isForce ? null : await getSyncRecord(syncKeyKR);
       if (!recordKR?.syncedAt || isForce) {
         activeSyncLocks.add(syncKeyKR);
         try {
-          const krRows = calculateAllKRRows(tasks, now, body.updatedBy);
-          const webhookRes = await pushToGoogleSheetWebhook({ type: 'Data_KR', rows: krRows });
-          const emailRes = await sendSyncEmails('KR', {
-            krRows,
-            asOfDate: now,
-            month,
-            fy
-          });
+          // If user explicitly clicked Data_KR only, also co-sync Data_R so R sum matches TR
+          const coSyncedR =
+            targetType === "KR" ? await pushToGoogleSheetWebhook({ type: "Data_R", rows: rRows }) : null;
+          const webhookRes = await pushToGoogleSheetWebhook({ type: "Data_KR", rows: krRows });
+          const emailRes = skipEmail
+            ? { sent: false, skipped: true }
+            : await sendSyncEmails("KR", { krRows, asOfDate: now, month, fy });
 
           await saveSyncRecord(syncKeyKR, {
             syncedAt: now.toISOString(),
             rowsCount: krRows.length,
-            trigger: body.updatedBy || 'user_manual'
+            trigger: body.updatedBy || "user_manual",
           });
 
           syncResults.KR = {
             success: true,
             count: krRows.length,
             webhook: webhookRes,
-            email: emailRes
+            coSyncedR,
+            email: emailRes,
           };
         } finally {
           activeSyncLocks.delete(syncKeyKR);
         }
       } else {
-        syncResults.KR = {
-          skipped: true,
-          message: 'Already synced for this period',
-          record: recordKR
-        };
+        syncResults.KR = { skipped: true, message: "Already synced for this period", record: recordKR };
       }
     }
 
     return NextResponse.json({
-      status: 'success',
+      status: "success",
       syncedAt: now.toISOString(),
-      results: syncResults
+      month,
+      fy,
+      results: syncResults,
     });
-
   } catch (err: any) {
     console.error(`[SHEETS SYNC API ERROR]`, err);
-    return NextResponse.json({ status: 'error', message: err.message }, { status: 500 });
+    return NextResponse.json({ status: "error", message: err.message }, { status: 500 });
   }
 }

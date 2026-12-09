@@ -1,27 +1,40 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { 
-  FileSpreadsheet, CheckCircle2, Clock, Mail, ExternalLink, 
-  Copy, Download, Send, RefreshCw, AlertCircle, Sparkles, UserCheck, Users,
-  Code2, Check, Calendar
+import {
+  CheckCircle2,
+  Clock,
+  Mail,
+  ExternalLink,
+  Copy,
+  Download,
+  Send,
+  RefreshCw,
+  AlertCircle,
+  UserCheck,
+  Users,
+  Code2,
+  Check,
+  Calendar,
+  History,
 } from "lucide-react";
-import { 
-  TEAM_MEMBERS, 
-  R_DEFINITIONS, 
-  KR_DEFINITIONS, 
-  calculateAllRRows, 
-  calculateAllKRRows, 
-  rRowsToTSV, 
-  rRowsToCSV, 
-  krRowsToTSV, 
+import {
+  TEAM_MEMBERS,
+  R_DEFINITIONS,
+  KR_DEFINITIONS,
+  calculateAllRRows,
+  calculateAllKRRows,
+  computeMonthlySheetMatrix,
+  rRowsToTSV,
+  rRowsToCSV,
+  krRowsToTSV,
   krRowsToCSV,
-  getMonthCode, 
-  getWeekCode, 
+  getMonthCode,
+  getWeekCode,
   getFiscalYear,
   GOOGLE_APPS_SCRIPT_TEMPLATE,
   SheetDataRRow,
-  SheetDataKRRow
+  SheetDataKRRow,
 } from "@/utils/googleSheetsSync";
 
 interface GoogleSheetsSyncHubProps {
@@ -32,6 +45,7 @@ interface GoogleSheetsSyncHubProps {
 export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: GoogleSheetsSyncHubProps) {
   const [activeTab, setActiveTab] = useState<"R" | "KR" | "guide">("R");
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isBackfilling, setIsBackfilling] = useState(false);
   const [syncStatus, setSyncStatus] = useState<{ success?: boolean; message?: string; syncedAt?: string } | null>(null);
   const [copiedType, setCopiedType] = useState<string | null>(null);
   const [webhookUrl, setWebhookUrl] = useState("");
@@ -50,9 +64,10 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
       list.push({
         label: i === 0 ? `เดือนปัจจุบัน: ${thMonthName} ${yBE} (${mCode})` : `${thMonthName} ${yBE} (${mCode})`,
         monthCode: mCode,
+        monthIndex: d.getMonth(),
         year: yCE,
         date: d,
-        isCurrent: i === 0
+        isCurrent: i === 0,
       });
     }
     return list;
@@ -61,23 +76,23 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
   const [selectedMonthIdx, setSelectedMonthIdx] = useState(0);
   const selectedDate = monthOptions[selectedMonthIdx]?.date || new Date();
 
-  // Time & calculated rows (strictly computed for selected month)
   const currentWeek = getWeekCode(selectedDate);
   const currentMonth = getMonthCode(selectedDate);
   const currentFY = getFiscalYear(selectedDate);
 
-  const calculatedRRows = useMemo(() => {
-    return calculateAllRRows(tasks, assignees, selectedDate);
+  const monthlyMatrix = useMemo(() => {
+    return computeMonthlySheetMatrix(tasks, assignees, selectedDate);
   }, [tasks, assignees, selectedDate]);
 
-  const calculatedKRRows = useMemo(() => {
-    return calculateAllKRRows(tasks, selectedDate);
-  }, [tasks, selectedDate]);
+  // Non-overlapping weekly Data_R rows for Google Sheet push / TSV / CSV export
+  const rRows: SheetDataRRow[] = useMemo(() => {
+    return calculateAllRRows(tasks, assignees, selectedDate, undefined, { mode: "weekly_nonzero" });
+  }, [tasks, assignees, selectedDate]);
 
-  const rRows: SheetDataRRow[] = calculatedRRows;
-  const krRows: SheetDataKRRow[] = calculatedKRRows;
+  const krRows: SheetDataKRRow[] = useMemo(() => {
+    return calculateAllKRRows(tasks, selectedDate, undefined, assignees);
+  }, [tasks, assignees, selectedDate]);
 
-  // Load saved webhook on mount
   useEffect(() => {
     const saved = localStorage.getItem("cc_google_sheets_webhook_url");
     if (saved) setWebhookUrl(saved);
@@ -105,7 +120,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.setAttribute("download", `CC_Team_${type}_Data_${currentMonth}_${currentWeek}_FY${currentFY}.csv`);
+    link.setAttribute("download", `CC_Team_T18_${type}_Data_${currentMonth}_FY${currentFY}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -118,77 +133,121 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
       const res = await fetch("/api/sheets-sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ 
-          type, 
-          force: true, 
+        body: JSON.stringify({
+          type,
+          force: true,
           updatedBy: "admin_manual_hub",
-          asOfDate: selectedDate.toISOString()
-        })
+          asOfDate: selectedDate.toISOString(),
+        }),
       });
       const data = await res.json();
       if (data.status === "success") {
         setSyncStatus({
           success: true,
-          message: `นำส่งข้อมูลเฉพาะเดือน ${currentMonth} สำเร็จ! (${type === 'R' ? '96 แถว Data_R (R01–R08)' : type === 'KR' ? '3 แถว Data_KR (TR01–TR03)' : 'ทั้ง R01–R08 และ TR01–TR03'}) พร้อมส่งอีเมลแจ้งสมาชิกครบ 12 ท่าน`,
-          syncedAt: new Date().toLocaleTimeString("th-TH")
+          message: `นำส่งข้อมูลเฉพาะเดือน ${currentMonth} (FY${currentFY}) สำเร็จ! ซิงค์ทั้ง Data_R (T18R1–T18R8 แบบรายสัปดาห์ไม่ซ้ำซ้อน) และ Data_KR (T18TR1–T18TR3) โดยผลรวม R ทุกคนตรงกับ TR 100%`,
+          syncedAt: new Date().toLocaleTimeString("th-TH"),
         });
       } else if (data.status === "skipped") {
         setSyncStatus({
           success: true,
           message: data.message || "รอบนี้ได้ถูกนำส่งไปแล้วเรียบร้อย",
-          syncedAt: new Date().toLocaleTimeString("th-TH")
+          syncedAt: new Date().toLocaleTimeString("th-TH"),
         });
       } else {
         setSyncStatus({
           success: false,
           message: data.message || "เกิดข้อผิดพลาดในการนำส่งข้อมูล",
-          syncedAt: new Date().toLocaleTimeString("th-TH")
+          syncedAt: new Date().toLocaleTimeString("th-TH"),
         });
       }
     } catch (err: any) {
       setSyncStatus({
         success: false,
         message: err.message || "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้",
-        syncedAt: new Date().toLocaleTimeString("th-TH")
+        syncedAt: new Date().toLocaleTimeString("th-TH"),
       });
     } finally {
       setIsSyncing(false);
     }
   };
 
-  // Group R rows by member for easy display
-  const memberRSummary = TEAM_MEMBERS.map(member => {
-    const memberRows = rRows.filter(r => r.memberId === member.memberId);
-    const valuesMap: Record<string, number> = {};
-    memberRows.forEach(r => { valuesMap[r.rId] = r.value; });
-    return { member, valuesMap };
-  });
+  const handleBackfillOctToDec = async () => {
+    setIsBackfilling(true);
+    setSyncStatus(null);
+    try {
+      const now = new Date();
+      const fyStartYear = now.getMonth() >= 9 ? now.getFullYear() : now.getFullYear() - 1;
+      const res = await fetch("/api/sheets-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          backfillMonths: [
+            { year: fyStartYear, monthIndex: 9 },  // OCT
+            { year: fyStartYear, monthIndex: 10 }, // NOV
+            { year: fyStartYear, monthIndex: 11 }, // DEC
+          ],
+          force: true,
+          skipEmail: true,
+          updatedBy: "adchanapong@step.cmu.ac.th",
+        }),
+      });
+      const data = await res.json();
+      if (data.status === "success") {
+        setSyncStatus({
+          success: true,
+          message: `ซิงค์ย้อนหลัง ต.ค.–ธ.ค. (OCT, NOV, DEC • FY${currentFY}) สำเร็จ! นำส่ง Data_R ${data.totalRRows} แถว และ Data_KR ${data.totalKRRows} แถว (โอนค่า R ของ STK เข้า CC07 TC ครบถ้วน และผลรวม R = TR ตรง 100%)`,
+          syncedAt: new Date().toLocaleTimeString("th-TH"),
+        });
+      } else {
+        setSyncStatus({
+          success: false,
+          message: data.message || "เกิดข้อผิดพลาดในการซิงค์ย้อนหลัง",
+          syncedAt: new Date().toLocaleTimeString("th-TH"),
+        });
+      }
+    } catch (err: any) {
+      setSyncStatus({
+        success: false,
+        message: err.message || "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้",
+        syncedAt: new Date().toLocaleTimeString("th-TH"),
+      });
+    } finally {
+      setIsBackfilling(false);
+    }
+  };
+
+  // Monthly member summary across W1..W4 for the selected month
+  const memberRSummary = useMemo(() => {
+    return TEAM_MEMBERS.map((member) => ({
+      member,
+      valuesMap: monthlyMatrix.monthlyByMemberR[member.memberId] || {},
+    }));
+  }, [monthlyMatrix]);
 
   return (
     <div className="w-full space-y-6 animate-premium-fade">
-      
       {/* Top Banner & Status */}
       <div className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-2xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-slate-100">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#18181B] text-white">
                 Team T18 • ALL_KR2026_PROD
               </span>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
-                ระบบนำส่งอัตโนมัติเปิดใช้งาน (Active)
+                ระบบนำส่งอัตโนมัติเปิดใช้งาน (T18R1–T18R8 &amp; T18TR1–T18TR3)
               </span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight mt-2">
-              ระบบเชื่อมโยงและนำส่งข้อมูล Google Sheet (R01–R08 &amp; TR01–TR03)
+              ระบบเชื่อมโยงและนำส่งข้อมูล Google Sheet (T18R1–T18R8 &amp; T18TR1–T18TR3)
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-3xl">
-              คำนวณและประมวลผลค่า R01–R08 (รายบุคคล 8 ตัวแปร • 96 แถว) ประจำเดือน ส่งทุกวันศุกร์ 17.00 น. และค่า TR01–TR03 (รายทีม 3 ตัวแปร) ส่งทุกวันสุดท้ายของเดือน 17.00 น. (คำนวณเฉพาะผลงานที่ส่งมอบสำเร็จในเดือนนั้นๆ ตามกฎเหล็กความถูกต้องของข้อมูล)
+              คำนวณเฉพาะผลงานที่ส่งมอบสำเร็จในแต่ละเดือนแบบแยกสัปดาห์ไม่ซ้ำซ้อน (W1–W4) โอนค่า R ของ STK เข้า CC07 (เตนท์ TC) ทั้งหมด และรับประกันผลรวม R ของสมาชิกทั้ง 12 คนเท่ากับค่า TR ของทีม 100% ทุกบาท
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <a
               href="https://docs.google.com/spreadsheets/d/1fjfd7oPCqmfARPjf3XDy1QhcwSbQddMA2C1r0GzxjL0/edit"
               target="_blank"
@@ -199,12 +258,21 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
               <span>เปิด Google Sheet</span>
             </a>
             <button
-              onClick={() => handleTriggerSync(activeTab === "KR" ? "KR" : "R")}
-              disabled={isSyncing}
+              onClick={handleBackfillOctToDec}
+              disabled={isSyncing || isBackfilling}
+              className="px-4 py-2.5 rounded-full border border-emerald-300 bg-emerald-50 text-emerald-900 font-bold text-xs hover:bg-emerald-100 disabled:opacity-50 flex items-center gap-1.5 transition-all cursor-pointer"
+              title="อัพเดทย้อนหลังเดือนตุลาคม–ธันวาคม ทั้ง Data_R และ Data_KR ให้ตรงกัน 100%"
+            >
+              {isBackfilling ? <RefreshCw size={14} className="animate-spin" /> : <History size={14} />}
+              <span>{isBackfilling ? "กำลังซิงค์ ต.ค.–ธ.ค...." : "ซิงค์ย้อนหลัง ต.ค.–ธ.ค."}</span>
+            </button>
+            <button
+              onClick={() => handleTriggerSync("both")}
+              disabled={isSyncing || isBackfilling}
               className="px-5 py-2.5 rounded-full bg-[#18181B] text-white font-bold text-xs hover:bg-slate-800 disabled:opacity-50 flex items-center gap-2 shadow-xs transition-all cursor-pointer"
             >
               {isSyncing ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
-              <span>{isSyncing ? "กำลังนำส่งข้อมูล..." : `ซิงค์เข้าชีต Data_${activeTab === 'KR' ? 'KR' : 'R'} ทันที`}</span>
+              <span>{isSyncing ? "กำลังนำส่งข้อมูล..." : `ซิงค์เดือน ${currentMonth} (R + TR)`}</span>
             </button>
           </div>
         </div>
@@ -214,38 +282,38 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
           <div className="bg-slate-50/80 rounded-2xl p-4 border border-slate-200/80">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-wider">
               <Clock size={14} className="text-amber-600" />
-              <span>รอบนำส่งค่า R01–R08 (รายสัปดาห์)</span>
+              <span>รอบนำส่งค่า T18R1–T18R8 (Data_R)</span>
             </div>
             <div className="text-lg font-black text-slate-900 mt-1">ทุกวันศุกร์ เวลา 17.00 น.</div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              รอบปัจจุบัน: <strong>{currentWeek} {currentMonth} (FY{currentFY})</strong> • {rRows.length} แถว
+              เดือน <strong>{currentMonth} (FY{currentFY})</strong> • {rRows.length} แถวรายสัปดาห์ที่มีผลงาน (ไม่ซ้ำซ้อนข้ามสัปดาห์)
             </p>
           </div>
 
           <div className="bg-slate-50/80 rounded-2xl p-4 border border-slate-200/80">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-wider">
               <Clock size={14} className="text-emerald-600" />
-              <span>รอบนำส่งค่า TR01–TR03 (รายเดือน)</span>
+              <span>รอบนำส่งค่า T18TR1–T18TR3 (Data_KR)</span>
             </div>
             <div className="text-lg font-black text-slate-900 mt-1">ทุกสิ้นเดือน เวลา 17.00 น.</div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              รอบปัจจุบัน: <strong>ประจำเดือน {currentMonth} (FY{currentFY})</strong> • 3 ตัวชี้วัดหลักของทีม
+              รวมผลงานเดือน <strong>{currentMonth}</strong>: <strong>฿{((monthlyMatrix.trTotals.T18TR1 || 0) + (monthlyMatrix.trTotals.T18TR2 || 0) + (monthlyMatrix.trTotals.T18TR3 || 0)).toLocaleString()}</strong> ({monthlyMatrix.completedTaskCount} งานเสร็จ)
             </p>
           </div>
 
           <div className="bg-slate-50/80 rounded-2xl p-4 border border-slate-200/80">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-wider">
               <Mail size={14} className="text-blue-600" />
-              <span>อีเมลแจ้งเตือนบุคลากร</span>
+              <span>ความถูกต้องของรหัส &amp; ยอดรวม</span>
             </div>
-            <div className="text-lg font-black text-slate-900 mt-1">12 สมาชิกในทีม CC</div>
+            <div className="text-lg font-black text-emerald-700 mt-1">SUM(R 12 คน) = TR 100%</div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              ส่งสรุปผลการนำส่ง R01–R08 &amp; TR01–TR03 รายรอบเข้าอีเมลทุกคนอัตโนมัติ
+              CC01–CC12 ตรงชีต Settings_Members (โอน STK ➔ CC07 เตนท์ TC ครบถ้วน)
             </p>
           </div>
         </div>
 
-        {/* Month Selector Bar (Specific Month Filter) */}
+        {/* Month Selector Bar */}
         <div className="mt-6 pt-5 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50/50 p-4 rounded-2xl border border-slate-200/60">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-slate-900 flex items-center justify-center text-white shrink-0 shadow-2xs">
@@ -255,11 +323,11 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
               <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
                 <span>เลือกเดือนที่ต้องการดู / นำส่ง Google Sheet (เฉพาะเดือนที่เลือกเท่านั้น)</span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
-                  ไม่ใช่ข้อมูลรวมสะสม
+                  ไม่สะสมข้ามเดือน &amp; ไม่เบิ้ลรายสัปดาห์
                 </span>
               </div>
               <div className="text-[11px] text-slate-500">
-                ระบบจะคำนวณเฉพาะผลงานที่ส่งมอบและแล้วเสร็จจริงภายในเดือนนี้เท่านั้น
+                คำนวณเฉพาะงานที่ส่งมอบสำเร็จในเดือน {currentMonth} ({monthlyMatrix.completedTaskCount} งาน) แบ่งตามสัปดาห์ W1–W4 แบบไม่ซ้ำซ้อน
               </div>
             </div>
           </div>
@@ -279,14 +347,19 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
           </div>
         </div>
 
-        {/* Sync notification banner */}
         {syncStatus && (
-          <div className={`mt-5 p-4 rounded-2xl flex items-center gap-3 text-xs font-semibold ${
-            syncStatus.success 
-              ? "bg-emerald-50 text-emerald-900 border border-emerald-200" 
-              : "bg-rose-50 text-rose-900 border border-rose-200"
-          }`}>
-            {syncStatus.success ? <CheckCircle2 size={18} className="text-emerald-600 shrink-0" /> : <AlertCircle size={18} className="text-rose-600 shrink-0" />}
+          <div
+            className={`mt-5 p-4 rounded-2xl flex items-center gap-3 text-xs font-semibold ${
+              syncStatus.success
+                ? "bg-emerald-50 text-emerald-900 border border-emerald-200"
+                : "bg-rose-50 text-rose-900 border border-rose-200"
+            }`}
+          >
+            {syncStatus.success ? (
+              <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle size={18} className="text-rose-600 shrink-0" />
+            )}
             <div>
               <div>{syncStatus.message}</div>
               <div className="text-[10px] text-slate-500 font-normal mt-0.5">บันทึกเวลา: {syncStatus.syncedAt}</div>
@@ -307,7 +380,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             }`}
           >
             <UserCheck size={14} />
-            <span>1. ค่า R01–R08 รายบุคคล (Data_R • {rRows.length} รายการ)</span>
+            <span>1. ค่า T18R1–T18R8 รายบุคคล (Data_R • {rRows.length} แถวสัปดาห์)</span>
           </button>
 
           <button
@@ -319,7 +392,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             }`}
           >
             <Users size={14} />
-            <span>2. ค่า TR01–TR03 รายทีม (Data_KR • {krRows.length} ตัวชี้วัด)</span>
+            <span>2. ค่า T18TR1–T18TR3 รายทีม (Data_KR • {krRows.length} ตัวชี้วัด)</span>
           </button>
 
           <button
@@ -357,7 +430,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
       </div>
 
       {/* ===================================================================== */}
-      {/* TAB 1: R01–R08 METRICS TABLE                                          */}
+      {/* TAB 1: T18R1–T18R8 METRICS TABLE                                      */}
       {/* ===================================================================== */}
       {activeTab === "R" && (
         <div className="space-y-4">
@@ -365,32 +438,31 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-black text-slate-900">
-                  ตารางสรุปผลงานประจำเดือนรายบุคคล (T18R01 – T18R08 • หน่วย: บาท)
+                  ตารางสรุปผลงานประจำเดือนรายบุคคล (T18R1 – T18R8 • หน่วย: บาท)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  รอบประจำเดือน: {currentMonth} FY{currentFY} (สัปดาห์ {currentWeek}) • ข้อมูลเฉพาะงานที่ส่งมอบสำเร็จในเดือน {currentMonth}
+                  รอบประจำเดือน: {currentMonth} FY{currentFY} • รวมผลงานทุกสัปดาห์ (W1–W4) ในเดือน {currentMonth} ({monthlyMatrix.completedTaskCount} งานเสร็จ • โอนค่า R ของ STK เข้า CC07 เตนท์ TC แล้ว)
                 </p>
               </div>
               <div className="text-xs text-slate-500">
-                พร้อมนำส่งเข้าชีต: <strong className="text-slate-800">Data_R</strong>
+                พร้อมนำส่งเข้าชีต: <strong className="text-slate-800">Data_R ({rRows.length} แถว)</strong>
               </div>
             </div>
 
-            {/* Responsive Table */}
             <div className="overflow-x-auto mt-4 -mx-6 px-6">
               <table className="w-full text-xs text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-900 text-white font-bold text-[11px] uppercase tracking-wider">
                     <th className="py-3 px-3 rounded-l-xl">รหัส</th>
                     <th className="py-3 px-3">ชื่อบุคลากร</th>
-                    <th className="py-3 px-2 text-right" title="T18R01: รายได้ภาคเอกชน">R01 (รายได้เอกชน)</th>
-                    <th className="py-3 px-2 text-right" title="T18R02: รายได้ภาครัฐ">R02 (รายได้รัฐ)</th>
-                    <th className="py-3 px-2 text-right" title="T18R03: รายได้ มช.">R03 (รายได้ มช.)</th>
-                    <th className="py-3 px-2 text-right" title="T18R04: ลดรายจ่าย STeP">R04 (ลดจ่าย STeP)</th>
-                    <th className="py-3 px-2 text-right" title="T18R05: ลดรายจ่าย CMU/RSP">R05 (ลดจ่าย CMU/RSP)</th>
-                    <th className="py-3 px-2 text-right" title="T18R06: กำไรภาคเอกชน">R06 (กำไรเอกชน)</th>
-                    <th className="py-3 px-2 text-right" title="T18R07: กำไรภาครัฐ">R07 (กำไรรัฐ)</th>
-                    <th className="py-3 px-3 text-right rounded-r-xl" title="T18R08: กำไร มช.">R08 (กำไร มช.)</th>
+                    <th className="py-3 px-2 text-right" title="T18R1: รายได้ภาคเอกชน">T18R1 (รายได้เอกชน)</th>
+                    <th className="py-3 px-2 text-right" title="T18R2: รายได้ภาครัฐ">T18R2 (รายได้รัฐ)</th>
+                    <th className="py-3 px-2 text-right" title="T18R3: รายได้ มช.">T18R3 (รายได้ มช.)</th>
+                    <th className="py-3 px-2 text-right" title="T18R4: ลดรายจ่าย STeP">T18R4 (ลดจ่าย STeP)</th>
+                    <th className="py-3 px-2 text-right" title="T18R5: ลดรายจ่าย CMU/RSP">T18R5 (ลดจ่าย CMU/RSP)</th>
+                    <th className="py-3 px-2 text-right" title="T18R6: กำไรภาคเอกชน">T18R6 (กำไรเอกชน)</th>
+                    <th className="py-3 px-2 text-right" title="T18R7: กำไรภาครัฐ">T18R7 (กำไรรัฐ)</th>
+                    <th className="py-3 px-3 text-right rounded-r-xl" title="T18R8: กำไร มช.">T18R8 (กำไร มช.)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-medium">
@@ -398,26 +470,47 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                     <tr key={member.memberId} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-3 px-3 font-bold font-mono text-slate-900">{member.memberId}</td>
                       <td className="py-3 px-3 font-semibold text-slate-800">
-                        {member.displayName}
+                        <div className="flex items-center gap-1.5">
+                          <span>{member.displayName}</span>
+                          {member.memberId === "CC07" && (
+                            <span className="px-1.5 py-0.5 rounded-md text-[9px] font-bold bg-amber-100 text-amber-800">
+                              รวมโอนจาก STK
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[10px] text-slate-400 font-normal">{member.email}</div>
                       </td>
-                      <td className="py-3 px-2 text-right font-mono font-bold text-emerald-700">฿{(valuesMap["T18R01"] || 0).toLocaleString()}</td>
-                      <td className="py-3 px-2 text-right font-mono font-bold text-emerald-700">฿{(valuesMap["T18R02"] || 0).toLocaleString()}</td>
-                      <td className="py-3 px-2 text-right font-mono font-bold text-emerald-700">฿{(valuesMap["T18R03"] || 0).toLocaleString()}</td>
-                      <td className="py-3 px-2 text-right font-mono font-bold text-blue-700">฿{(valuesMap["T18R04"] || 0).toLocaleString()}</td>
-                      <td className="py-3 px-2 text-right font-mono font-bold text-indigo-700">฿{(valuesMap["T18R05"] || 0).toLocaleString()}</td>
-                      <td className="py-3 px-2 text-right font-mono font-bold text-amber-700">฿{(valuesMap["T18R06"] || 0).toLocaleString()}</td>
-                      <td className="py-3 px-2 text-right font-mono font-bold text-amber-700">฿{(valuesMap["T18R07"] || 0).toLocaleString()}</td>
-                      <td className="py-3 px-3 text-right font-mono font-bold text-amber-700">฿{(valuesMap["T18R08"] || 0).toLocaleString()}</td>
+                      <td className="py-3 px-2 text-right font-mono font-bold text-emerald-700">฿{(valuesMap["T18R1"] || 0).toLocaleString()}</td>
+                      <td className="py-3 px-2 text-right font-mono font-bold text-emerald-700">฿{(valuesMap["T18R2"] || 0).toLocaleString()}</td>
+                      <td className="py-3 px-2 text-right font-mono font-bold text-emerald-700">฿{(valuesMap["T18R3"] || 0).toLocaleString()}</td>
+                      <td className="py-3 px-2 text-right font-mono font-bold text-blue-700">฿{(valuesMap["T18R4"] || 0).toLocaleString()}</td>
+                      <td className="py-3 px-2 text-right font-mono font-bold text-indigo-700">฿{(valuesMap["T18R5"] || 0).toLocaleString()}</td>
+                      <td className="py-3 px-2 text-right font-mono font-bold text-amber-700">฿{(valuesMap["T18R6"] || 0).toLocaleString()}</td>
+                      <td className="py-3 px-2 text-right font-mono font-bold text-amber-700">฿{(valuesMap["T18R7"] || 0).toLocaleString()}</td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-amber-700">฿{(valuesMap["T18R8"] || 0).toLocaleString()}</td>
                     </tr>
                   ))}
                 </tbody>
+                <tfoot>
+                  <tr className="bg-slate-900 text-white font-black text-xs">
+                    <td className="py-3 px-3 rounded-l-xl font-mono">SUM</td>
+                    <td className="py-3 px-3">รวมทั้งทีม (= ค่า T18TR1–T18TR3 100%)</td>
+                    <td className="py-3 px-2 text-right font-mono text-emerald-300">฿{(monthlyMatrix.rTotals["T18R1"] || 0).toLocaleString()}</td>
+                    <td className="py-3 px-2 text-right font-mono text-emerald-300">฿{(monthlyMatrix.rTotals["T18R2"] || 0).toLocaleString()}</td>
+                    <td className="py-3 px-2 text-right font-mono text-emerald-300">฿{(monthlyMatrix.rTotals["T18R3"] || 0).toLocaleString()}</td>
+                    <td className="py-3 px-2 text-right font-mono text-sky-300">฿{(monthlyMatrix.rTotals["T18R4"] || 0).toLocaleString()}</td>
+                    <td className="py-3 px-2 text-right font-mono text-indigo-300">฿{(monthlyMatrix.rTotals["T18R5"] || 0).toLocaleString()}</td>
+                    <td className="py-3 px-2 text-right font-mono text-amber-300">฿{(monthlyMatrix.rTotals["T18R6"] || 0).toLocaleString()}</td>
+                    <td className="py-3 px-2 text-right font-mono text-amber-300">฿{(monthlyMatrix.rTotals["T18R7"] || 0).toLocaleString()}</td>
+                    <td className="py-3 px-3 text-right font-mono text-amber-300 rounded-r-xl">฿{(monthlyMatrix.rTotals["T18R8"] || 0).toLocaleString()}</td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
 
             {/* R Legend */}
             <div className="mt-6 pt-5 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-4 gap-3 text-[11px] text-slate-500">
-              {R_DEFINITIONS.map(rDef => (
+              {R_DEFINITIONS.map((rDef) => (
                 <div key={rDef.rId} className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
                   <div className="font-bold text-slate-800">{rDef.rId}: {rDef.name}</div>
                   <div className="text-[10px] text-slate-400 mt-0.5">เป้าหมายทั้งปี: ฿{rDef.target.toLocaleString()} {rDef.unit}</div>
@@ -429,7 +522,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 2: TR01–TR03 METRICS TABLE                                        */}
+      {/* TAB 2: T18TR1–T18TR3 METRICS TABLE                                    */}
       {/* ===================================================================== */}
       {activeTab === "KR" && (
         <div className="space-y-4">
@@ -437,10 +530,10 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-black text-slate-900">
-                  ตารางตัวชี้วัดความสำเร็จหลักของทีม (T18TR01 – T18TR03)
+                  ตารางตัวชี้วัดความสำเร็จหลักของทีม (T18TR1 – T18TR3)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  รอบประจำเดือน: {currentMonth} FY{currentFY} • ข้อมูลเฉพาะเดือน {currentMonth} เท่านั้น (ไม่คิดรวมสะสม)
+                  รอบประจำเดือน: {currentMonth} FY{currentFY} • ข้อมูลเฉพาะเดือน {currentMonth} เท่านั้น (ตรงกับผลรวม R ทุกคน 100%)
                 </p>
               </div>
               <div className="text-xs text-slate-500">
@@ -448,11 +541,11 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6">
-              {krRows.map(r => {
-                const def = KR_DEFINITIONS.find(k => k.krId === r.krId);
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-6">
+              {krRows.map((r) => {
+                const def = KR_DEFINITIONS.find((k) => k.krId === r.krId);
                 const isMoney = def?.unit === "บาท";
-                const percent = def && def.target > 0 ? Math.min(100, Math.round((r.value / def.target) * 100)) : 0;
+                const percent = def && def.target > 0 ? Math.min(100, Math.round((r.value / def.target) * 1000) / 10) : 0;
 
                 return (
                   <div key={r.krId} className="bg-slate-50 border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-3">
@@ -461,7 +554,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                         {r.krId}
                       </span>
                       <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
-                        บรรลุ {percent}%
+                        สัดส่วนเดือนนี้ {percent}%
                       </span>
                     </div>
 
@@ -485,7 +578,6 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                       </div>
                     </div>
 
-                    {/* Progress Bar */}
                     <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden mt-1">
                       <div style={{ width: `${percent}%` }} className="bg-emerald-500 h-full rounded-full transition-all" />
                     </div>
@@ -502,7 +594,6 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
       {/* ===================================================================== */}
       {activeTab === "guide" && (
         <div className="space-y-6">
-          {/* Webhook Settings Card */}
           <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-2xs space-y-4">
             <h3 className="text-base font-black text-slate-900">
               ตั้งค่า Google Apps Script Webhook URL
@@ -529,7 +620,6 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             </div>
           </div>
 
-          {/* Script Copy Card */}
           <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-2xs space-y-4">
             <div className="flex items-center justify-between">
               <div>
@@ -558,7 +648,6 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
           </div>
         </div>
       )}
-
     </div>
   );
 }

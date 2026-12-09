@@ -1,14 +1,14 @@
 "use client";
 
-import { useEffect, useRef } from 'react';
-import { getFiscalYear, getMonthCode, getWeekCode } from '@/utils/googleSheetsSync';
+import { useEffect, useRef } from "react";
+import { getFiscalYear, getMonthCode, getWeekCode, toBangkokDate } from "@/utils/googleSheetsSync";
 
 /**
- * Background Auto-Sync Worker for Google Sheets (R & KR)
+ * Background Auto-Sync Worker for Google Sheets (T18R1–T18R8 & T18TR1–T18TR3)
  * - Runs in dashboard layout
- * - Checks time every 60s
- * - Triggers Friday 17:00 (R Data) -> Auto Push + Email to 12 members
- * - Triggers Month-End 17:00 (KR Data) -> Auto Push + Email to 12 members
+ * - Checks Bangkok time every 60s
+ * - Triggers Friday 17:00 (Data_R non-overlapping W1..W4 + silent Data_KR co-upsert)
+ * - Triggers Month-End 17:00 (Data_KR + Data_R final monthly reconciliation)
  */
 export default function GoogleSheetsAutoSyncWorker() {
   const isSyncingRef = useRef(false);
@@ -18,37 +18,35 @@ export default function GoogleSheetsAutoSyncWorker() {
       if (isSyncingRef.current) return;
 
       const now = new Date();
-      const dayOfWeek = now.getDay(); // 5 = Friday
-      const hour = now.getHours();    // 17 = 17:00
+      const nowBkk = toBangkokDate(now);
+      const dayOfWeek = nowBkk.getDay(); // 5 = Friday
+      const hour = nowBkk.getHours(); // 17 = 17:00 Bangkok
       const weekCode = getWeekCode(now);
       const monthCode = getMonthCode(now);
       const fy = getFiscalYear(now);
 
-      // Check if tomorrow is next month
-      const tomorrow = new Date(now);
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const isLastDayOfMonth = tomorrow.getMonth() !== now.getMonth();
+      const tomorrowBkk = new Date(nowBkk);
+      tomorrowBkk.setDate(tomorrowBkk.getDate() + 1);
+      const isLastDayOfMonth = tomorrowBkk.getMonth() !== nowBkk.getMonth();
 
-      // 1. Weekly Friday >= 17:00 for R
+      // 1. Weekly Friday >= 17:00 for Data_R (also silently co-upserts Data_KR on server)
       if (dayOfWeek === 5 && hour >= 17) {
-        const syncKeyR = `cc_auto_sync_r_${fy}_${monthCode}_${weekCode}`;
+        const syncKeyR = `cc_auto_sync_r_v2_${fy}_${monthCode}_${weekCode}`;
         const inflightKeyR = `${syncKeyR}_inflight`;
         const alreadySyncedR = localStorage.getItem(syncKeyR);
 
         if (!alreadySyncedR && !sessionStorage.getItem(inflightKeyR)) {
-          sessionStorage.setItem(inflightKeyR, 'true');
+          sessionStorage.setItem(inflightKeyR, "true");
           isSyncingRef.current = true;
           try {
-            console.log(`[AUTO-SYNC] Triggering Friday 17:00 R-sync for ${weekCode} ${monthCode} ${fy}...`);
-            const res = await fetch('/api/sheets-sync', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ type: 'R', force: false, updatedBy: 'auto_sync_worker' })
+            const res = await fetch("/api/sheets-sync", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ type: "R", force: false, updatedBy: "auto_sync_worker" }),
             });
             const data = await res.json();
-            if (data.status === 'success' || data.status === 'skipped') {
+            if (data.status === "success" || data.status === "skipped") {
               localStorage.setItem(syncKeyR, JSON.stringify({ syncedAt: new Date().toISOString(), result: data }));
-              console.log(`[AUTO-SYNC] R-sync finished with status: ${data.status}`, data);
             }
           } catch (e) {
             console.error(`[AUTO-SYNC] R-sync failed:`, e);
@@ -59,26 +57,24 @@ export default function GoogleSheetsAutoSyncWorker() {
         }
       }
 
-      // 2. Monthly Last Day >= 17:00 for KR
+      // 2. Monthly Last Day >= 17:00 for Data_KR
       if (isLastDayOfMonth && hour >= 17) {
-        const syncKeyKR = `cc_auto_sync_kr_${fy}_${monthCode}`;
+        const syncKeyKR = `cc_auto_sync_kr_v2_${fy}_${monthCode}`;
         const inflightKeyKR = `${syncKeyKR}_inflight`;
         const alreadySyncedKR = localStorage.getItem(syncKeyKR);
 
         if (!alreadySyncedKR && !sessionStorage.getItem(inflightKeyKR)) {
-          sessionStorage.setItem(inflightKeyKR, 'true');
+          sessionStorage.setItem(inflightKeyKR, "true");
           isSyncingRef.current = true;
           try {
-            console.log(`[AUTO-SYNC] Triggering Month-end 17:00 KR-sync for ${monthCode} ${fy}...`);
-            const res = await fetch('/api/sheets-sync', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ type: 'KR', force: false, updatedBy: 'auto_sync_worker' })
+            const res = await fetch("/api/sheets-sync", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ type: "KR", force: false, updatedBy: "auto_sync_worker" }),
             });
             const data = await res.json();
-            if (data.status === 'success' || data.status === 'skipped') {
+            if (data.status === "success" || data.status === "skipped") {
               localStorage.setItem(syncKeyKR, JSON.stringify({ syncedAt: new Date().toISOString(), result: data }));
-              console.log(`[AUTO-SYNC] KR-sync finished with status: ${data.status}`, data);
             }
           } catch (e) {
             console.error(`[AUTO-SYNC] KR-sync failed:`, e);
@@ -90,13 +86,10 @@ export default function GoogleSheetsAutoSyncWorker() {
       }
     }
 
-    // Run check on mount
     checkAndTriggerSync();
-
-    // Check every 60 seconds
     const interval = setInterval(checkAndTriggerSync, 60000);
     return () => clearInterval(interval);
   }, []);
 
-  return null; // Silent background worker
+  return null;
 }

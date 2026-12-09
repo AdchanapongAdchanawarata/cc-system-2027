@@ -1,5 +1,5 @@
 // CC System Service Worker - Fresh Network First & Legacy Cache Cleaner
-const CACHE_NAME = 'cc-system-v9-rsp-unassigned-sync-20261208';
+const CACHE_NAME = 'cc-system-v10-survey-title-20261209';
 const STATIC_ASSETS = [
   '/favicon.ico',
   '/manifest.webmanifest',

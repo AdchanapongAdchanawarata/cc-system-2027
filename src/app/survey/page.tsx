@@ -523,7 +523,7 @@ function SurveyContent() {
           </div>
           <div className="flex flex-col text-center md:text-left">
             <h1 className="text-2xl md:text-3xl lg:text-[34px] font-black tracking-tight leading-tight text-zinc-900">
-              แบบสำรวจความต้องการและความคาดหวังของผู้มีส่วนได้ส่วนเสียต่อทีม CC
+              แบบประเมินความพึงพอใจและสำรวจความต้องการ ความคาดหวังของผู้มีส่วนได้ส่วนเสียต่อทีม CC
             </h1>
             <p className="text-sm md:text-base text-zinc-600 font-semibold mt-1.5 flex items-center justify-center md:justify-start gap-1.5 flex-wrap">
               <span className="text-rose-600 font-bold">ทีมสร้างสรรค์และการสื่อสาร (Creative and Communication: CC)</span>

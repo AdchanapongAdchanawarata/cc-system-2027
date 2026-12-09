@@ -367,6 +367,42 @@ export function getEndOfMonthTimestamp(yearCE: number, monthIndex: number, capAt
   return `${monthIndex + 1}/${lastDay}/${yearCE}`;
 }
 
+export function getWeekEndTimestamp(yearCE: number, monthIndex: number, week: SheetWeekCode, capAtNow: boolean = true): string {
+  const lastDayOfMonth = new Date(yearCE, monthIndex + 1, 0).getDate();
+  const nominalEndDay =
+    week === "W1" ? 7 : week === "W2" ? 14 : week === "W3" ? 21 : lastDayOfMonth;
+  const nowBkk = toBangkokDate(new Date());
+  if (capAtNow && nowBkk.getFullYear() === yearCE && nowBkk.getMonth() === monthIndex) {
+    const day = Math.min(nominalEndDay, nowBkk.getDate());
+    return `${monthIndex + 1}/${day}/${yearCE}`;
+  }
+  return `${monthIndex + 1}/${Math.min(nominalEndDay, lastDayOfMonth)}/${yearCE}`;
+}
+
+export function getElapsedSheetWeeksForMonth(
+  yearCE: number,
+  monthIndex: number,
+  maxCompletedTaskWeekNum: number = 0
+): SheetWeekCode[] {
+  const nowBkk = toBangkokDate(new Date());
+  const nowYear = nowBkk.getFullYear();
+  const nowMonth = nowBkk.getMonth();
+
+  if (yearCE < nowYear || (yearCE === nowYear && monthIndex < nowMonth)) {
+    return ["W1", "W2", "W3", "W4"];
+  }
+  if (yearCE === nowYear && monthIndex === nowMonth) {
+    const nowWeekNum = Math.max(1, Math.min(4, Math.ceil(nowBkk.getDate() / 7)));
+    const limitWeek = Math.max(nowWeekNum, Math.min(4, maxCompletedTaskWeekNum));
+    return VALID_SHEET_WEEKS.slice(0, limitWeek);
+  }
+  // Future month
+  if (maxCompletedTaskWeekNum > 0) {
+    return VALID_SHEET_WEEKS.slice(0, Math.min(4, maxCompletedTaskWeekNum));
+  }
+  return [];
+}
+
 // -------------------------------------------------------------
 // Task Completion Date & Member Resolution Helpers
 // -------------------------------------------------------------
@@ -495,9 +531,12 @@ function filterValidCompletedTasksForMonth(tasks: any[], asOfDate: Date): any[] 
 }
 
 export interface MonthlyComputedMatrix {
+  yearCE: number;
+  monthIndex: number;
   month: string;
   fy: number;
   timestamp: string;
+  elapsedWeeks: SheetWeekCode[];
   completedTaskCount: number;
   /** week -> memberId -> rId -> Baht */
   weeklyByMemberR: Record<SheetWeekCode, Record<string, Record<string, number>>>;
@@ -521,9 +560,11 @@ export function computeMonthlySheetMatrix(
   asOfDate: Date = new Date()
 ): MonthlyComputedMatrix {
   const bkk = toBangkokDate(asOfDate);
+  const yearCE = bkk.getFullYear();
+  const monthIndex = bkk.getMonth();
   const month = getMonthCode(asOfDate);
   const fy = getFiscalYear(asOfDate);
-  const timestamp = getEndOfMonthTimestamp(bkk.getFullYear(), bkk.getMonth(), true);
+  const timestamp = getEndOfMonthTimestamp(yearCE, monthIndex, true);
 
   const weeklyByMemberR: Record<SheetWeekCode, Record<string, Record<string, number>>> = {
     W1: {},
@@ -552,9 +593,12 @@ export function computeMonthlySheetMatrix(
   }
 
   const completedTasks = filterValidCompletedTasksForMonth(tasks, asOfDate);
+  let maxCompletedTaskWeekNum = 0;
 
   for (const task of completedTasks) {
     const week = getTaskSheetWeekCode(task);
+    const weekNum = Number(week.slice(1)) || 1;
+    if (weekNum > maxCompletedTaskWeekNum) maxCompletedTaskWeekNum = weekNum;
     const breakdown = computeTaskGoalBreakdown(task);
     if (breakdown.bucket !== "completed") continue;
 
@@ -593,10 +637,15 @@ export function computeMonthlySheetMatrix(
     T18TR3: (rTotals.T18R6 || 0) + (rTotals.T18R7 || 0) + (rTotals.T18R8 || 0),
   };
 
+  const elapsedWeeks = getElapsedSheetWeeksForMonth(yearCE, monthIndex, maxCompletedTaskWeekNum);
+
   return {
+    yearCE,
+    monthIndex,
     month,
     fy,
     timestamp,
+    elapsedWeeks,
     completedTaskCount: completedTasks.length,
     weeklyByMemberR,
     monthlyByMemberR,
@@ -607,17 +656,15 @@ export function computeMonthlySheetMatrix(
 
 export interface CalculateRRowsOptions {
   /**
-   * - "weekly_nonzero" (default for Data_R sheet sync & TSV/CSV):
-   *   Emits strictly non-overlapping W1..W4 rows where value > 0, PLUS value=0 resets
-   *   for any existingSheetKeys passed in so stale non-zero cells in Google Sheets are zeroed out.
-   * - "monthly_summary" (96 rows = 12 members × 8 Rs aggregated across the entire month):
-   *   Useful for UI summary display where each member has 1 combined row for the selected month.
+   * - "weekly_all_with_zeros" (default for Data_R sheet sync & TSV/CSV):
+   *   Emits all 96 rows (12 members × 8 Rs) for every elapsed week (W1..W4) of the target month,
+   *   explicitly recording value = 0 when a member has no progress in that week so consecutive 0 weeks are tracked clearly.
+   * - "weekly_nonzero":
+   *   Emits only value > 0 rows (plus resets for existingSheetKeys).
+   * - "monthly_summary":
+   *   96 rows = 12 members × 8 Rs aggregated across the entire month.
    */
-  mode?: "weekly_nonzero" | "monthly_summary";
-  /**
-   * Existing Data_R composite keys ("MONTH_WEEK_T18_MEMBERID_RID") currently in Google Sheets
-   * that should be explicitly zeroed out if their recalculated value is 0.
-   */
+  mode?: "weekly_all_with_zeros" | "weekly_nonzero" | "monthly_summary";
   existingSheetKeys?: Set<string>;
 }
 
@@ -632,7 +679,7 @@ export function calculateAllRRows(
   updatedBy: string = "adchanapong@step.cmu.ac.th",
   options: CalculateRRowsOptions = {}
 ): SheetDataRRow[] {
-  const mode = options.mode || "weekly_nonzero";
+  const mode = options.mode || "weekly_all_with_zeros";
   const existingKeys = options.existingSheetKeys;
   const matrix = computeMonthlySheetMatrix(tasks, assignees, asOfDate);
   const rows: SheetDataRRow[] = [];
@@ -657,24 +704,75 @@ export function calculateAllRRows(
     return rows;
   }
 
-  // Default: "weekly_nonzero" — strictly non-overlapping W1..W4 rows
-  for (const week of VALID_SHEET_WEEKS) {
+  if (mode === "weekly_nonzero") {
+    for (const week of VALID_SHEET_WEEKS) {
+      const weekTs = getWeekEndTimestamp(matrix.yearCE, matrix.monthIndex, week, true);
+      for (const member of TEAM_MEMBERS) {
+        for (const rDef of R_DEFINITIONS) {
+          const val = matrix.weeklyByMemberR[week]?.[member.memberId]?.[rDef.rId] ?? 0;
+          const compositeKey = `${matrix.month}_${week}_${TEAM_ID}_${member.memberId}_${rDef.rId}`;
+          if (val > 0 || (existingKeys && existingKeys.has(compositeKey))) {
+            rows.push({
+              month: matrix.month,
+              week,
+              teamId: TEAM_ID,
+              memberId: member.memberId,
+              rId: rDef.rId,
+              value: val,
+              timestamp: weekTs,
+              updatedBy: member.email || updatedBy,
+              fy: matrix.fy,
+            });
+          }
+        }
+      }
+    }
+    return rows;
+  }
+
+  // Default: "weekly_all_with_zeros" — 96 rows (12 members × 8 Rs, including 0s) per elapsed week
+  for (const week of matrix.elapsedWeeks) {
+    const weekTs = getWeekEndTimestamp(matrix.yearCE, matrix.monthIndex, week, true);
     for (const member of TEAM_MEMBERS) {
       for (const rDef of R_DEFINITIONS) {
         const val = matrix.weeklyByMemberR[week]?.[member.memberId]?.[rDef.rId] ?? 0;
-        const compositeKey = `${matrix.month}_${week}_${TEAM_ID}_${member.memberId}_${rDef.rId}`;
-        if (val > 0 || (existingKeys && existingKeys.has(compositeKey))) {
-          rows.push({
-            month: matrix.month,
-            week,
-            teamId: TEAM_ID,
-            memberId: member.memberId,
-            rId: rDef.rId,
-            value: val,
-            timestamp: matrix.timestamp,
-            updatedBy: member.email || updatedBy,
-            fy: matrix.fy,
-          });
+        rows.push({
+          month: matrix.month,
+          week,
+          teamId: TEAM_ID,
+          memberId: member.memberId,
+          rId: rDef.rId,
+          value: val,
+          timestamp: weekTs,
+          updatedBy: member.email || updatedBy,
+          fy: matrix.fy,
+        });
+      }
+    }
+  }
+
+  // If any future week in this month somehow previously had a non-zero row in the sheet that is now 0, zero it out
+  if (existingKeys && existingKeys.size > 0) {
+    const elapsedSet = new Set(matrix.elapsedWeeks);
+    for (const week of VALID_SHEET_WEEKS) {
+      if (elapsedSet.has(week)) continue;
+      const weekTs = getWeekEndTimestamp(matrix.yearCE, matrix.monthIndex, week, true);
+      for (const member of TEAM_MEMBERS) {
+        for (const rDef of R_DEFINITIONS) {
+          const compositeKey = `${matrix.month}_${week}_${TEAM_ID}_${member.memberId}_${rDef.rId}`;
+          if (existingKeys.has(compositeKey)) {
+            rows.push({
+              month: matrix.month,
+              week,
+              teamId: TEAM_ID,
+              memberId: member.memberId,
+              rId: rDef.rId,
+              value: 0,
+              timestamp: weekTs,
+              updatedBy: member.email || updatedBy,
+              fy: matrix.fy,
+            });
+          }
         }
       }
     }

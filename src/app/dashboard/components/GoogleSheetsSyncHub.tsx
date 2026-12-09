@@ -84,9 +84,9 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
     return computeMonthlySheetMatrix(tasks, assignees, selectedDate);
   }, [tasks, assignees, selectedDate]);
 
-  // Non-overlapping weekly Data_R rows for Google Sheet push / TSV / CSV export
+  // Non-overlapping weekly Data_R rows (including 0s for all elapsed weeks) for Google Sheet push / TSV / CSV export
   const rRows: SheetDataRRow[] = useMemo(() => {
-    return calculateAllRRows(tasks, assignees, selectedDate, undefined, { mode: "weekly_nonzero" });
+    return calculateAllRRows(tasks, assignees, selectedDate, undefined, { mode: "weekly_all_with_zeros" });
   }, [tasks, assignees, selectedDate]);
 
   const krRows: SheetDataKRRow[] = useMemo(() => {
@@ -286,7 +286,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             </div>
             <div className="text-lg font-black text-slate-900 mt-1">ทุกวันศุกร์ เวลา 17.00 น.</div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              เดือน <strong>{currentMonth} (FY{currentFY})</strong> • {rRows.length} แถวรายสัปดาห์ที่มีผลงาน (ไม่ซ้ำซ้อนข้ามสัปดาห์)
+              เดือน <strong>{currentMonth} (FY{currentFY})</strong> • {rRows.length} แถวรายสัปดาห์ (รวมค่า 0 ครบ 96 แถว/สัปดาห์ ไม่เบิ้ลยอด)
             </p>
           </div>
 

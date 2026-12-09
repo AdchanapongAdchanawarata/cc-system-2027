@@ -107,16 +107,18 @@ function parseCsvLine(line: string): string[] {
 
 async function fetchExistingT18SheetRKeys(targetMonths?: Set<string>): Promise<{
   canonicalKeys: Set<string>;
+  existingValueMap: Map<string, number>;
   legacyNonZeroRows: SheetDataRRow[];
 }> {
   const canonicalKeys = new Set<string>();
+  const existingValueMap = new Map<string, number>();
   const legacyNonZeroRows: SheetDataRRow[] = [];
   const validCanonicalRIds = new Set(R_DEFINITIONS.map((r) => r.rId));
 
   try {
     const csvUrl = `https://docs.google.com/spreadsheets/d/${GOOGLE_SHEET_ID}/export?format=csv&gid=${DATA_R_GID}`;
     const res = await fetch(csvUrl, { cache: "no-store", redirect: "follow" });
-    if (!res.ok) return { canonicalKeys, legacyNonZeroRows };
+    if (!res.ok) return { canonicalKeys, existingValueMap, legacyNonZeroRows };
     const text = await res.text();
     const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
     for (const line of lines) {
@@ -127,18 +129,22 @@ async function fetchExistingT18SheetRKeys(targetMonths?: Set<string>): Promise<{
       const teamId = String(cols[2] || "").trim();
       const memberId = String(cols[3] || "").trim();
       const rId = String(cols[4] || "").trim();
-      const val = Number(cols[5]) || 0;
+      const rawVal = String(cols[5] ?? "").trim();
+      const val = rawVal === "" ? NaN : Number(rawVal);
       const fy = Number(cols[8]) || 2570;
 
       if (teamId !== TEAM_ID) continue;
       if (targetMonths && !targetMonths.has(month)) continue;
 
+      const compositeKey = `${month}_${week}_${TEAM_ID}_${memberId}_${rId}`;
       if (validCanonicalRIds.has(rId)) {
-        if (val !== 0) {
-          canonicalKeys.add(`${month}_${week}_${TEAM_ID}_${memberId}_${rId}`);
+        if (!Number.isNaN(val)) {
+          existingValueMap.set(compositeKey, val);
         }
-      } else if (val !== 0) {
-        // Zero out any legacy R code (e.g. T18R01..T18R08 or STK row) if present so sheet sum never inflates
+        if (val && val !== 0) {
+          canonicalKeys.add(compositeKey);
+        }
+      } else if (val && val !== 0) {
         legacyNonZeroRows.push({
           month,
           week,
@@ -156,7 +162,15 @@ async function fetchExistingT18SheetRKeys(targetMonths?: Set<string>): Promise<{
     console.warn("[SHEETS SYNC] Could not inspect live Data_R CSV for zero-reset:", err);
   }
 
-  return { canonicalKeys, legacyNonZeroRows };
+  return { canonicalKeys, existingValueMap, legacyNonZeroRows };
+}
+
+function filterMissingOrChangedRRows(rows: SheetDataRRow[], existingValueMap: Map<string, number>): SheetDataRRow[] {
+  return rows.filter((r) => {
+    const k = `${r.month}_${r.week}_${r.teamId}_${r.memberId}_${r.rId}`;
+    if (!existingValueMap.has(k)) return true; // Missing row (including 0-value rows not yet in sheet) -> INSERT!
+    return existingValueMap.get(k) !== Number(r.value); // Value changed -> UPDATE!
+  });
 }
 
 // Nodemailer Transporter Helper
@@ -244,7 +258,7 @@ async function sendSyncEmails(
           <p class="meta">
             รอบเดือน: <strong>${data.month} (${data.week} • ปีงบประมาณ ${data.fy})</strong><br>
             วันเวลานำส่ง: <strong>${data.asOfDate.toLocaleDateString("th-TH", { dateStyle: "full" })}</strong><br>
-            จำนวนรายการที่มีผลงานในเดือนนี้: <strong>${data.rRows.length} รายการรายสัปดาห์แบบไม่ซ้ำซ้อน (ผลรวมตรงกับ TR 100%)</strong>
+            จำนวนข้อมูลประจำเดือนนี้: <strong>${data.rRows.length} รายการรายสัปดาห์ (96 รายการ/สัปดาห์ รวมค่า 0 เพื่อให้ติดตามความคืบหน้าต่อเนื่อง • ผลรวมตรงกับ TR 100%)</strong>
           </p>
         </div>
 
@@ -485,10 +499,11 @@ export async function GET(request: Request) {
   const rRows = [
     ...existingInfo.legacyNonZeroRows,
     ...calculateAllRRows(tasks, assignees, now, undefined, {
-      mode: "weekly_nonzero",
+      mode: "weekly_all_with_zeros",
       existingSheetKeys: existingInfo.canonicalKeys,
     }),
   ];
+  const deltaRRows = filterMissingOrChangedRRows(rRows, existingInfo.existingValueMap);
   const krRows = calculateAllKRRows(tasks, now, undefined, assignees);
   const matrix = computeMonthlySheetMatrix(tasks, assignees, now);
 
@@ -505,18 +520,23 @@ export async function GET(request: Request) {
       if (!existingR?.syncedAt) {
         activeSyncLocks.add(syncKeyR);
         try {
-          const webhookRes = await pushToGoogleSheetWebhook({ type: "Data_R", rows: rRows });
+          const webhookRes =
+            deltaRRows.length > 0
+              ? await pushToGoogleSheetWebhook({ type: "Data_R", rows: deltaRRows })
+              : { pushed: true, response: { status: "success", upserted: 0, appended: 0, unchangedSkipped: rRows.length } };
           // Co-upsert Data_KR silently so SUM(Data_R) === Data_KR holds true on every single day of the month
           const krSilentRes = await pushToGoogleSheetWebhook({ type: "Data_KR", rows: krRows });
           const emailRes = await sendSyncEmails("R", { rRows, asOfDate: now, week, month, fy });
           await saveSyncRecord(syncKeyR, {
             syncedAt: now.toISOString(),
             rowsCount: rRows.length,
+            deltaPushedCount: deltaRRows.length,
             trigger: "cron_auto_sync",
           });
           results.executed.push({
             type: "Data_R",
             rowsCount: rRows.length,
+            deltaPushedCount: deltaRRows.length,
             webhookRes,
             krCoSynced: krSilentRes,
             emailRes,
@@ -534,7 +554,9 @@ export async function GET(request: Request) {
       if (!existingKR?.syncedAt) {
         activeSyncLocks.add(syncKeyKR);
         try {
-          await pushToGoogleSheetWebhook({ type: "Data_R", rows: rRows });
+          if (deltaRRows.length > 0) {
+            await pushToGoogleSheetWebhook({ type: "Data_R", rows: deltaRRows });
+          }
           const webhookRes = await pushToGoogleSheetWebhook({ type: "Data_KR", rows: krRows });
           const emailRes = await sendSyncEmails("KR", { krRows, asOfDate: now, month, fy });
           await saveSyncRecord(syncKeyKR, {
@@ -618,7 +640,7 @@ export async function POST(request: Request) {
 
       for (const dt of dates) {
         const mRRows = calculateAllRRows(tasks, assignees, dt, body.updatedBy, {
-          mode: "weekly_nonzero",
+          mode: "weekly_all_with_zeros",
           existingSheetKeys: existingInfo.canonicalKeys,
         });
         const mKRRows = calculateAllKRRows(tasks, dt, body.updatedBy, assignees);
@@ -635,7 +657,11 @@ export async function POST(request: Request) {
         });
       }
 
-      const webhookR = await pushToGoogleSheetWebhook({ type: "Data_R", rows: allRRows });
+      const deltaBackfillRRows = filterMissingOrChangedRRows(allRRows, existingInfo.existingValueMap);
+      const webhookR =
+        deltaBackfillRRows.length > 0
+          ? await pushToGoogleSheetWebhook({ type: "Data_R", rows: deltaBackfillRRows })
+          : { pushed: true, response: { status: "success", upserted: 0, appended: 0, unchangedSkipped: allRRows.length } };
       const webhookKR = await pushToGoogleSheetWebhook({ type: "Data_KR", rows: allKRRows });
 
       return NextResponse.json({
@@ -643,6 +669,7 @@ export async function POST(request: Request) {
         mode: "backfill_months",
         syncedAt: new Date().toISOString(),
         totalRRows: allRRows.length,
+        deltaPushedRRows: deltaBackfillRRows.length,
         totalKRRows: allKRRows.length,
         monthlySummaries,
         webhookR,
@@ -710,10 +737,11 @@ export async function POST(request: Request) {
     const rRows = [
       ...existingInfo.legacyNonZeroRows,
       ...calculateAllRRows(tasks, assignees, now, body.updatedBy, {
-        mode: "weekly_nonzero",
+        mode: "weekly_all_with_zeros",
         existingSheetKeys: existingInfo.canonicalKeys,
       }),
     ];
+    const deltaRRows = filterMissingOrChangedRRows(rRows, existingInfo.existingValueMap);
     const krRows = calculateAllKRRows(tasks, now, body.updatedBy, assignees);
 
     const syncResults: any = {};
@@ -723,7 +751,10 @@ export async function POST(request: Request) {
       if (!recordR?.syncedAt || isForce) {
         activeSyncLocks.add(syncKeyR);
         try {
-          const webhookRes = await pushToGoogleSheetWebhook({ type: "Data_R", rows: rRows });
+          const webhookRes =
+            deltaRRows.length > 0
+              ? await pushToGoogleSheetWebhook({ type: "Data_R", rows: deltaRRows })
+              : { pushed: true, response: { status: "success", upserted: 0, appended: 0, unchangedSkipped: rRows.length } };
           // Co-upsert Data_KR if targetType is 'R' so SUM(Data_R) === Data_KR is always reconciled
           const coSyncedKR =
             targetType === "R" ? await pushToGoogleSheetWebhook({ type: "Data_KR", rows: krRows }) : null;
@@ -734,12 +765,14 @@ export async function POST(request: Request) {
           await saveSyncRecord(syncKeyR, {
             syncedAt: now.toISOString(),
             rowsCount: rRows.length,
+            deltaPushedCount: deltaRRows.length,
             trigger: body.updatedBy || "user_manual",
           });
 
           syncResults.R = {
             success: true,
             count: rRows.length,
+            deltaPushedCount: deltaRRows.length,
             webhook: webhookRes,
             coSyncedKR,
             email: emailRes,
@@ -759,7 +792,9 @@ export async function POST(request: Request) {
         try {
           // If user explicitly clicked Data_KR only, also co-sync Data_R so R sum matches TR
           const coSyncedR =
-            targetType === "KR" ? await pushToGoogleSheetWebhook({ type: "Data_R", rows: rRows }) : null;
+            targetType === "KR" && deltaRRows.length > 0
+              ? await pushToGoogleSheetWebhook({ type: "Data_R", rows: deltaRRows })
+              : null;
           const webhookRes = await pushToGoogleSheetWebhook({ type: "Data_KR", rows: krRows });
           const emailRes = skipEmail
             ? { sent: false, skipped: true }

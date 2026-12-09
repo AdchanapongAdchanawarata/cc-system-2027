@@ -60,6 +60,7 @@ import {
   submitIdcRecordAtomically,
   reconcileIdcRecordsToUnassignedTasks,
 } from "@/utils/idcTaskSync";
+import { openSafeGmailCompose } from "@/utils/gmailComposeHelper";
 
 export type StockTimeframe = "1D" | "1W" | "1M" | "3M" | "6M" | "1Y" | "YTD" | "ALL" | "CUSTOM";
 
@@ -1778,18 +1779,12 @@ export default function InnovationDesignCenterReport({
     const plainSubject = `[แบบประเมิน] ความพึงพอใจในการเข้ารับคำปรึกษา (${record.code}) - ${record.companyName}`;
     const plainBody = `เรียน คุณ${record.clientName} (${record.companyName})\n\nศูนย์ออกแบบและพัฒนานวัตกรรม (Innovation Design Center) อุทยานวิทยาศาสตร์และเทคโนโลยี มหาวิทยาลัยเชียงใหม่ ขอขอบพระคุณท่านที่ได้เข้ารับบริการ ${serviceTitle} รหัสงาน: ${record.code} จำนวน ${record.pieceCount} ${record.serviceMain === "consultation" ? "ครั้ง" : "ชิ้น"}\n\nเพื่อให้การให้คำปรึกษามีประโยชน์และตอบโจทย์ผู้ประกอบการสูงสุด ขอความอนุเคราะห์ท่านสละเวลาตอบแบบประเมินความพึงพอใจในการเข้ารับคำปรึกษาผ่านลิงก์ด้านล่างนี้:\n👉 ลิงก์แบบประเมิน: ${link}\n\nขอแสดงความนับถือ,\nศูนย์ออกแบบและพัฒนานวัตกรรม (Innovation Design Center)\nอุทยานวิทยาศาสตร์และเทคโนโลยี มหาวิทยาลัยเชียงใหม่`;
 
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard) {
-        navigator.clipboard.writeText(plainBody);
-      }
-    } catch {}
-
-    const targetTo = encodeURIComponent(record.email || "");
-    const targetSubject = encodeURIComponent(plainSubject);
-    const targetBody = encodeURIComponent(plainBody);
-
-    const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&tf=1&to=${targetTo}&su=${targetSubject}&body=${targetBody}`;
-    window.open(gmailUrl, "_blank");
+    openSafeGmailCompose({
+      to: record.email || "",
+      subject: plainSubject,
+      body: plainBody,
+      fullClipboardText: plainBody,
+    });
 
     // Mark as sent
     setRecords(prev =>

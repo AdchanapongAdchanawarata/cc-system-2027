@@ -198,10 +198,25 @@ function SlideToSubmit({ isSubmitting }: { isSubmitting: boolean }) {
 function SurveyContent() {
   const searchParams = useSearchParams();
   const token = searchParams.get("t") || searchParams.get("token") || "";
-  const briefId = searchParams.get("b") || "";
+  const initialBriefId = searchParams.get("b") || searchParams.get("briefId") || "";
+  const requesterParam = searchParams.get("requester") || "";
   const paramProject = searchParams.get("p") || searchParams.get("project") || "";
   const paramTeam = searchParams.get("team") || searchParams.get("dept") || "";
   const paramBy = searchParams.get("by") || searchParams.get("evaluator") || "";
+
+  const [activeBriefId, setActiveBriefId] = useState(initialBriefId);
+  const [bundleTasks, setBundleTasks] = useState<
+    Array<{
+      id: string;
+      taskCode: string;
+      projectName: string;
+      team: string;
+      requester: string;
+      alreadyEvaluated: boolean;
+    }>
+  >([]);
+  const [applyToAllBundle, setApplyToAllBundle] = useState(true);
+  const [submittedBundleCount, setSubmittedBundleCount] = useState(1);
 
   // Check if this is dedicated Innovation Design Center (IDC) Consultation Survey
   const isIdc = searchParams.get("type") === "idc";
@@ -215,7 +230,7 @@ function SurveyContent() {
   const [companyName, setCompanyName] = useState(companyParam);
   const [serviceName, setServiceName] = useState(serviceParam);
   const [evaluatedBy, setEvaluatedBy] = useState(paramBy || (isIdc ? clientParam || "ผู้ประกอบการผู้รับบริการ" : ""));
-  const [isPrefilled, setIsPrefilled] = useState(Boolean(paramProject || briefId || clientParam));
+  const [isPrefilled, setIsPrefilled] = useState(Boolean(paramProject || initialBriefId || requesterParam || clientParam));
 
   // Google Form Fields
   // ส่วนที่ 1 ข้อมูลทั่วไป
@@ -263,18 +278,28 @@ function SurveyContent() {
     }
 
     async function loadInfo() {
-      if (!briefId && !token) {
+      if (!initialBriefId && !token && !requesterParam) {
         setIsLoading(false);
         return;
       }
       try {
         const query = new URLSearchParams();
-        if (briefId) query.set("b", briefId);
+        if (initialBriefId) query.set("b", initialBriefId);
         if (token) query.set("t", token);
+        if (requesterParam && !initialBriefId && !token) {
+          query.set("requester", requesterParam);
+          if (paramTeam) query.set("team", paramTeam);
+        }
 
         const res = await fetch(`/api/survey?${query.toString()}`);
         const result = await res.json();
         if (result.success && result.data) {
+          if (result.data.briefId) {
+            setActiveBriefId(result.data.briefId);
+          }
+          if (Array.isArray(result.data.bundleTasks) && result.data.bundleTasks.length > 0) {
+            setBundleTasks(result.data.bundleTasks);
+          }
           if (result.data.projectName) {
             setProjectName(result.data.projectName);
             setIsPrefilled(true);
@@ -313,7 +338,7 @@ function SurveyContent() {
       }
     }
     loadInfo();
-  }, [briefId, token]);
+  }, [initialBriefId, token, requesterParam, paramTeam]);
 
   const totalPoints = scores.accuracy + scores.timeliness + scores.quality + scores.attentiveness + scores.ownership;
   const maxPoints = 25;
@@ -402,8 +427,17 @@ function SurveyContent() {
           }
         }
       } else {
+        const pendingBundleIds = bundleTasks.filter((t) => !t.alreadyEvaluated).map((t) => t.id);
+        const batchIdsToSubmit =
+          bundleTasks.length > 1 && applyToAllBundle
+            ? pendingBundleIds.length > 0
+              ? pendingBundleIds
+              : bundleTasks.map((t) => t.id)
+            : undefined;
+
         const payload = {
-          briefId: briefId || undefined,
+          briefId: activeBriefId || undefined,
+          bundleBriefIds: batchIdsToSubmit,
           token: token || undefined,
           projectName: projectName.trim() || undefined,
           scores,
@@ -427,13 +461,25 @@ function SurveyContent() {
           throw new Error(data.error || "เกิดข้อผิดพลาดในการบันทึกผลการประเมิน");
         }
 
+        setSubmittedBundleCount(data?.data?.evaluatedCount || 1);
+        if (batchIdsToSubmit && batchIdsToSubmit.length > 0) {
+          const doneSet = new Set(batchIdsToSubmit);
+          setBundleTasks((prev) =>
+            prev.map((t) => (doneSet.has(t.id) ? { ...t, alreadyEvaluated: true } : t))
+          );
+        } else if (activeBriefId) {
+          setBundleTasks((prev) =>
+            prev.map((t) => (t.id === activeBriefId ? { ...t, alreadyEvaluated: true } : t))
+          );
+        }
+
         // Save into local storage for immediate dashboard display
         if (typeof window !== "undefined") {
           try {
             const rawResp = localStorage.getItem("cc_stakeholder_survey_responses_v1");
             const respList = rawResp ? JSON.parse(rawResp) : [];
             respList.unshift({
-              briefId: briefId || projectName,
+              briefId: activeBriefId || projectName,
               projectName: projectName || "ชิ้นงานสร้างสรรค์",
               gender,
               stakeholderRole,
@@ -494,10 +540,33 @@ function SurveyContent() {
             </div>
             {(projectName || companyName) && (
               <div className="text-xs text-zinc-600 truncate pt-2 border-t border-zinc-200/60 mt-3">
-                <span>โครงการ/ชิ้นงาน: <strong className="text-zinc-800">{projectName || companyName}</strong></span>
+                {submittedBundleCount > 1 ? (
+                  <span>
+                    บันทึกผลประเมินครบทั้ง <strong className="text-emerald-700">{submittedBundleCount} ชิ้นงาน/โครงการ</strong> เรียบร้อยแล้ว
+                  </span>
+                ) : (
+                  <span>โครงการ/ชิ้นงาน: <strong className="text-zinc-800">{projectName || companyName}</strong></span>
+                )}
               </div>
             )}
           </div>
+
+          {bundleTasks.some((t) => !t.alreadyEvaluated) && (
+            <button
+              type="button"
+              onClick={() => {
+                const nextPending = bundleTasks.find((t) => !t.alreadyEvaluated);
+                if (nextPending) {
+                  setActiveBriefId(nextPending.id);
+                  setProjectName(nextPending.projectName);
+                  setIsSubmitted(false);
+                }
+              }}
+              className="px-5 py-2.5 rounded-full bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition-all cursor-pointer shadow-xs"
+            >
+              ประเมินรายการถัดไปที่เหลือ ({bundleTasks.filter((t) => !t.alreadyEvaluated).length} งาน)
+            </button>
+          )}
 
           <div className="pt-2">
             <p className="text-xs text-zinc-400 font-medium">
@@ -556,6 +625,76 @@ function SurveyContent() {
 
       {/* Main Survey Form */}
       <form onSubmit={handleSubmit} className="space-y-8 max-w-3xl mx-auto px-4 md:px-0">
+
+        {/* Bundle Tasks Selector Card (when opened via /survey?requester=...&team=...) */}
+        {bundleTasks.length > 1 && (
+          <div className="bg-amber-50/80 p-5 md:p-6 rounded-3xl border border-amber-200 shadow-xs space-y-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-black text-zinc-900">
+                  รายการผลงานที่ส่งมอบแล้วของท่าน ({bundleTasks.length} รายการ)
+                </h3>
+                <p className="text-xs text-zinc-600 mt-0.5">
+                  สามารถติ๊กประเมินรวดเดียวทุกงาน หรือคลิกเลือกประเมินแยกทีละชิ้นงานได้ตามต้องการ
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-full text-xs font-mono font-bold bg-white text-amber-800 border border-amber-300 shrink-0">
+                รอประเมิน {bundleTasks.filter((t) => !t.alreadyEvaluated).length} / {bundleTasks.length} งาน
+              </span>
+            </div>
+
+            <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-white border border-amber-300 cursor-pointer shadow-2xs">
+              <input
+                type="checkbox"
+                checked={applyToAllBundle}
+                onChange={(e) => setApplyToAllBundle(e.target.checked)}
+                className="w-4 h-4 accent-[#e03131] rounded cursor-pointer shrink-0"
+              />
+              <span className="text-xs sm:text-sm font-bold text-zinc-900">
+                ใช้ผลการประเมินชุดนี้กับผลงานที่รอประเมินทั้งหมดรวดเดียว (
+                {bundleTasks.filter((t) => !t.alreadyEvaluated).length || bundleTasks.length} รายการ)
+              </span>
+            </label>
+
+            <div className="max-h-48 overflow-y-auto bg-white/90 rounded-2xl border border-amber-200/80 divide-y divide-zinc-100">
+              {bundleTasks.map((t) => {
+                const isSelected = activeBriefId === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveBriefId(t.id);
+                      setProjectName(t.projectName);
+                      setAlreadyEvaluated(t.alreadyEvaluated);
+                    }}
+                    className={`w-full text-left px-3.5 py-2 text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      isSelected && !applyToAllBundle
+                        ? "bg-amber-100/70 font-bold text-zinc-900"
+                        : "hover:bg-zinc-50 text-zinc-700"
+                    }`}
+                  >
+                    <div className="min-w-0 flex items-center gap-2 flex-1">
+                      <span className="px-1.5 py-0.5 rounded bg-zinc-900 text-white font-mono font-bold text-[10px] shrink-0">
+                        {t.taskCode}
+                      </span>
+                      <span className="truncate">{t.projectName}</span>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                        t.alreadyEvaluated
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      {t.alreadyEvaluated ? "ประเมินแล้ว" : "รอประเมิน"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* ===================================================================== */}
         {/* ส่วนที่ 1 ข้อมูลทั่วไปของผู้ตอบแบบสำรวจ                                */}

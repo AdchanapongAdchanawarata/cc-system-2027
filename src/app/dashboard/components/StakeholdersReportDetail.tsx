@@ -53,6 +53,7 @@ import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
 import { format, parseISO, isValid } from "date-fns";
 import { resolveTaskCode } from "@/utils/taskCodeService";
+import { openSafeGmailCompose } from "@/utils/gmailComposeHelper";
 import {
   isInternalTask,
   isIdcOrEntrepreneurTask,
@@ -1319,20 +1320,14 @@ export default function StakeholdersReportDetail() {
       const targetBody = encodeURIComponent(emailBody);
       window.open(`mailto:${targetTo}?subject=${targetSubject}&body=${targetBody}`, "_blank");
     } else {
-      // Gmail Dispatch
-      try {
-        if (typeof navigator !== "undefined" && navigator.clipboard) {
-          navigator.clipboard.writeText(emailBody);
-        }
-      } catch {}
-
-      const targetTo = encodeURIComponent(selectedBriefForDispatch.requester_email || "");
-      const targetCc = encodeURIComponent("cc-team@step.cmu.ac.th");
-      const targetSubject = encodeURIComponent(emailSubject);
-      const targetBody = encodeURIComponent(emailBody);
-
-      const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&tf=1&to=${targetTo}&cc=${targetCc}&su=${targetSubject}&body=${targetBody}`;
-      window.open(gmailUrl, "_blank");
+      // Gmail Dispatch (Crash-proof URL budget <= 3,200 bytes)
+      openSafeGmailCompose({
+        to: selectedBriefForDispatch.requester_email || "",
+        cc: "cc-team@step.cmu.ac.th",
+        subject: emailSubject,
+        body: emailBody,
+        fullClipboardText: emailBody,
+      });
 
       // Trigger notification service
       try {

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { getPendingSurveyTasks, buildSurveyFollowUpMessage } from "@/utils/dataIntegrityGuard";
 import { isR3Task, isCcPmProject } from "@/utils/okrSettings";
+import { openSafeGmailCompose } from "@/utils/gmailComposeHelper";
 
 interface SurveyFollowUpHubModalProps {
   isOpen: boolean;
@@ -41,6 +42,7 @@ export default function SurveyFollowUpHubModal({
   const [viewMode, setViewMode] = useState<"grouped" | "list">("grouped");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedLinkOnlyId, setCopiedLinkOnlyId] = useState<string | null>(null);
+  const [gmailSentId, setGmailSentId] = useState<string | null>(null);
 
   const assigneeMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -131,6 +133,18 @@ export default function SurveyFollowUpHubModal({
     teamName: string;
     tasks: any[];
   }) => {
+    const origin =
+      typeof window !== "undefined"
+        ? window.location.origin
+        : "https://cc-system-2027.vercel.app";
+
+    const bundleSurveyUrl =
+      group.tasks.length === 1
+        ? buildSurveyFollowUpMessage(group.tasks[0]).surveyUrl
+        : `${origin}/survey?requester=${encodeURIComponent(
+            group.requesterName
+          )}&team=${encodeURIComponent(group.teamName)}`;
+
     const lines = group.tasks.map((b, idx) => {
       const code =
         b.details?.task_code ||
@@ -142,15 +156,51 @@ export default function SurveyFollowUpHubModal({
       return `${idx + 1}. [${code}] ${b.project_name}\n   👉 ประเมินงานนี้: ${surveyUrl}`;
     });
 
-    const subject = `[ทีม CC STeP] ขอความอนุเคราะห์ประเมินความพึงพอใจผลงานที่ส่งมอบแล้ว (${group.tasks.length} รายการ) - คุณ${group.requesterName}`;
+    const previewLimit = 3;
+    const shortTaskPreview = group.tasks.slice(0, previewLimit).map((b, idx) => {
+      const code =
+        b.details?.task_code ||
+        b.details?.rsp_code ||
+        b.details?.idc_code ||
+        b.details?.project_code ||
+        `CC-${String(b.id).slice(0, 4).toUpperCase()}`;
+      const shortTitle =
+        String(b.project_name || "").length > 52
+          ? `${String(b.project_name).slice(0, 52)}...`
+          : b.project_name;
+      return `${idx + 1}. [${code}] ${shortTitle}`;
+    });
+    const remainingCount = Math.max(0, group.tasks.length - previewLimit);
+
+    const subject = `[ทีม CC STeP] ขอความอนุเคราะห์ประเมินความพึงพอใจผลงาน (${group.tasks.length} รายการ) - คุณ${group.requesterName}`;
+
+    const bundleBanner =
+      group.tasks.length > 1
+        ? `⭐ ประเมินรวดเดียวครบทั้ง ${group.tasks.length} รายการในลิงก์เดียว:\n👉 ${bundleSurveyUrl}\n\n`
+        : "";
+
     const message =
       `สวัสดีครับ/ค่ะ คุณ${group.requesterName} (${group.teamName})\n` +
       `ทีมสร้างสรรค์และการสื่อสาร (CC TEAM - CMU STeP) ขอขอบพระคุณที่ไว้วางใจใช้บริการของทีมครับ 🙏✨\n\n` +
-      `ขอความอนุเคราะห์สละเวลาสั้นๆ ประเมินความพึงพอใจและข้อเสนอแนะสำหรับผลงานที่ส่งมอบเรียบร้อยแล้ว จำนวน ${group.tasks.length} รายการ ดังนี้ครับ:\n\n` +
+      bundleBanner +
+      `รายละเอียดผลงานที่ส่งมอบเรียบร้อยแล้ว (${group.tasks.length} รายการ):\n\n` +
       lines.join("\n\n") +
       `\n\nทุกความคิดเห็นของท่านมีความสำคัญต่อการยกระดับบริการของทีม CC ตามมาตรฐาน ISO 9001:2015 ขอขอบพระคุณเป็นอย่างยิ่งครับ/ค่ะ ❤️`;
 
-    return { subject, message };
+    // Compact Gmail body guaranteed to stay well under Google's 3,200-byte URL limit (eliminates 502 error 100%)
+    const gmailCompactBody =
+      `เรียน คุณ${group.requesterName} (${group.teamName})\n\n` +
+      `ทีมสร้างสรรค์และการสื่อสาร (CC TEAM - STeP) ขอความอนุเคราะห์ประเมินความพึงพอใจผลงานที่ส่งมอบแล้ว จำนวน ${group.tasks.length} รายการ\n\n` +
+      `⭐ คลิกประเมินผลงานทั้งหมดในลิงก์เดียว (รองรับประเมินรวดเดียวทุกงาน):\n` +
+      `${bundleSurveyUrl}\n\n` +
+      `รายการผลงาน:\n` +
+      shortTaskPreview.join("\n") +
+      (remainingCount > 0
+        ? `\n...และอีก ${remainingCount} รายการ (ดูครบทั้ง ${group.tasks.length} รายการได้ในลิงก์ด้านบน)`
+        : "") +
+      `\n\nขอขอบพระคุณเป็นอย่างยิ่งครับ/ค่ะ\nทีมสร้างสรรค์และการสื่อสาร (CC TEAM - CMU STeP)`;
+
+    return { subject, message, gmailCompactBody, bundleSurveyUrl };
   };
 
   const handleCopyBundledGroupMessage = (group: {
@@ -168,16 +218,47 @@ export default function SurveyFollowUpHubModal({
   };
 
   const handleSendBundledGmail = (group: {
+    key: string;
     requesterName: string;
     teamName: string;
     email: string;
     tasks: any[];
   }) => {
-    const { subject, message } = buildBundledFollowUpMessage(group);
-    const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&tf=1&to=${encodeURIComponent(
-      group.email || ""
-    )}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
-    window.open(gmailUrl, "_blank");
+    const { subject, message, gmailCompactBody } = buildBundledFollowUpMessage(group);
+    openSafeGmailCompose({
+      to: group.email || "",
+      subject,
+      body: group.tasks.length <= 2 ? message : gmailCompactBody,
+      fallbackShortBody: gmailCompactBody,
+      fullClipboardText: message,
+    });
+    setGmailSentId(`group_${group.key}`);
+    setTimeout(() => setGmailSentId(null), 3000);
+  };
+
+  const handleSendSingleTaskGmail = (brief: any) => {
+    const { message, surveyUrl } = buildSurveyFollowUpMessage(brief);
+    const requester = brief.coordinator_nickname || brief.details?.client_name || "ผู้รับบริการ";
+    const code =
+      brief.details?.task_code ||
+      brief.details?.rsp_code ||
+      brief.details?.idc_code ||
+      `CC-${String(brief.id).slice(0, 4).toUpperCase()}`;
+    const subject = `[ทีม CC STeP] ขอความอนุเคราะห์ประเมินความพึงพอใจผลงาน [${code}] ${brief.project_name}`;
+    const shortFallback =
+      `เรียน คุณ${requester}\n\n` +
+      `ทีม CC ขอความอนุเคราะห์ประเมินความพึงพอใจผลงาน "[${code}] ${brief.project_name}" ได้ที่ลิงก์นี้ครับ:\n${surveyUrl}\n\n` +
+      `ขอขอบพระคุณเป็นอย่างยิ่งครับ/ค่ะ\nทีมสร้างสรรค์และการสื่อสาร (CC TEAM - CMU STeP)`;
+
+    openSafeGmailCompose({
+      to: brief.requester_email || "",
+      subject,
+      body: message,
+      fallbackShortBody: shortFallback,
+      fullClipboardText: message,
+    });
+    setGmailSentId(brief.id);
+    setTimeout(() => setGmailSentId(null), 3000);
   };
 
   const handleCopyFullMessage = (brief: any) => {
@@ -385,11 +466,24 @@ export default function SurveyFollowUpHubModal({
                         <button
                           type="button"
                           onClick={() => handleSendBundledGmail(group)}
-                          className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 transition-all cursor-pointer"
-                          title="เปิด Gmail ส่งอีเมลติดตามผลประเมินรวบยอด"
+                          className={`px-3 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-all cursor-pointer ${
+                            gmailSentId === `group_${group.key}`
+                              ? "bg-emerald-50 border-emerald-300 text-emerald-700 font-bold"
+                              : "border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
+                          }`}
+                          title="เปิด Gmail พร้อมลิงก์รวมประเมินรวดเดียว (และคัดลอกข้อความฉบับเต็มไว้ในคลิปบอร์ดอัตโนมัติ)"
                         >
-                          <Mail size={13} className="text-rose-600" />
-                          <span>ส่ง Gmail รวม</span>
+                          {gmailSentId === `group_${group.key}` ? (
+                            <>
+                              <Check size={13} className="text-emerald-600" />
+                              <span>เปิด Gmail แล้ว!</span>
+                            </>
+                          ) : (
+                            <>
+                              <Mail size={13} className="text-rose-600" />
+                              <span>ส่ง Gmail รวม</span>
+                            </>
+                          )}
                         </button>
                       )}
                     </div>
@@ -564,6 +658,26 @@ export default function SurveyFollowUpHubModal({
                         </>
                       )}
                     </button>
+
+                    {brief.requester_email && (
+                      <button
+                        type="button"
+                        onClick={() => handleSendSingleTaskGmail(brief)}
+                        className={`px-2.5 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1 transition-all cursor-pointer ${
+                          gmailSentId === brief.id
+                            ? "bg-emerald-50 border-emerald-300 text-emerald-700 font-bold"
+                            : "bg-white hover:bg-slate-50 border-slate-200 text-slate-700"
+                        }`}
+                        title="เปิด Gmail ส่งแบบประเมินของงานนี้"
+                      >
+                        {gmailSentId === brief.id ? (
+                          <Check size={13} className="text-emerald-600" />
+                        ) : (
+                          <Mail size={13} className="text-rose-600" />
+                        )}
+                        <span>Gmail</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"

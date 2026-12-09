@@ -136,10 +136,70 @@ export async function GET(req: Request) {
     const briefId = searchParams.get('b') || searchParams.get('briefId');
     const token = searchParams.get('t') || searchParams.get('token');
     const projectName = searchParams.get('p') || searchParams.get('project');
+    const requesterParam = (searchParams.get('requester') || '').trim();
+    const teamParam = (searchParams.get('team') || '').trim();
 
     const supabase = getSupabase();
     if (!supabase) {
       return NextResponse.json({ success: false, error: 'Database unconfigured' }, { status: 500 });
+    }
+
+    // Bundle Survey Mode: Load all completed tasks belonging to a specific requester + team
+    if (requesterParam && !briefId && !token) {
+      const { data: completedRows } = await supabase
+        .from('briefs')
+        .select('id, project_name, decision_maker, coordinator_nickname, details, status, completed_at, created_at')
+        .in('status', ['completed', 'complete'])
+        .order('completed_at', { ascending: false });
+
+      const normReq = requesterParam.toLowerCase();
+      const normTeam = teamParam.toLowerCase();
+      const matchedTasks = (completedRows || [])
+        .filter((b: any) => {
+          const d = b.details || {};
+          if (d.is_deleted || d.is_permanently_deleted || d.is_test || d.is_quotation || d.quotation) {
+            return false;
+          }
+          const reqName = (b.coordinator_nickname || d.client_name || 'ไม่ระบุผู้สั่ง').toString().trim().toLowerCase();
+          const bTeam = (b.decision_maker || d.team || 'STeP').toString().trim().toLowerCase();
+          if (reqName !== normReq) return false;
+          if (normTeam && bTeam !== normTeam) return false;
+          return true;
+        })
+        .map((b: any) => {
+          const d = b.details || {};
+          const code =
+            d.task_code ||
+            d.rsp_code ||
+            d.idc_code ||
+            d.project_code ||
+            `CC-${String(b.id).slice(0, 4).toUpperCase()}`;
+          const alreadyEvaluated = Boolean(
+            Number(d.satisfaction_scores?.averagePercent || 0) > 0 || d.survey_status === 'completed'
+          );
+          return {
+            id: b.id,
+            taskCode: code,
+            projectName: b.project_name || '',
+            team: b.decision_maker || d.team || teamParam || 'STeP',
+            requester: b.coordinator_nickname || d.client_name || requesterParam,
+            alreadyEvaluated,
+          };
+        });
+
+      const firstPending = matchedTasks.find((t: any) => !t.alreadyEvaluated) || matchedTasks[0];
+      return NextResponse.json({
+        success: true,
+        data: {
+          briefId: firstPending?.id || '',
+          projectName: firstPending?.projectName || '',
+          team: firstPending?.team || teamParam || '',
+          evaluatedBy: `PM / คุณ${requesterParam}`,
+          alreadyEvaluated: matchedTasks.length > 0 && matchedTasks.every((t: any) => t.alreadyEvaluated),
+          existingScores: null,
+          bundleTasks: matchedTasks,
+        },
+      });
     }
 
     let projectInfo: any = {
@@ -181,6 +241,7 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { 
       briefId, 
+      bundleBriefIds,
       token, 
       scores, 
       comment, 
@@ -231,6 +292,51 @@ export async function POST(req: Request) {
     const supabase = getSupabase();
     if (!supabase) {
       return NextResponse.json({ success: false, error: 'Database unconfigured' }, { status: 500 });
+    }
+
+    // Batch / Bundle Evaluation Mode: Save identical evaluation across multiple completed tasks of the same requester
+    if (Array.isArray(bundleBriefIds) && bundleBriefIds.length > 0) {
+      const validUuids = bundleBriefIds.filter((id: any) => typeof id === 'string' && UUID_REGEX.test(id.trim()));
+      if (validUuids.length > 0) {
+        const { data: rowsToEval, error: fetchErr } = await supabase
+          .from('briefs')
+          .select('id, project_name, details')
+          .in('id', validUuids);
+
+        if (fetchErr) {
+          return NextResponse.json({ success: false, error: fetchErr.message }, { status: 500 });
+        }
+
+        let updatedCount = 0;
+        for (const row of rowsToEval || []) {
+          const updatedDetails = {
+            ...(row.details || {}),
+            satisfaction_scores: evaluationData,
+            satisfaction_rate: averagePercent,
+            satisfaction_score: avgStar,
+            survey_status: 'completed',
+            satisfaction_evaluated_at: evaluationData.evaluatedAt,
+            satisfaction_feedback: finalFeedback || 'พึงพอใจต่อการให้บริการ',
+          };
+          const { error: upErr } = await supabase
+            .from('briefs')
+            .update({ details: updatedDetails })
+            .eq('id', row.id);
+          if (!upErr) updatedCount++;
+        }
+
+        return NextResponse.json({
+          success: true,
+          message: `บันทึกแบบประเมินความพึงพอใจสำเร็จครบทั้ง ${updatedCount} รายการ`,
+          data: {
+            briefId: validUuids[0],
+            evaluatedCount: updatedCount,
+            averagePercent,
+            totalPoints,
+            evaluationData,
+          },
+        });
+      }
     }
 
     const targetBrief = await findTargetBrief(supabase, briefId, projectName, token);

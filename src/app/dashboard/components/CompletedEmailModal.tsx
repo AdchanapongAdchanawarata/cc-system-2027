@@ -19,6 +19,7 @@ import { DEFAULT_MEMBER_METADATA, parseMemberRecord } from "@/utils/memberProfil
 import { getTaskSurveyUrl } from "@/utils/surveyTokens";
 import { isRspTask } from "@/utils/pricing";
 import { Assignee3DAvatarBadge } from "@/components/Assignee3DAvatarBadge";
+import { openSafeGmailCompose } from "@/utils/gmailComposeHelper";
 
 interface CompletedEmailModalProps {
   isOpen: boolean;
@@ -274,44 +275,29 @@ export default function CompletedEmailModal({
       return;
     }
 
-    // 1. Copy full text to clipboard
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard) {
-        navigator.clipboard.writeText(emailBody);
-      }
-    } catch {
-      // ignore
-    }
+    const pName = brief?.project_name || "ไม่ระบุชื่องาน";
+    const assigneeFullName = assigneeMember?.fullName || assigneeMember?.name || "ทีมงาน CC";
+    const assigneePos = assigneeMember?.position || "ทีมสร้างสรรค์และการสื่อสาร (Creative and Communication - CC)";
+    const assigneePhone = (assigneeMember?.phone && assigneeMember.phone !== "-") ? assigneeMember.phone : "-";
 
-    // Auto-Truncation Guard: Keep total encoded URL strictly under 6,000 bytes (Google server limit: 8,192 bytes)
-    const targetTo = encodeURIComponent(toEmail.trim());
-    const targetCc = encodeURIComponent(defaultCcEmails.join(","));
-    const targetSubject = encodeURIComponent(emailSubject);
+    const shortBodyFallback =
+      `เรียน ${salutationTarget}\n\n` +
+      `ทีม CC ขอส่งมอบงาน "${pName}" (${taskCode}) ซึ่งได้ดำเนินการเสร็จสมบูรณ์เรียบร้อยแล้ว${politeWord}\n\n` +
+      `⭐ แบบประเมินความพึงพอใจการให้บริการ:\n` +
+      `${surveyUrl}\n\n` +
+      `ขอแสดงความนับถือ,\n` +
+      `${assigneeFullName}\n` +
+      `${assigneePos}\n` +
+      `เบอร์โทร: ${assigneePhone}`;
 
-    let bodyToSend = emailBody;
-    const baseLength = `https://mail.google.com/mail/?view=cm&fs=1&tf=1&to=${targetTo}&cc=${targetCc}&su=${targetSubject}&body=`.length;
-    const maxSafeBodyEncoded = Math.max(500, 6000 - baseLength);
-
-    if (encodeURIComponent(bodyToSend).length > maxSafeBodyEncoded) {
-      const pName = brief?.project_name || "ไม่ระบุชื่องาน";
-      const assigneeFullName = assigneeMember?.fullName || assigneeMember?.name || "ทีมงาน CC";
-      const assigneePos = assigneeMember?.position || "ทีมสร้างสรรค์และการสื่อสาร (Creative and Communication - CC)";
-      const assigneePhone = (assigneeMember?.phone && assigneeMember.phone !== "-") ? assigneeMember.phone : "-";
-
-      bodyToSend = `เรียน ${salutationTarget}\n\n` +
-        `ทีม CC ขอส่งมอบงาน "${pName}" (${taskCode}) ซึ่งได้ดำเนินการเสร็จสมบูรณ์เรียบร้อยแล้ว${politeWord}\n\n` +
-        `⭐ แบบประเมินความพึงพอใจการให้บริการ:\n` +
-        `${surveyUrl}\n\n` +
-        `ขอแสดงความนับถือ,\n` +
-        `${assigneeFullName}\n` +
-        `${assigneePos}\n` +
-        `เบอร์โทร: ${assigneePhone}`;
-    }
-
-    const targetBody = encodeURIComponent(bodyToSend);
-    const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&tf=1&to=${targetTo}&cc=${targetCc}&su=${targetSubject}&body=${targetBody}`;
-
-    window.open(gmailUrl, "_blank");
+    openSafeGmailCompose({
+      to: toEmail.trim(),
+      cc: defaultCcEmails,
+      subject: emailSubject,
+      body: emailBody,
+      fallbackShortBody: shortBodyFallback,
+      fullClipboardText: emailBody,
+    });
 
     await handleSubmit();
   };

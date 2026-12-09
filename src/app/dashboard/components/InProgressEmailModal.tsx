@@ -11,6 +11,7 @@ import { DEFAULT_MEMBER_METADATA, parseMemberRecord, ensureCoreOperationalAssign
 import { OFFICIAL_STEP_TEAMS } from "@/utils/teamAnalytics";
 import { isRspTask } from "@/utils/pricing";
 import { Assignee3DAvatarBadge } from "@/components/Assignee3DAvatarBadge";
+import { openSafeGmailCompose } from "@/utils/gmailComposeHelper";
 
 interface InProgressEmailModalProps {
   isOpen: boolean;
@@ -311,40 +312,32 @@ export default function InProgressEmailModal({
       // ignore
     }
 
-    // 2. Auto-Truncation Guard: Keep total encoded URL strictly under 6,000 bytes (Google server limit: 8,192 bytes)
-    const targetTo = encodeURIComponent(toEmail.trim());
-    const targetCc = encodeURIComponent(defaultCcEmails.join(','));
-    const targetSubject = encodeURIComponent(emailSubject);
+    const pName = brief.project_name || "ไม่ระบุชื่องาน";
+    const assigneeFullName = assigneeMember?.fullName || assigneeMember?.name || "ทีมงาน CC";
+    const assigneePos = assigneeMember?.position || "ทีมสร้างสรรค์และการสื่อสาร (Creative and Communication - CC)";
+    const assigneePhone = (assigneeMember?.phone && assigneeMember.phone !== "-") ? assigneeMember.phone : "-";
+    const category = brief.details?.category || brief.details?.type || brief.details?.service || "-";
+    const deadline = brief.details?.publish_date || (brief.deadline ? String(brief.deadline).split("T")[0] : "-");
 
-    let bodyToSend = emailBody;
-    const baseLength = `https://mail.google.com/mail/?view=cm&fs=1&tf=1&to=${targetTo}&cc=${targetCc}&su=${targetSubject}&body=`.length;
-    const maxSafeBodyEncoded = Math.max(500, 6000 - baseLength);
+    const shortBodyFallback =
+      `เรียน ${salutationTarget}\n\n` +
+      `ทีม CC ขอแจ้งเริ่มดำเนินงาน "${pName}" (${taskCode}) เรียบร้อยแล้ว${politeWord}\n\n` +
+      `📋 ข้อมูลงาน:\n` +
+      `• ประเภทงาน: ${category}\n` +
+      `• กำหนดส่งมอบ (Deadline): ${deadline}\n\n` +
+      `ขอแสดงความนับถือ,\n` +
+      `${assigneeFullName}\n` +
+      `${assigneePos}\n` +
+      `เบอร์โทร: ${assigneePhone}`;
 
-    if (encodeURIComponent(bodyToSend).length > maxSafeBodyEncoded) {
-      const pName = brief.project_name || "ไม่ระบุชื่องาน";
-      const assigneeFullName = assigneeMember?.fullName || assigneeMember?.name || "ทีมงาน CC";
-      const assigneePos = assigneeMember?.position || "ทีมสร้างสรรค์และการสื่อสาร (Creative and Communication - CC)";
-      const assigneePhone = (assigneeMember?.phone && assigneeMember.phone !== "-") ? assigneeMember.phone : "-";
-      const category = brief.details?.category || brief.details?.type || brief.details?.service || "-";
-      const deadline = brief.details?.publish_date || (brief.deadline ? String(brief.deadline).split("T")[0] : "-");
-
-      bodyToSend = `เรียน ${salutationTarget}\n\n` +
-        `ทีม CC ขอแจ้งเริ่มดำเนินงาน "${pName}" (${taskCode}) เรียบร้อยแล้ว${politeWord}\n\n` +
-        `📋 ข้อมูลงาน:\n` +
-        `• ประเภทงาน: ${category}\n` +
-        `• กำหนดส่งมอบ (Deadline): ${deadline}\n\n` +
-        `📌 เงื่อนไขการประสานงาน:\n` +
-        `1. ขอความกรุณาตอบกลับ (Reply) อีเมลฉบับนี้เพื่อตรวจดราฟและประสานงานตลอดโครงการ\n` +
-        `2. การตรวจแก้สามารถปรับปรุงได้ 3 ครั้ง (Draft 1, Draft 2 และ Final)\n\n` +
-        `ขอแสดงความนับถือ,\n` +
-        `${assigneeFullName}\n` +
-        `${assigneePos}\n` +
-        `เบอร์โทร: ${assigneePhone}`;
-    }
-
-    const targetBody = encodeURIComponent(bodyToSend);
-    const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&tf=1&to=${targetTo}&cc=${targetCc}&su=${targetSubject}&body=${targetBody}`;
-    window.open(gmailUrl, '_blank');
+    openSafeGmailCompose({
+      to: toEmail.trim(),
+      cc: defaultCcEmails,
+      subject: emailSubject,
+      body: emailBody,
+      fallbackShortBody: shortBodyFallback,
+      fullClipboardText: emailBody,
+    });
 
     await handleSubmit();
   };

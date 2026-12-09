@@ -759,13 +759,13 @@ export function krRowsToCSV(rows: SheetDataKRRow[]): string {
 // -------------------------------------------------------------
 
 export const GOOGLE_APPS_SCRIPT_TEMPLATE = `/**
- * Google Apps Script Web App for ALL_KR2026_PROD
+ * CC TEAM (T18) Google Sheet Sync Connector (ALL_KR2026_PROD)
  * Spreadsheet ID: 1fjfd7oPCqmfARPjf3XDy1QhcwSbQddMA2C1r0GzxjL0
  *
  * Features:
- * - Smart Upsert: Updates existing rows in-place by Primary Key (ZERO DUPLICATES!)
- * - Script Lock: Prevents simultaneous writes and race conditions
- * - Deduplicate Tool: Run 'deduplicateSheets()' in Apps Script to clean past duplicates
+ * - Smart Upsert: อัปเดตทับแถวเดิมของ T18 ตามคีย์ (ไม่สร้างแถวซ้ำ และไม่กระทบทีมอื่น T01-T23)
+ * - Script Lock: ป้องกันคำขอชนกันพร้อมกัน
+ * - cleanT18DuplicatesOnly: ล้างแถวซ้ำเฉพาะของทีม T18 เท่านั้น ปลอดภัยต่อชีตองค์กร 100%
  */
 
 function doPost(e) {
@@ -778,8 +778,7 @@ function doPost(e) {
   }
 
   try {
-    var raw = e.postData.contents;
-    var payload = JSON.parse(raw);
+    var payload = JSON.parse(e.postData.contents);
     var ss = SpreadsheetApp.getActiveSpreadsheet();
 
     // 1. Data_R - Composite Key: Month_Week_TeamID_MemberID_R_ID
@@ -789,53 +788,54 @@ function doPost(e) {
         return ContentService.createTextOutput(JSON.stringify({ status: "error", message: "Sheet Data_R not found" }))
           .setMimeType(ContentService.MimeType.JSON);
       }
+
       var rows = payload.rows || [];
       var lastRow = sheet.getLastRow();
+      var keyRowMap = {};
 
-      var existingMap = {};
       if (lastRow >= 1) {
-        var existingData = sheet.getRange(1, 1, lastRow, 5).getValues();
-        for (var i = 0; i < existingData.length; i++) {
-          var k = String(existingData[i][0]).trim() + "_" +
-                  String(existingData[i][1]).trim() + "_" +
-                  String(existingData[i][2]).trim() + "_" +
-                  String(existingData[i][3]).trim() + "_" +
-                  String(existingData[i][4]).trim();
-          existingMap[k] = i + 1;
+        var existingKeys = sheet.getRange(1, 1, lastRow, 5).getValues();
+        for (var i = 0; i < existingKeys.length; i++) {
+          var k = [
+            String(existingKeys[i][0]).trim(),
+            String(existingKeys[i][1]).trim(),
+            String(existingKeys[i][2]).trim(),
+            String(existingKeys[i][3]).trim(),
+            String(existingKeys[i][4]).trim()
+          ].join("_");
+          keyRowMap[k] = i + 1;
         }
       }
 
-      var rowsToAppend = [];
-      var updatedCount = 0;
+      var appendRows = [];
+      for (var rIdx = 0; rIdx < rows.length; rIdx++) {
+        var r = rows[rIdx];
+        var rowData = [r.month, r.week, r.teamId, r.memberId, r.rId, r.value, r.timestamp, r.updatedBy, r.fy];
+        var itemKey = [
+          String(r.month).trim(),
+          String(r.week).trim(),
+          String(r.teamId).trim(),
+          String(r.memberId).trim(),
+          String(r.rId).trim()
+        ].join("_");
 
-      for (var j = 0; j < rows.length; j++) {
-        var r = rows[j];
-        var rowKey = String(r.month).trim() + "_" +
-                     String(r.week).trim() + "_" +
-                     String(r.teamId).trim() + "_" +
-                     String(r.memberId).trim() + "_" +
-                     String(r.rId).trim();
-
-        if (existingMap[rowKey]) {
-          var targetRow = existingMap[rowKey];
-          sheet.getRange(targetRow, 6, 1, 4).setValues([[r.value, r.timestamp, r.updatedBy, r.fy]]);
-          updatedCount++;
+        if (keyRowMap[itemKey]) {
+          sheet.getRange(keyRowMap[itemKey], 1, 1, 9).setValues([rowData]);
         } else {
-          rowsToAppend.push([r.month, r.week, r.teamId, r.memberId, r.rId, r.value, r.timestamp, r.updatedBy, r.fy]);
+          appendRows.push(rowData);
+          keyRowMap[itemKey] = lastRow + appendRows.length;
         }
       }
 
-      if (rowsToAppend.length > 0) {
-        var startRow = sheet.getLastRow() + 1;
-        sheet.getRange(startRow, 1, rowsToAppend.length, 9).setValues(rowsToAppend);
+      if (appendRows.length > 0) {
+        sheet.getRange(sheet.getLastRow() + 1, 1, appendRows.length, 9).setValues(appendRows);
       }
 
       return ContentService.createTextOutput(JSON.stringify({
         status: "success",
         type: "Data_R",
-        inserted: rowsToAppend.length,
-        updated: updatedCount,
-        total: rows.length
+        upserted: rows.length,
+        appended: appendRows.length
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
@@ -846,49 +846,50 @@ function doPost(e) {
         return ContentService.createTextOutput(JSON.stringify({ status: "error", message: "Sheet Data_KR not found" }))
           .setMimeType(ContentService.MimeType.JSON);
       }
+
       var rows = payload.rows || [];
       var lastRow = sheet.getLastRow();
+      var keyRowMap = {};
 
-      var existingMap = {};
       if (lastRow >= 1) {
-        var existingData = sheet.getRange(1, 1, lastRow, 3).getValues();
-        for (var i = 0; i < existingData.length; i++) {
-          var k = String(existingData[i][0]).trim() + "_" +
-                  String(existingData[i][1]).trim() + "_" +
-                  String(existingData[i][2]).trim();
-          existingMap[k] = i + 1;
+        var existingKeys = sheet.getRange(1, 1, lastRow, 3).getValues();
+        for (var i = 0; i < existingKeys.length; i++) {
+          var k = [
+            String(existingKeys[i][0]).trim(),
+            String(existingKeys[i][1]).trim(),
+            String(existingKeys[i][2]).trim()
+          ].join("_");
+          keyRowMap[k] = i + 1;
         }
       }
 
-      var rowsToAppend = [];
-      var updatedCount = 0;
+      var appendRows = [];
+      for (var rIdx = 0; rIdx < rows.length; rIdx++) {
+        var r = rows[rIdx];
+        var rowData = [r.month, r.teamId, r.krId, r.value, r.timestamp, r.updatedBy, r.fy, r.reference || ""];
+        var itemKey = [
+          String(r.month).trim(),
+          String(r.teamId).trim(),
+          String(r.krId).trim()
+        ].join("_");
 
-      for (var j = 0; j < rows.length; j++) {
-        var r = rows[j];
-        var rowKey = String(r.month).trim() + "_" +
-                     String(r.teamId).trim() + "_" +
-                     String(r.krId).trim();
-
-        if (existingMap[rowKey]) {
-          var targetRow = existingMap[rowKey];
-          sheet.getRange(targetRow, 4, 1, 5).setValues([[r.value, r.timestamp, r.updatedBy, r.fy, r.reference || ""]]);
-          updatedCount++;
+        if (keyRowMap[itemKey]) {
+          sheet.getRange(keyRowMap[itemKey], 1, 1, 8).setValues([rowData]);
         } else {
-          rowsToAppend.push([r.month, r.teamId, r.krId, r.value, r.timestamp, r.updatedBy, r.fy, r.reference || ""]);
+          appendRows.push(rowData);
+          keyRowMap[itemKey] = lastRow + appendRows.length;
         }
       }
 
-      if (rowsToAppend.length > 0) {
-        var startRow = sheet.getLastRow() + 1;
-        sheet.getRange(startRow, 1, rowsToAppend.length, 8).setValues(rowsToAppend);
+      if (appendRows.length > 0) {
+        sheet.getRange(sheet.getLastRow() + 1, 1, appendRows.length, 8).setValues(appendRows);
       }
 
       return ContentService.createTextOutput(JSON.stringify({
         status: "success",
         type: "Data_KR",
-        inserted: rowsToAppend.length,
-        updated: updatedCount,
-        total: rows.length
+        upserted: rows.length,
+        appended: appendRows.length
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
@@ -905,11 +906,61 @@ function doPost(e) {
 
 function doGet(e) {
   return ContentService.createTextOutput(JSON.stringify({
-    status: "online",
-    system: "CC TEAM Google Sheet Sync Connector",
-    spreadsheet: "ALL_KR2026_PROD",
-    mode: "Smart Upsert (Anti-Duplicate Enabled)",
-    time: new Date().toISOString()
+    status: "ok",
+    message: "CC Sync Apps Script is ready (T18-Safe Smart Upsert Enabled)"
   })).setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * ล้างแถวซ้ำเฉพาะของทีม T18 เท่านั้น (ไม่แตะแถวของทีมอื่น T01-T23 เด็ดขาด)
+ */
+function cleanT18DuplicatesOnly() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  var rSheet = ss.getSheetByName("Data_R");
+  if (rSheet && rSheet.getLastRow() >= 1) {
+    var lastRow = rSheet.getLastRow();
+    var data = rSheet.getRange(1, 1, lastRow, 9).getValues();
+    var seenT18 = {};
+    var rowsToDelete = [];
+    for (var i = data.length - 1; i >= 0; i--) {
+      if (String(data[i][2]).trim() !== "T18") continue;
+      var key = [
+        String(data[i][0]).trim(),
+        String(data[i][1]).trim(),
+        "T18",
+        String(data[i][3]).trim(),
+        String(data[i][4]).trim()
+      ].join("_");
+      if (seenT18[key]) {
+        rowsToDelete.push(i + 1);
+      } else {
+        seenT18[key] = true;
+      }
+    }
+    for (var d = 0; d < rowsToDelete.length; d++) {
+      rSheet.deleteRow(rowsToDelete[d]);
+    }
+  }
+
+  var krSheet = ss.getSheetByName("Data_KR");
+  if (krSheet && krSheet.getLastRow() >= 1) {
+    var lastRowKR = krSheet.getLastRow();
+    var dataKR = krSheet.getRange(1, 1, lastRowKR, 8).getValues();
+    var seenT18KR = {};
+    var rowsToDeleteKR = [];
+    for (var j = dataKR.length - 1; j >= 0; j--) {
+      if (String(dataKR[j][1]).trim() !== "T18") continue;
+      var keyKR = [String(dataKR[j][0]).trim(), "T18", String(dataKR[j][2]).trim()].join("_");
+      if (seenT18KR[keyKR]) {
+        rowsToDeleteKR.push(j + 1);
+      } else {
+        seenT18KR[keyKR] = true;
+      }
+    }
+    for (var k = 0; k < rowsToDeleteKR.length; k++) {
+      krSheet.deleteRow(rowsToDeleteKR[k]);
+    }
+  }
 }
 `;

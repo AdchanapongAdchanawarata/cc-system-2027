@@ -806,7 +806,9 @@ export function exportTrainingReport(format: "pdf" | "csv") {
 export function exportMeetingReport(format: "pdf" | "csv") {
   let meetings: any[] = [];
   try {
-    const raw = localStorage.getItem("cc_meeting_tasks_v2");
+    const raw =
+      localStorage.getItem("cc_meeting_tasks_v3_fy70") ||
+      localStorage.getItem("cc_meeting_tasks_v2");
     if (raw) meetings = JSON.parse(raw);
   } catch (e) {
     console.error(e);

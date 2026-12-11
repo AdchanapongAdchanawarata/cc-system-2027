@@ -10,11 +10,17 @@ const GEMINI_MODELS = [
 
 interface AgendaInput {
   id?: string;
-  category: "info" | "continuous";
+  category: "info" | "continuous" | "other";
   title: string;
   assignees?: string[];
   notes?: string;
   completed?: boolean;
+}
+
+function getCatLabel(cat?: string): string {
+  if (cat === "continuous") return "วาระต่อเนื่อง";
+  if (cat === "other") return "วาระอื่นๆ";
+  return "วาระแจ้งเพื่อทราบ";
 }
 
 interface MeetingAnalysisRequest {
@@ -128,7 +134,7 @@ export async function POST(request: Request) {
 - ประธาน: ${chair || "ไม่ระบุ"}
 - ผู้จดบันทึก: ${recorder || "ไม่ระบุ"}
 - วาระการประชุม (${agendas.length} ข้อ):
-${agendas.map((a, i) => `${i + 1}. [${a.category === "continuous" ? "วาระต่อเนื่อง" : "แจ้งเพื่อทราบ"}] ${a.title}
+${agendas.map((a, i) => `${i + 1}. [${getCatLabel(a.category)}] ${a.title}
    - ผู้รับผิดชอบ: ${(a.assignees || []).join(", ") || "ไม่ระบุ"}
    - บันทึกเพิ่มเติม: ${a.notes || "ไม่มี"}`).join("\n")}
 

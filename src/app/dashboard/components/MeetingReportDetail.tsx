@@ -19,10 +19,12 @@ import ExportDataDropdown from "./ExportDataDropdown";
 import { getCloudJson, setCloudJson, CLOUD_KEYS } from "@/utils/cloudSyncService";
 
 // Interface definitions
+export type MeetingAgendaCategory = "info" | "continuous" | "other";
+
 export interface MeetingAgendaItem {
   id: string;
   title: string;
-  category: "info" | "continuous"; // info = วาระแจ้งเพื่อทราบ, continuous = วาระต่อเนื่อง
+  category: MeetingAgendaCategory; // info = 1. วาระแจ้งเพื่อทราบ, continuous = 2. วาระต่อเนื่อง, other = 3. วาระอื่นๆ
   completed: boolean;
   notes?: string;
   assignees?: string[]; // รายชื่อผู้รับผิดชอบ (เลือกได้หลายคน)
@@ -31,6 +33,79 @@ export interface MeetingAgendaItem {
   originMeetingDate?: string; // วันที่สั่งการครั้งแรก เช่น "2026-10-06"
   originMeetingTitle?: string; // การประชุมที่สั่งการครั้งแรก เช่น "การประชุม CC ประจำสัปดาห์ ครั้งที่ 1/ตุลาคม 2569"
   sourceMeetingId?: string;
+}
+
+export interface AgendaSectionConfig {
+  key: MeetingAgendaCategory;
+  sectionNum: 1 | 2 | 3;
+  title: string;
+  shortLabel: string;
+  emptyText: string;
+}
+
+export const AGENDA_SECTION_CONFIGS: AgendaSectionConfig[] = [
+  {
+    key: "info",
+    sectionNum: 1,
+    title: "1. วาระแจ้งเพื่อทราบ",
+    shortLabel: "แจ้งเพื่อทราบ",
+    emptyText: "ไม่มีวาระแจ้งเพื่อทราบ",
+  },
+  {
+    key: "continuous",
+    sectionNum: 2,
+    title: "2. วาระต่อเนื่อง",
+    shortLabel: "วาระต่อเนื่อง",
+    emptyText: "ไม่มีวาระต่อเนื่อง",
+  },
+  {
+    key: "other",
+    sectionNum: 3,
+    title: "3. วาระอื่นๆ",
+    shortLabel: "วาระอื่นๆ",
+    emptyText: "ไม่มีวาระอื่นๆ",
+  },
+];
+
+export function normalizeAgendaCategory(cat?: string): MeetingAgendaCategory {
+  if (cat === "continuous") return "continuous";
+  if (cat === "other") return "other";
+  return "info";
+}
+
+export function getAgendaCategoryLabel(cat?: string): string {
+  const norm = normalizeAgendaCategory(cat);
+  if (norm === "continuous") return "วาระต่อเนื่อง";
+  if (norm === "other") return "วาระอื่นๆ";
+  return "วาระแจ้งเพื่อทราบ";
+}
+
+export function sortAgendasByCanonicalOrder(agendas: MeetingAgendaItem[] = []): MeetingAgendaItem[] {
+  const rank: Record<MeetingAgendaCategory, number> = { info: 1, continuous: 2, other: 3 };
+  return [...agendas]
+    .map((a) => ({ ...a, category: normalizeAgendaCategory(a.category) }))
+    .sort((a, b) => rank[a.category] - rank[b.category]);
+}
+
+export function groupAgendasByCanonicalSection(agendas: MeetingAgendaItem[] = []): Array<
+  AgendaSectionConfig & {
+    items: Array<{ item: MeetingAgendaItem; subNumber: string }>;
+  }
+> {
+  const normalized = (agendas || []).map((a) => ({
+    ...a,
+    category: normalizeAgendaCategory(a.category),
+  }));
+  return AGENDA_SECTION_CONFIGS.map((sec) => {
+    const matched = normalized.filter((a) => a.category === sec.key);
+    return {
+      ...sec,
+      items: matched.map((item, idx) => ({
+        item,
+        subNumber: `${sec.sectionNum}.${idx + 1}`,
+      })),
+    };
+  });
 }
 
 export interface MeetingTask {
@@ -140,7 +215,12 @@ export default function MeetingReportDetail() {
           "cc_meeting_tasks_v3_fy70"
         );
         if (cloudData && Array.isArray(cloudData)) {
-          setMeetings(cloudData);
+          setMeetings(
+            cloudData.map((m) => ({
+              ...m,
+              agendas: sortAgendasByCanonicalOrder(m.agendas || []),
+            }))
+          );
         }
       } catch (err) {
         console.warn("Failed to load meetings from cloud:", err);
@@ -976,31 +1056,42 @@ function MeetingCaptureModal({
     }
   };
 
+  const groupedSections = useMemo(
+    () => groupAgendasByCanonicalSection(meeting.agendas),
+    [meeting.agendas]
+  );
+
   const handleCopyText = async () => {
-    let text = `📋 ${meeting.title}\n`;
-    text += `📅 วันที่: ${meeting.date}\n`;
-    if (meeting.chair) text += `👤 ประธาน: ${meeting.chair}\n`;
-    if (meeting.recorder) text += `📝 ผู้จดบันทึก: ${meeting.recorder}\n`;
-    text += `\n📌 วาระการประชุม & ข้อสั่งการ:\n`;
-    meeting.agendas.forEach((ag, idx) => {
-      const cat = ag.category === "continuous" ? "วาระต่อเนื่อง" : "แจ้งเพื่อทราบ";
-      text += `${idx + 1}. [${cat}] ${ag.title}\n`;
-      if (ag.assignees && ag.assignees.length > 0) {
-        text += `   • ผู้รับผิดชอบ: ${ag.assignees.join(", ")}\n`;
-      }
-      if (ag.notes) {
-        text += `   • รายละเอียด/มติ: ${ag.notes}\n`;
+    let text = `${meeting.title}\n`;
+    text += `วันที่ประชุม: ${formatThaiMeetingDate(meeting.date)} (รอบ ${meeting.monthName || "-"})\n`;
+    if (meeting.chair) text += `ประธาน: ${meeting.chair}\n`;
+    if (meeting.recorder) text += `ผู้จดบันทึก: ${meeting.recorder}\n`;
+
+    groupedSections.forEach((sec) => {
+      text += `\n${sec.title}\n`;
+      if (sec.items.length === 0) {
+        text += `   - ${sec.emptyText}\n`;
+      } else {
+        sec.items.forEach(({ item: ag, subNumber }) => {
+          text += `   ${subNumber} ${ag.title}${ag.completed ? " (ดำเนินการแล้ว)" : ""}\n`;
+          if (ag.notes) {
+            text += `       • รายละเอียด: ${ag.notes}\n`;
+          }
+          if (ag.assignees && ag.assignees.length > 0) {
+            text += `       • ผู้รับผิดชอบ: ${ag.assignees.join(", ")}\n`;
+          }
+        });
       }
     });
 
     if (meeting.observations) {
-      text += `\n💡 ข้อสังเกต:\n${meeting.observations}\n`;
+      text += `\nข้อสังเกต:\n${meeting.observations}\n`;
     }
     if (meeting.risks) {
-      text += `\n⚠️ ความเสี่ยง:\n${meeting.risks}\n`;
+      text += `\nความเสี่ยง:\n${meeting.risks}\n`;
     }
     if (meeting.solutions) {
-      text += `\n🎯 แนวทางแก้ไข:\n${meeting.solutions}\n`;
+      text += `\nแนวทางแก้ไข:\n${meeting.solutions}\n`;
     }
 
     try {
@@ -1035,60 +1126,50 @@ function MeetingCaptureModal({
           <div
             ref={cardRef}
             id="meeting-agenda-capture-card"
-            className="w-full max-w-[530px] bg-white p-6 sm:p-7 rounded-3xl border border-slate-200/90 shadow-md text-slate-800 space-y-4"
+            className="w-full max-w-[540px] bg-white p-6 sm:p-7 rounded-2xl border border-slate-200 shadow-sm text-slate-800 space-y-5"
           >
-            {/* Minimal Letterhead / Header */}
-            <div className="border-b border-slate-200 pb-3.5 space-y-2">
-              {/* Top Row: System Tag on Left, Meeting Type Badge on Right */}
+            {/* Minimal Formal Letterhead */}
+            <div className="border-b-2 border-slate-900 pb-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#f97316]" />
-                  <span className="text-[10px] uppercase font-bold tracking-widest text-slate-400">
-                    CMU STeP • CC SYSTEM
-                  </span>
-                </div>
-                <span className="text-[10px] px-2.5 py-0.5 rounded-full font-bold bg-slate-100 text-slate-700 border border-slate-200/90 shrink-0 shadow-2xs whitespace-nowrap">
-                  {meeting.meetingType === "executive" ? "👔 ประชุมผู้บริหาร STeP" : "👥 ประชุมภายในทีม CC"}
+                <span className="text-[10px] uppercase font-bold tracking-widest text-slate-500">
+                  CMU STeP • CC TEAM AGENDA
+                </span>
+                <span className="text-[10.5px] px-2.5 py-0.5 rounded-md font-bold bg-slate-100 text-slate-800 border border-slate-200 shrink-0 whitespace-nowrap">
+                  {meeting.meetingType === "executive" ? "ประชุมร่วมกับผู้บริหาร STeP" : "ประชุมภายในทีม CC"}
                 </span>
               </div>
 
-              {/* Title: Spans full width across the card grid */}
-              <h3 className="text-base sm:text-lg font-black text-slate-900 leading-snug tracking-tight w-full">
+              <h3 className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug tracking-tight w-full">
                 {meeting.title}
               </h3>
             </div>
 
-            {/* Meta details - จัดระเบียบชุดข้อมูลให้เป็นระเบียบ สวยงาม ชัดเจน ไม่ตัดคำ ขยับชิดขอบขวา */}
-            <div className="bg-[#f8f9fa] p-4 rounded-2xl border border-slate-200/80 space-y-3">
-              {/* Row 1: วันที่ประชุม & รอบประจำเดือน (รอบประจำเดือนขยับชิดขอบขวา) */}
-              <div className="flex items-center justify-between pb-3 border-b border-slate-200/70">
+            {/* Clean Structured Meta Grid */}
+            <div className="bg-slate-50/90 px-4 py-3.5 rounded-xl border border-slate-200 space-y-2.5">
+              <div className="flex items-center justify-between pb-2.5 border-b border-slate-200/80">
                 <div className="space-y-0.5">
-                  <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    <Calendar size={13} className="text-[#f97316] shrink-0" />
-                    <span>วันที่ประชุม</span>
+                  <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                    วันที่ประชุม
                   </div>
-                  <div className="font-extrabold text-slate-900 text-xs sm:text-[13px]">
+                  <div className="font-bold text-slate-900 text-xs sm:text-[13px]">
                     {formatThaiMeetingDate(meeting.date)}
                   </div>
                 </div>
-                <div className="space-y-0.5 text-right flex flex-col items-end">
-                  <div className="flex items-center justify-end gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    <Clock size={13} className="text-[#f97316] shrink-0" />
-                    <span>รอบประจำเดือน</span>
+                <div className="space-y-0.5 text-right">
+                  <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                    รอบประจำเดือน
                   </div>
-                  <div className="font-extrabold text-slate-900 text-xs sm:text-[13px]">
+                  <div className="font-bold text-slate-900 text-xs sm:text-[13px]">
                     {meeting.monthName || "-"}
                   </div>
                 </div>
               </div>
 
-              {/* Row 2: ประธาน & ผู้จดบันทึก (จัดสัดส่วนชัดเจน ไม่ตัดคำ ผู้จดบันทึกขยับชิดขอบขวา) */}
-              <div className="flex items-start justify-between gap-3 pt-0.5">
+              <div className="flex items-start justify-between gap-3">
                 {meeting.chair && (
                   <div className="space-y-0.5">
-                    <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                      <Award size={13} className="text-slate-500 shrink-0" />
-                      <span>ประธานการประชุม</span>
+                    <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                      ประธานการประชุม
                     </div>
                     <div className="font-bold text-slate-900 text-xs sm:text-[13px] leading-snug">
                       {meeting.chair}
@@ -1096,10 +1177,9 @@ function MeetingCaptureModal({
                   </div>
                 )}
                 {meeting.recorder && (
-                  <div className="space-y-0.5 text-right flex flex-col items-end ml-auto">
-                    <div className="flex items-center justify-end gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                      <UserCheck size={13} className="text-slate-500 shrink-0" />
-                      <span>ผู้จดบันทึก</span>
+                  <div className="space-y-0.5 text-right ml-auto">
+                    <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                      ผู้จดบันทึก
                     </div>
                     <div className="font-bold text-slate-900 text-xs sm:text-[13px] leading-snug">
                       {meeting.recorder}
@@ -1109,98 +1189,115 @@ function MeetingCaptureModal({
               </div>
             </div>
 
-            {/* Agendas list */}
-            <div className="space-y-2.5 pt-1">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                <FileText size={13} className="text-[#f97316]" />
-                <span>วาระการประชุม &amp; ข้อสั่งการ ({meeting.agendas.length} วาระ):</span>
-              </span>
-              <div className="space-y-2.5">
-                {meeting.agendas.map((ag, i) => (
-                  <div 
-                    key={ag.id} 
-                    className="p-4 rounded-2xl border border-slate-200/90 bg-white space-y-2.5 text-xs shadow-2xs hover:border-slate-300 transition-all"
-                  >
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white font-mono text-[10px] font-bold tracking-wider">
-                        0{i + 1}
-                      </span>
-                      <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold border ${
-                        ag.category === "continuous" 
-                          ? "bg-amber-50 text-amber-800 border-amber-200" 
-                          : "bg-blue-50 text-blue-800 border-blue-200"
-                      }`}>
-                        {ag.category === "continuous" ? "วาระต่อเนื่อง" : "แจ้งเพื่อทราบ"}
-                      </span>
-                      {ag.completed && (
-                        <span className="inline-flex items-center gap-1 text-[10px] px-2.5 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          <CheckCircle2 size={10} /> ดำเนินการแล้ว
-                        </span>
-                      )}
-                    </div>
-                    <div className="font-bold text-slate-900 leading-relaxed text-xs sm:text-[13px]">
-                      {ag.title}
-                    </div>
-                    {ag.notes && (
-                      <p className="text-[11px] text-slate-600 font-normal leading-relaxed border-l-2 border-[#f97316]/60 pl-2.5 py-0.5 bg-slate-50/60 rounded-r-lg">
-                        {ag.notes}
-                      </p>
-                    )}
-                    {ag.assignees && ag.assignees.length > 0 && (
-                      <div className="pt-2.5 border-t border-slate-100 flex items-center gap-2 flex-wrap">
-                        <span className="text-[11px] font-bold text-slate-500 shrink-0 flex items-center gap-1">
-                          <UserCheck size={12} className="text-[#f97316]" />
-                          ผู้รับผิดชอบ:
-                        </span>
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {ag.assignees.map((name) => (
-                            <span 
-                              key={name}
-                              className="px-3 py-1 rounded-full bg-[#f8f9fa] border border-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs"
-                            >
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#f97316] shrink-0" />
-                              {name}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+            {/* 3 Strictly Ordered Agenda Sections: 1. วาระแจ้งเพื่อทราบ -> 2. วาระต่อเนื่อง -> 3. วาระอื่นๆ */}
+            <div className="space-y-4">
+              {groupedSections.map((section) => (
+                <div key={section.key} className="space-y-2">
+                  {/* Clean Section Header */}
+                  <div className="flex items-center justify-between px-3.5 py-2 rounded-lg bg-slate-100 border-l-4 border-slate-900">
+                    <h4 className="text-xs sm:text-[13px] font-extrabold text-slate-900 tracking-tight">
+                      {section.title}
+                    </h4>
+                    <span className="text-[10.5px] font-semibold text-slate-500">
+                      {section.items.length > 0 ? `${section.items.length} วาระ` : "ไม่มีวาระ"}
+                    </span>
                   </div>
-                ))}
-              </div>
+
+                  {section.items.length === 0 ? (
+                    <div className="px-3.5 py-2.5 rounded-lg border border-dashed border-slate-200 bg-slate-50/50 text-[11px] text-slate-400">
+                      — {section.emptyText} —
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {section.items.map(({ item: ag, subNumber }) => (
+                        <div
+                          key={ag.id}
+                          className="p-3.5 rounded-xl border border-slate-200 bg-white space-y-2 text-xs"
+                        >
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="flex items-start gap-2 min-w-0">
+                              <span className="px-2 py-0.5 rounded bg-slate-900 text-white font-mono text-[10.5px] font-bold shrink-0 mt-0.5">
+                                {subNumber}
+                              </span>
+                              <div className="font-bold text-slate-900 leading-snug text-xs sm:text-[13.5px]">
+                                {ag.title}
+                              </div>
+                            </div>
+                            {ag.completed && (
+                              <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0 whitespace-nowrap">
+                                ✓ ดำเนินการแล้ว
+                              </span>
+                            )}
+                          </div>
+
+                          {ag.notes && (
+                            <p className="text-[11.5px] text-slate-600 font-normal leading-relaxed border-l-2 border-slate-300 pl-3 py-0.5 whitespace-pre-line">
+                              {ag.notes}
+                            </p>
+                          )}
+
+                          {ag.assignees && ag.assignees.length > 0 && (
+                            <div className="pt-2 border-t border-slate-100 flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+                                ผู้รับผิดชอบ:
+                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {ag.assignees.map((name) => (
+                                  <span
+                                    key={name}
+                                    className="px-2.5 py-0.5 rounded-md bg-slate-50 border border-slate-200 text-slate-800 text-[11px] font-semibold"
+                                  >
+                                    {name}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {ag.carriedFromMonth && (
+                            <div className="pt-1 text-[10.5px] text-slate-500 flex items-center justify-between">
+                              <span>สืบเนื่องจาก: {ag.originMeetingTitle || ag.carriedFromMonthName || ag.carriedFromMonth}</span>
+                              {ag.originMeetingDate && (
+                                <span className="font-mono text-[10px] text-slate-400">({ag.originMeetingDate})</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
 
-            {/* Observations / Risks if present */}
+            {/* Observations / Risks / Solutions if present */}
             {(meeting.observations || meeting.risks || meeting.solutions) && (
-              <div className="space-y-1.5 pt-2 border-t border-slate-100 text-xs">
+              <div className="space-y-1.5 pt-3 border-t border-slate-200 text-xs">
                 {meeting.observations && (
-                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-[11px]">
-                    <span className="font-bold text-slate-800">ข้อสังเกต: </span>
+                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] leading-relaxed">
+                    <span className="font-bold text-slate-900">ข้อสังเกต: </span>
                     <span className="text-slate-600">{meeting.observations}</span>
                   </div>
                 )}
                 {meeting.risks && (
-                  <div className="p-2.5 rounded-xl bg-rose-50/60 border border-rose-100 text-[11px]">
-                    <span className="font-bold text-rose-800">ความเสี่ยง: </span>
-                    <span className="text-rose-700">{meeting.risks}</span>
+                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] leading-relaxed">
+                    <span className="font-bold text-slate-900">ความเสี่ยง: </span>
+                    <span className="text-slate-600">{meeting.risks}</span>
                   </div>
                 )}
                 {meeting.solutions && (
-                  <div className="p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-100 text-[11px]">
-                    <span className="font-bold text-emerald-800">แนวทางแก้ไข: </span>
-                    <span className="text-emerald-700">{meeting.solutions}</span>
+                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] leading-relaxed">
+                    <span className="font-bold text-slate-900">แนวทางแก้ไข: </span>
+                    <span className="text-slate-600">{meeting.solutions}</span>
                   </div>
                 )}
               </div>
             )}
 
-            {/* Official document footer in capture image */}
-            <div className="pt-3 border-t border-slate-200/70 flex items-center justify-between text-[10px] text-slate-400 font-medium">
-              <span className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#f97316]" />
-                Creative &amp; Communication Team • CMU STeP
-              </span>
-              <span className="font-mono text-slate-400 font-semibold tracking-wider">CC AGENDA</span>
+            {/* Minimal Official Footer */}
+            <div className="pt-3 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-400 font-medium">
+              <span>Creative &amp; Communication Team • CMU STeP</span>
+              <span className="font-mono font-semibold tracking-wider">CC MEETING RECORD</span>
             </div>
           </div>
         </div>
@@ -1265,21 +1362,23 @@ function MeetingCard({
   onCapture: () => void;
 }) {
   const isSent = meeting.status === "sent";
+  const groupedSections = useMemo(
+    () => groupAgendasByCanonicalSection(meeting.agendas),
+    [meeting.agendas]
+  );
 
   return (
-    <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 transition-all duration-200 shadow-2xs hover:border-slate-300 dark:hover:border-zinc-700 space-y-4">
+    <div className="p-5 sm:p-6 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 transition-all duration-200 shadow-2xs hover:border-slate-300 dark:hover:border-zinc-700 space-y-5">
       {/* Top Header */}
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-zinc-800 pb-4">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-1.5">
             {meeting.meetingType === "executive" ? (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[11px] font-semibold shadow-2xs">
-                <Award size={12} />
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[11px] font-semibold">
                 ประชุมร่วมกับผู้บริหาร
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-800 dark:text-zinc-200 text-[11px] font-semibold border border-slate-200 dark:border-zinc-700">
-                <Users size={12} className="text-slate-500" />
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-zinc-800 text-slate-800 dark:text-zinc-200 text-[11px] font-semibold border border-slate-200 dark:border-zinc-700">
                 ประชุมภายในทีม CC
               </span>
             )}
@@ -1287,25 +1386,22 @@ function MeetingCard({
             {(meeting.isoLinked || meeting.meetingType === "executive") && (
               <a
                 href="/dashboard?view=data-reports&report=iso&tab=requirements-evidence"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-50 hover:bg-slate-100 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-600 dark:text-zinc-300 text-[11px] font-medium border border-slate-200 dark:border-zinc-700 transition-colors"
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-50 hover:bg-slate-100 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-600 dark:text-zinc-300 text-[11px] font-medium border border-slate-200 dark:border-zinc-700 transition-colors"
                 title="คลิกเพื่อเปิดรายงานข้อกำหนด ISO 9001 Tab 6"
               >
-                <Sparkles size={11} className="text-slate-400" />
                 <span>ISO 9001 Linked ➔</span>
               </a>
             )}
 
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-50 dark:bg-zinc-800/60 text-slate-600 dark:text-zinc-300 text-[11px] font-medium border border-slate-200/80 dark:border-zinc-700/80">
-              <Calendar size={11} className="text-[#f97316]" />
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-50 dark:bg-zinc-800/60 text-slate-600 dark:text-zinc-300 text-[11px] font-medium border border-slate-200/80 dark:border-zinc-700/80">
               {formatThaiMeetingDate(meeting.date)}
             </span>
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-50 dark:bg-zinc-800/60 text-slate-600 dark:text-zinc-300 text-[11px] font-medium border border-slate-200/80 dark:border-zinc-700/80">
-              <UserCheck size={11} className="text-slate-400" />
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-50 dark:bg-zinc-800/60 text-slate-600 dark:text-zinc-300 text-[11px] font-medium border border-slate-200/80 dark:border-zinc-700/80">
               ผู้จด: <span className="text-slate-900 dark:text-zinc-100 font-semibold">{meeting.recorder || "ไม่ระบุ"}</span>
             </span>
           </div>
 
-          <h4 className="text-base font-extrabold text-slate-900 dark:text-zinc-100 leading-snug pt-0.5">
+          <h4 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-zinc-100 leading-snug pt-0.5">
             {meeting.title}
           </h4>
           {meeting.chair && (
@@ -1318,7 +1414,7 @@ function MeetingCard({
         <div className="flex items-center gap-1 shrink-0">
           <button
             onClick={onCapture}
-            className="px-2.5 py-1 text-slate-600 hover:text-slate-900 dark:text-zinc-300 dark:hover:text-zinc-100 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer flex items-center gap-1 text-[11px] font-medium border border-slate-200/90 dark:border-zinc-700 shadow-2xs"
+            className="px-3 py-1.5 text-slate-700 hover:text-slate-900 dark:text-zinc-300 dark:hover:text-zinc-100 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer flex items-center gap-1.5 text-[11px] font-semibold border border-slate-200 dark:border-zinc-700"
             title="แคปหรือบันทึกภาพวาระการประชุม (สำหรับแจ้งทีมและผู้บริหาร)"
           >
             <Camera size={13} className="text-slate-500" />
@@ -1341,107 +1437,126 @@ function MeetingCard({
         </div>
       </div>
 
-      {/* Agendas list */}
-      <div className="space-y-3 pt-3 border-t border-slate-100 dark:border-zinc-800">
+      {/* 3 Ordered Agenda Sections: 1. วาระแจ้งเพื่อทราบ -> 2. วาระต่อเนื่อง -> 3. วาระอื่นๆ */}
+      <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-bold text-slate-700 dark:text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
-            <FileText size={13} className="text-slate-400" />
-            วาระการประชุม &amp; ข้อสั่งการ ({meeting.agendas.length} วาระ):
+          <span className="text-xs font-bold text-slate-600 dark:text-zinc-300 tracking-wide">
+            ระเบียบวาระการประชุม (รวม {meeting.agendas.length} วาระ)
           </span>
         </div>
 
-        <div className="space-y-2.5">
-          {meeting.agendas.map((ag, idx) => (
-            <div 
-              key={ag.id}
-              className={`p-3.5 sm:p-4 rounded-xl text-xs transition-all border ${
-                ag.completed 
-                  ? "bg-slate-50/50 dark:bg-zinc-900/40 border-slate-200/70 dark:border-zinc-800/70 text-slate-400" 
-                  : "bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 text-slate-800 dark:text-zinc-200 shadow-2xs hover:border-slate-300 dark:hover:border-zinc-700"
-              }`}
-            >
-              <div className="flex items-start gap-3">
-                <button
-                  type="button"
-                  onClick={() => onToggleAgenda(meeting.id, ag.id)}
-                  className="mt-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 cursor-pointer shrink-0 transition-colors"
-                  title={ag.completed ? "คลิกเพื่อยกเลิกสถานะเสร็จสิ้น" : "คลิกเพื่อทำเครื่องหมายว่าเสร็จสิ้น"}
-                >
-                  {ag.completed ? (
-                    <CheckSquare size={16} className="text-emerald-600 dark:text-emerald-400" />
-                  ) : (
-                    <Square size={16} className="text-slate-400 hover:text-slate-600 dark:hover:text-zinc-300" />
-                  )}
-                </button>
+        <div className="space-y-5">
+          {groupedSections.map((section) => (
+            <div key={section.key} className="space-y-2.5">
+              {/* Minimal Clear Section Header */}
+              <div className="flex items-center justify-between px-3.5 py-2 rounded-lg bg-slate-100/90 dark:bg-zinc-800/80 border-l-4 border-slate-900 dark:border-zinc-200">
+                <h5 className="text-[13px] sm:text-sm font-extrabold text-slate-900 dark:text-zinc-100 tracking-tight">
+                  {section.title}
+                </h5>
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
+                  {section.items.length > 0 ? `${section.items.length} วาระ` : "ไม่มีวาระ"}
+                </span>
+              </div>
 
-                <div className="flex-1 min-w-0 space-y-2">
-                  {/* Topic Category Tag & Index */}
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[11px] font-bold text-slate-400 dark:text-zinc-500 font-mono">
-                      วาระที่ {idx + 1}
-                    </span>
-                    <span className={`text-[10.5px] px-2.5 py-0.5 rounded-full font-semibold border ${
-                      ag.category === "continuous" 
-                        ? "bg-slate-200/80 text-slate-800 border-slate-300 dark:bg-zinc-700 dark:text-zinc-200 dark:border-zinc-600" 
-                        : "bg-slate-100 text-slate-700 border-slate-200 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-700"
-                    }`}>
-                      {ag.category === "continuous" ? "วาระต่อเนื่อง" : "แจ้งเพื่อทราบ"}
-                    </span>
-                    {ag.completed && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800">
-                        ✓ ดำเนินการแล้ว
-                      </span>
-                    )}
-                  </div>
+              {section.items.length === 0 ? (
+                <div className="px-4 py-2.5 rounded-xl border border-dashed border-slate-200 dark:border-zinc-800 bg-slate-50/40 dark:bg-zinc-900/40 text-xs text-slate-400">
+                  — {section.emptyText} —
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {section.items.map(({ item: ag, subNumber }) => (
+                    <div
+                      key={ag.id}
+                      className={`p-3.5 sm:p-4 rounded-xl text-xs transition-all border ${
+                        ag.completed
+                          ? "bg-slate-50/70 dark:bg-zinc-900/50 border-slate-200/80 dark:border-zinc-800"
+                          : "bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700"
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <button
+                          type="button"
+                          onClick={() => onToggleAgenda(meeting.id, ag.id)}
+                          className="mt-0.5 text-slate-400 hover:text-slate-800 dark:hover:text-zinc-200 cursor-pointer shrink-0 transition-colors"
+                          title={ag.completed ? "คลิกเพื่อยกเลิกสถานะเสร็จสิ้น" : "คลิกเพื่อทำเครื่องหมายว่าเสร็จสิ้น"}
+                        >
+                          {ag.completed ? (
+                            <CheckSquare size={16} className="text-emerald-600 dark:text-emerald-400" />
+                          ) : (
+                            <Square size={16} className="text-slate-400 hover:text-slate-600 dark:hover:text-zinc-300" />
+                          )}
+                        </button>
 
-                  {/* Agenda Title / Main Description */}
-                  <h5 className={`text-xs sm:text-[13px] leading-relaxed font-semibold ${
-                    ag.completed ? "line-through text-slate-400 dark:text-zinc-500" : "text-slate-900 dark:text-zinc-100"
-                  }`}>
-                    {ag.title}
-                  </h5>
+                        <div className="flex-1 min-w-0 space-y-2">
+                          {/* Sub-number + Clear Topic Heading + Completed Badge */}
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="flex items-start gap-2 min-w-0">
+                              <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 font-mono text-[11px] font-bold shrink-0 mt-0.5">
+                                {subNumber}
+                              </span>
+                              <h6
+                                className={`text-[13px] sm:text-sm leading-snug font-bold ${
+                                  ag.completed
+                                    ? "text-slate-500 dark:text-zinc-400"
+                                    : "text-slate-900 dark:text-zinc-100"
+                                }`}
+                              >
+                                {ag.title}
+                              </h6>
+                            </div>
 
-                  {/* Notes / Details */}
-                  {ag.notes && (
-                    <p className={`text-xs font-normal leading-relaxed ${
-                      ag.completed ? "text-slate-400" : "text-slate-600 dark:text-zinc-400"
-                    }`}>
-                      • {ag.notes}
-                    </p>
-                  )}
+                            {ag.completed && (
+                              <span className="text-[10.5px] px-2 py-0.5 rounded-md font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800 shrink-0 whitespace-nowrap">
+                                ✓ ดำเนินการแล้ว
+                              </span>
+                            )}
+                          </div>
 
-                  {/* Assignees Pill Badges: กรอบชื่อผู้รับผิดชอบโค้งมน มีหัวข้อชัดเจน */}
-                  {ag.assignees && ag.assignees.length > 0 && (
-                    <div className="pt-2 border-t border-slate-100 dark:border-zinc-800/80 flex items-center gap-2 flex-wrap">
-                      <span className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400 flex items-center gap-1 shrink-0">
-                        <UserCheck size={12} className="text-slate-400" />
-                        ผู้รับผิดชอบ:
-                      </span>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {ag.assignees.map((name) => (
-                          <span 
-                            key={name}
-                            className="px-2.5 py-0.5 rounded-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-semibold shadow-2xs inline-flex items-center gap-1.5 hover:border-slate-300 dark:hover:border-zinc-600 transition-colors"
-                          >
-                            <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-zinc-500 shrink-0" />
-                            {name}
-                          </span>
-                        ))}
+                          {/* Notes / Details */}
+                          {ag.notes && (
+                            <p
+                              className={`text-xs font-normal leading-relaxed border-l-2 border-slate-200 dark:border-zinc-700 pl-3 whitespace-pre-line ${
+                                ag.completed ? "text-slate-500 dark:text-zinc-500" : "text-slate-600 dark:text-zinc-300"
+                              }`}
+                            >
+                              {ag.notes}
+                            </p>
+                          )}
+
+                          {/* Minimal Assignees Row */}
+                          {ag.assignees && ag.assignees.length > 0 && (
+                            <div className="pt-2 border-t border-slate-100 dark:border-zinc-800/80 flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400 shrink-0">
+                                ผู้รับผิดชอบ:
+                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {ag.assignees.map((name) => (
+                                  <span
+                                    key={name}
+                                    className="px-2.5 py-0.5 rounded-md bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 text-[11.5px] font-semibold"
+                                  >
+                                    {name}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Carried over reference */}
+                          {ag.carriedFromMonth && (
+                            <div className="px-2.5 py-1.5 bg-slate-50 dark:bg-zinc-800/70 rounded-lg border border-slate-200/70 dark:border-zinc-700 text-[11px] text-slate-500 dark:text-zinc-400 flex items-center justify-between gap-2">
+                              <span>สืบเนื่องจาก: {ag.originMeetingTitle || ag.carriedFromMonthName || ag.carriedFromMonth}</span>
+                              {ag.originMeetingDate && (
+                                <span className="text-slate-400 font-mono text-[10px] shrink-0">({ag.originMeetingDate})</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  )}
-
-                  {/* Carried over reference */}
-                  {ag.carriedFromMonth && (
-                    <div className="p-2 bg-slate-100/90 dark:bg-zinc-800/80 rounded-xl border border-slate-200/80 dark:border-zinc-700 text-[11px] text-slate-700 dark:text-zinc-300 flex items-center justify-between">
-                      <span>📌 ยกยอดมาจาก: {ag.originMeetingTitle || ag.carriedFromMonthName || ag.carriedFromMonth}</span>
-                      {ag.originMeetingDate && (
-                        <span className="text-slate-400 font-mono text-[10px]">({ag.originMeetingDate})</span>
-                      )}
-                    </div>
-                  )}
+                  ))}
                 </div>
-              </div>
+              )}
             </div>
           ))}
         </div>
@@ -1559,32 +1674,40 @@ function MeetingEmailModal({
   const [extraCC, setExtraCC] = useState("");
   const [subject, setSubject] = useState(`[CC TEAM • บันทึกการประชุม] ${meeting.title} (${meeting.monthName})`);
   
-  // Build initial formal email body
+  // Build initial formal email body grouped strictly into 1. วาระแจ้งเพื่อทราบ -> 2. วาระต่อเนื่อง -> 3. วาระอื่นๆ
   const [emailBody, setEmailBody] = useState(() => {
+    const sections = groupAgendasByCanonicalSection(meeting.agendas);
     let text = `เรียน คณะผู้บริหาร และเพื่อนร่วมทีม CC ทุกท่าน\n\n`;
     text += `เรื่อง: รายงานสรุปบันทึกการประชุม และการติดตามข้อสั่งการประจำเดือน ${meeting.monthName}\n`;
     text += `วันที่ประชุม: ${meeting.date}\n`;
     text += `ประธานในที่ประชุม: ${meeting.chair || 'นายอัจชนะพงษ์ อัจชนะวราทา'}\n`;
     text += `ผู้จดบันทึกการประชุม: ${meeting.recorder || 'นางสาววาสิตา กอบธัญกิจ'}\n\n`;
     text += `------------------------------------------------------------\n`;
-    text += `1. สรุปวาระการประชุมและมติที่ประชุม\n`;
+    text += `สรุประเบียบวาระการประชุมและมติที่ประชุม\n`;
     text += `------------------------------------------------------------\n`;
-    meeting.agendas.forEach((ag, idx) => {
-      text += `${idx + 1}. [${ag.category === 'continuous' ? 'วาระต่อเนื่อง' : 'แจ้งเพื่อทราบ'}] ${ag.title}\n`;
-      text += `   • สถานะ: ${ag.completed ? '✅ ดำเนินการแล้วเสร็จ' : '⏳ อยู่ระหว่างดำเนินการ (ยกยอดต่อเนื่อง)'}\n`;
-      if (ag.assignees && ag.assignees.length > 0) {
-        text += `   • ผู้รับผิดชอบหลัก: 👤 ${ag.assignees.join(', ')}\n`;
+    sections.forEach((sec) => {
+      text += `\n${sec.title}\n`;
+      if (sec.items.length === 0) {
+        text += `   - ${sec.emptyText}\n`;
+      } else {
+        sec.items.forEach(({ item: ag, subNumber }) => {
+          text += `   ${subNumber} ${ag.title}\n`;
+          text += `       • สถานะ: ${ag.completed ? 'ดำเนินการแล้วเสร็จ' : sec.key === 'continuous' ? 'อยู่ระหว่างดำเนินการ (ติดตามต่อเนื่อง)' : 'รับทราบ/บันทึกมติ'}\n`;
+          if (ag.assignees && ag.assignees.length > 0) {
+            text += `       • ผู้รับผิดชอบ: ${ag.assignees.join(', ')}\n`;
+          }
+          if (ag.notes) text += `       • รายละเอียด/มติ: ${ag.notes}\n`;
+          if (ag.carriedFromMonth) {
+            text += `       • สืบเนื่องจาก: ${ag.originMeetingTitle || ag.carriedFromMonthName || ag.carriedFromMonth} (${ag.originMeetingDate || ag.carriedFromMonth})\n`;
+          }
+        });
       }
-      if (ag.notes) text += `   • รายละเอียด/ข้อสั่งการ: ${ag.notes}\n`;
-      if (ag.carriedFromMonth) {
-        text += `   • 📌 ข้อสั่งการค้างจาก: ${ag.originMeetingTitle || ag.carriedFromMonthName || ag.carriedFromMonth} (สั่งการเมื่อ: ${ag.originMeetingDate || ag.carriedFromMonth})\n`;
-      }
-      text += `\n`;
     });
+    text += `\n`;
 
     if (meeting.observations || meeting.risks || meeting.solutions) {
       text += `------------------------------------------------------------\n`;
-      text += `2. ข้อสังเกต ความเสี่ยง และแนวทางแก้ไขเชิงปฏิบัติการ\n`;
+      text += `ข้อสังเกต ความเสี่ยง และแนวทางแก้ไขเชิงปฏิบัติการ\n`;
       text += `------------------------------------------------------------\n`;
       if (meeting.observations) text += `• ข้อสังเกต: ${meeting.observations}\n`;
       if (meeting.risks) text += `• ความเสี่ยง: ${meeting.risks}\n`;
@@ -2169,17 +2292,26 @@ function CreateEditMeetingModal({
     }
   };
 
-  const handleAddAgenda = (cat: "info" | "continuous") => {
+  const handleAddAgenda = (cat: MeetingAgendaCategory) => {
     setAgendas(prev => [
       ...prev,
       {
-        id: `ag-${Date.now()}`,
-        title: cat === "info" ? "วาระแจ้งเพื่อทราบใหม่" : "วาระงานต่อเนื่องใหม่",
+        id: `ag-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title:
+          cat === "info"
+            ? "วาระแจ้งเพื่อทราบใหม่"
+            : cat === "continuous"
+            ? "วาระงานต่อเนื่องใหม่"
+            : "วาระอื่นๆ ใหม่",
         category: cat,
         completed: false,
         notes: ""
       }
     ]);
+  };
+
+  const handleUpdateAgendaCategory = (id: string, newCat: MeetingAgendaCategory) => {
+    setAgendas(prev => prev.map(a => a.id === id ? { ...a, category: newCat } : a));
   };
 
   const handleRemoveAgenda = (id: string) => {
@@ -2212,6 +2344,8 @@ function CreateEditMeetingModal({
       return;
     }
 
+    const orderedAgendas = sortAgendasByCanonicalOrder(agendas);
+
     const meetingToSave: MeetingTask = {
       id: initialMeeting?.id || `mtg-${monthKey}-${Date.now()}`,
       meetingType,
@@ -2222,7 +2356,7 @@ function CreateEditMeetingModal({
       recorder,
       chair,
       status: initialMeeting?.status || "draft",
-      agendas,
+      agendas: orderedAgendas,
       observations: observations.trim(),
       risks: risks.trim(),
       solutions: solutions.trim(),
@@ -2382,7 +2516,7 @@ function CreateEditMeetingModal({
             </div>
           </div>
 
-          {/* Section 2: วาระการประชุม & มติ (Agendas) */}
+          {/* Section 2: วาระการประชุม & มติ (Agendas - 3 หมวดชัดเจน) */}
           <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-2xs space-y-6">
             <div className="border-b border-slate-200 pb-4">
               <div className="flex items-center gap-3">
@@ -2392,205 +2526,139 @@ function CreateEditMeetingModal({
                 <div className="flex-1">
                   <div className="flex items-center gap-3 flex-wrap">
                     <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-                      วาระการประชุม &amp; มติ (Agendas)
+                      ระเบียบวาระการประชุม (Agendas)
                     </h3>
                     <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-xs font-bold border border-slate-200/80">
                       รวม {agendas.length} วาระ
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 font-normal mt-1">
-                    แยกสัดส่วนระหว่าง <strong className="text-slate-800">วาระแจ้งเพื่อทราบ</strong> และ <strong className="text-slate-800">วาระต่อเนื่อง</strong> (ยกยอดอัตโนมัติหากยังไม่สำเร็จ)
+                    จัดเรียงแยกตาม 3 หมวดหมู่มาตรฐานจากบนลงล่างเสมอ: <strong className="text-slate-800">1. วาระแจ้งเพื่อทราบ</strong> • <strong className="text-slate-800">2. วาระต่อเนื่อง</strong> • <strong className="text-slate-800">3. วาระอื่นๆ</strong>
                   </p>
                 </div>
               </div>
             </div>
 
-            {/* Sub-section A: วาระแจ้งเพื่อทราบ (Information Agendas) */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between px-1 pb-1">
-                <div className="flex items-center gap-2.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-slate-500" />
-                  <h4 className="text-sm font-bold text-slate-900 tracking-tight">
-                    กลุ่มวาระแจ้งเพื่อทราบ
-                  </h4>
-                  <span className="px-2 py-0.2 rounded-full bg-slate-100 text-slate-700 text-[11px] font-medium border border-slate-200">
-                    {agendas.filter(a => a.category === "info").length} ข้อ
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleAddAgenda("info")}
-                  className="flex items-center gap-1 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+            {AGENDA_SECTION_CONFIGS.map((secCfg, secIdx) => {
+              const secAgendas = agendas.filter((a) => normalizeAgendaCategory(a.category) === secCfg.key);
+              return (
+                <div
+                  key={secCfg.key}
+                  className={`space-y-3 ${secIdx > 0 ? "pt-5 border-t border-slate-200" : ""}`}
                 >
-                  <Plus size={14} strokeWidth={2.5} />
-                  <span>เพิ่มวาระ</span>
-                </button>
-              </div>
+                  <div className="flex items-center justify-between px-3.5 py-2 rounded-lg bg-slate-100 border-l-4 border-slate-900">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <h4 className="text-sm font-extrabold text-slate-900 tracking-tight">
+                        {secCfg.title}
+                      </h4>
+                      <span className="px-2 py-0.5 rounded-md bg-white text-slate-700 text-[11px] font-semibold border border-slate-200">
+                        {secAgendas.length} วาระ
+                      </span>
+                      {secCfg.key === "continuous" && (
+                        <span className="text-[11px] text-slate-500 font-medium">
+                          (ยกยอดอัตโนมัติหากยังไม่แล้วเสร็จ)
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAddAgenda(secCfg.key)}
+                      className="flex items-center gap-1 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white rounded-lg text-xs font-bold transition-all cursor-pointer shrink-0"
+                    >
+                      <Plus size={13} strokeWidth={2.5} />
+                      <span>เพิ่มวาระ</span>
+                    </button>
+                  </div>
 
-              {agendas.filter(a => a.category === "info").length === 0 ? (
-                <div className="p-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 text-center text-slate-400 text-xs">
-                  ยังไม่มีวาระแจ้งเพื่อทราบ — คลิกปุ่ม <strong>+ เพิ่มวาระ</strong> ด้านบน
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {agendas.map((ag, index) => {
-                    if (ag.category !== "info") return null;
-                    const infoIndex = agendas.slice(0, index + 1).filter(a => a.category === "info").length;
-                    return (
-                      <div 
-                        key={ag.id} 
-                        className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-50 transition-all space-y-2.5"
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-800 font-bold text-[10px] uppercase tracking-wider">
-                              แจ้งเพื่อทราบ #{infoIndex}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveAgenda(ag.id)}
-                            className="text-slate-400 hover:text-rose-600 text-[11px] font-medium px-2 py-0.5 rounded-md hover:bg-rose-50 transition-colors cursor-pointer"
+                  {secAgendas.length === 0 ? (
+                    <div className="p-3.5 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 text-center text-slate-400 text-xs">
+                      ยัง{secCfg.emptyText} — คลิกปุ่ม <strong>+ เพิ่มวาระ</strong> ด้านบน
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {secAgendas.map((ag, itemIdx) => {
+                        const subNum = `${secCfg.sectionNum}.${itemIdx + 1}`;
+                        return (
+                          <div
+                            key={ag.id}
+                            className="p-4 rounded-xl border border-slate-200 bg-white hover:border-slate-300 transition-all space-y-3"
                           >
-                            ลบข้อนี้
-                          </button>
-                        </div>
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="px-2 py-0.5 rounded bg-slate-900 text-white font-mono font-bold text-[11px]">
+                                  {subNum}
+                                </span>
+                                {/* Quick Category Switcher */}
+                                <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200">
+                                  {AGENDA_SECTION_CONFIGS.map((opt) => {
+                                    const active = normalizeAgendaCategory(ag.category) === opt.key;
+                                    return (
+                                      <button
+                                        key={opt.key}
+                                        type="button"
+                                        onClick={() => handleUpdateAgendaCategory(ag.id, opt.key)}
+                                        className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold transition-all cursor-pointer ${
+                                          active
+                                            ? "bg-white text-slate-900 shadow-2xs"
+                                            : "text-slate-500 hover:text-slate-800"
+                                        }`}
+                                      >
+                                        {opt.shortLabel}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveAgenda(ag.id)}
+                                className="text-slate-400 hover:text-rose-600 text-[11px] font-medium px-2 py-0.5 rounded-md hover:bg-rose-50 transition-colors cursor-pointer"
+                              >
+                                ลบวาระนี้
+                              </button>
+                            </div>
 
-                        <div className="space-y-2.5">
-                          <div>
-                            <label className="text-[10.5px] font-bold text-slate-600 block mb-1">
-                              เรื่อง / หัวข้อวาระ
-                            </label>
-                            <input
-                              type="text"
-                              value={ag.title}
-                              onChange={(e) => handleUpdateAgendaTitle(ag.id, e.target.value)}
-                              placeholder="หัวข้อวาระแจ้งเพื่อทราบ..."
-                              className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-slate-900 text-xs focus:outline-none focus:border-slate-800 focus:ring-1 focus:ring-slate-800/10"
-                            />
+                            <div className="space-y-2.5">
+                              <div>
+                                <label className="text-[10.5px] font-bold text-slate-700 block mb-1">
+                                  หัวข้อวาระ ({subNum})
+                                </label>
+                                <input
+                                  type="text"
+                                  value={ag.title}
+                                  onChange={(e) => handleUpdateAgendaTitle(ag.id, e.target.value)}
+                                  placeholder={`ระบุหัวข้อ${secCfg.shortLabel}...`}
+                                  className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-slate-900 text-xs focus:outline-none focus:border-slate-800 focus:ring-1 focus:ring-slate-800/10"
+                                />
+                              </div>
+
+                              <AgendaAssigneeSelector
+                                assignees={assignees}
+                                selectedAssignees={ag.assignees || []}
+                                onToggle={(name) => handleToggleAgendaAssignee(ag.id, name)}
+                              />
+
+                              <div>
+                                <label className="text-[10.5px] font-bold text-slate-700 block mb-1">
+                                  รายละเอียด / มติที่ประชุม / ข้อสั่งการ
+                                </label>
+                                <textarea
+                                  rows={2}
+                                  value={ag.notes || ""}
+                                  onChange={(e) => handleUpdateAgendaNotes(ag.id, e.target.value)}
+                                  placeholder="ระบุรายละเอียด สรุปมติ หรือข้อสั่งการ..."
+                                  className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-slate-700 text-xs focus:outline-none focus:border-slate-800 focus:ring-1 focus:ring-slate-800/10 resize-y leading-relaxed font-normal"
+                                />
+                              </div>
+                            </div>
                           </div>
-
-                          {/* Minimal Collapsible Agenda Assignee Selector */}
-                          <AgendaAssigneeSelector
-                            assignees={assignees}
-                            selectedAssignees={ag.assignees || []}
-                            onToggle={(name) => handleToggleAgendaAssignee(ag.id, name)}
-                          />
-
-                          <div>
-                            <label className="text-[10.5px] font-bold text-slate-600 block mb-1">
-                              สรุปเนื้อหา / ข้อชี้แจง (ถ้ามี)
-                            </label>
-                            <textarea
-                              rows={2}
-                              value={ag.notes || ""}
-                              onChange={(e) => handleUpdateAgendaNotes(ag.id, e.target.value)}
-                              placeholder="รายละเอียดสรุปเพื่อทราบ ข้อชี้แจง และข้อมูลประกอบการประชุม..."
-                              className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-slate-700 text-xs focus:outline-none focus:border-slate-800 focus:ring-1 focus:ring-slate-800/10 resize-y leading-relaxed font-normal"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-
-            {/* Sub-section B: วาระต่อเนื่อง (Continuous Agendas) */}
-            <div className="space-y-3 pt-4 border-t border-slate-200">
-              <div className="flex items-center justify-between px-1 pb-1">
-                <div className="flex items-center gap-2.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-slate-900" />
-                  <h4 className="text-sm font-bold text-slate-900 tracking-tight">
-                    กลุ่มวาระต่อเนื่อง &amp; ข้อสั่งการ (ยกยอดอัตโนมัติ)
-                  </h4>
-                  <span className="px-2 py-0.2 rounded-full bg-slate-100 text-slate-800 text-[11px] font-medium border border-slate-200">
-                    {agendas.filter(a => a.category === "continuous").length} ข้อ
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleAddAgenda("continuous")}
-                  className="flex items-center gap-1 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
-                >
-                  <Plus size={14} strokeWidth={2.5} />
-                  <span>เพิ่มวาระ</span>
-                </button>
-              </div>
-
-              {agendas.filter(a => a.category === "continuous").length === 0 ? (
-                <div className="p-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 text-center text-slate-400 text-xs">
-                  ยังไม่มีวาระต่อเนื่อง — คลิกปุ่ม <strong>+ เพิ่มวาระ</strong> เพื่อบันทึกงานที่จะติดตามผล
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {agendas.map((ag, index) => {
-                    if (ag.category !== "continuous") return null;
-                    const contIndex = agendas.slice(0, index + 1).filter(a => a.category === "continuous").length;
-                    return (
-                      <div 
-                        key={ag.id} 
-                        className="p-4 rounded-2xl border border-slate-200/90 bg-white hover:border-slate-300 transition-all space-y-3 shadow-2xs"
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-900 border border-slate-300 font-bold text-[10px] uppercase tracking-wider">
-                              วาระต่อเนื่อง #{contIndex}
-                            </span>
-                            <span className="text-[11px] text-slate-500 font-medium flex items-center gap-1">
-                              <CheckSquare size={12} className="text-slate-700" /> มีเช็กบ็อกซ์ติดตามในรายงาน (ยกยอดอัตโนมัติ)
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveAgenda(ag.id)}
-                            className="text-slate-400 hover:text-rose-600 text-[11px] font-medium px-2 py-0.5 rounded-md hover:bg-rose-50 transition-colors cursor-pointer"
-                          >
-                            ลบข้อนี้
-                          </button>
-                        </div>
-
-                        <div className="space-y-2.5">
-                          <div>
-                            <label className="text-[10.5px] font-bold text-slate-700 block mb-1">
-                              เรื่อง / หัวข้องานต่อเนื่อง
-                            </label>
-                            <input
-                              type="text"
-                              value={ag.title}
-                              onChange={(e) => handleUpdateAgendaTitle(ag.id, e.target.value)}
-                              placeholder="หัวข้องานหรือข้อสั่งการต่อเนื่อง..."
-                              className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-slate-900 text-xs focus:outline-none focus:border-slate-800 focus:ring-1 focus:ring-slate-800/10"
-                            />
-                          </div>
-
-                          {/* Minimal Collapsible Agenda Assignee Selector */}
-                          <AgendaAssigneeSelector
-                            assignees={assignees}
-                            selectedAssignees={ag.assignees || []}
-                            onToggle={(name) => handleToggleAgendaAssignee(ag.id, name)}
-                          />
-
-                          <div>
-                            <label className="text-[10.5px] font-bold text-slate-700 block mb-1">
-                              มติที่ประชุม / ข้อสั่งการ / รายละเอียดงาน
-                            </label>
-                            <textarea
-                              rows={2}
-                              value={ag.notes || ""}
-                              onChange={(e) => handleUpdateAgendaNotes(ag.id, e.target.value)}
-                              placeholder="ระบุมติที่ประชุม ข้อสั่งการ หรือกำหนดส่งมอบงาน..."
-                              className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-slate-700 text-xs focus:outline-none focus:border-slate-800 focus:ring-1 focus:ring-slate-800/10 resize-y leading-relaxed font-normal"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+              );
+            })}
           </div>
 
           {/* Section 3: การวิเคราะห์ ข้อสังเกต ความเสี่ยง & แนวทางแก้ไข */}

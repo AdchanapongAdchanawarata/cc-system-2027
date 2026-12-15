@@ -524,8 +524,7 @@ export async function GET(request: Request) {
             deltaRRows.length > 0
               ? await pushToGoogleSheetWebhook({ type: "Data_R", rows: deltaRRows })
               : { pushed: true, response: { status: "success", upserted: 0, appended: 0, unchangedSkipped: rRows.length } };
-          // Co-upsert Data_KR silently so SUM(Data_R) === Data_KR holds true on every single day of the month
-          const krSilentRes = await pushToGoogleSheetWebhook({ type: "Data_KR", rows: krRows });
+          // Weekly Friday sync ONLY updates Data_R (Data_TR is strictly recorded once per month on the last day of the month)
           const emailRes = await sendSyncEmails("R", { rRows, asOfDate: now, week, month, fy });
           await saveSyncRecord(syncKeyR, {
             syncedAt: now.toISOString(),
@@ -538,7 +537,6 @@ export async function GET(request: Request) {
             rowsCount: rRows.length,
             deltaPushedCount: deltaRRows.length,
             webhookRes,
-            krCoSynced: krSilentRes,
             emailRes,
           });
         } finally {
@@ -638,6 +636,7 @@ export async function POST(request: Request) {
       const allKRRows: SheetDataKRRow[] = [];
       const monthlySummaries: any[] = [];
 
+      const nowReal = new Date();
       for (const dt of dates) {
         const mRRows = calculateAllRRows(tasks, assignees, dt, body.updatedBy, {
           mode: "weekly_all_with_zeros",
@@ -646,12 +645,25 @@ export async function POST(request: Request) {
         const mKRRows = calculateAllKRRows(tasks, dt, body.updatedBy, assignees);
         const matrix = computeMonthlySheetMatrix(tasks, assignees, dt);
         allRRows.push(...mRRows);
-        allKRRows.push(...mKRRows);
+        // Only backfill Data_TR for completed past months (or if today is the last day of that month)
+        const isPastCompletedMonth =
+          dt.getFullYear() < nowReal.getFullYear() ||
+          (dt.getFullYear() === nowReal.getFullYear() && dt.getMonth() < nowReal.getMonth());
+        const tomorrowCheck = new Date(nowReal);
+        tomorrowCheck.setDate(tomorrowCheck.getDate() + 1);
+        const isTodayLastDayOfThisMonth =
+          dt.getFullYear() === nowReal.getFullYear() &&
+          dt.getMonth() === nowReal.getMonth() &&
+          tomorrowCheck.getMonth() !== nowReal.getMonth();
+        if (isPastCompletedMonth || isTodayLastDayOfThisMonth) {
+          allKRRows.push(...mKRRows);
+        }
         monthlySummaries.push({
           month: matrix.month,
           fy: matrix.fy,
           completedTasks: matrix.completedTaskCount,
           rRowsCount: mRRows.length,
+          trIncludedInMonthlyEnd: isPastCompletedMonth || isTodayLastDayOfThisMonth,
           trTotals: matrix.trTotals,
           rTotals: matrix.rTotals,
         });
@@ -755,9 +767,7 @@ export async function POST(request: Request) {
             deltaRRows.length > 0
               ? await pushToGoogleSheetWebhook({ type: "Data_R", rows: deltaRRows })
               : { pushed: true, response: { status: "success", upserted: 0, appended: 0, unchangedSkipped: rRows.length } };
-          // Co-upsert Data_KR if targetType is 'R' so SUM(Data_R) === Data_KR is always reconciled
-          const coSyncedKR =
-            targetType === "R" ? await pushToGoogleSheetWebhook({ type: "Data_KR", rows: krRows }) : null;
+          // Weekly R sync ONLY updates Data_R (Data_TR is recorded once per month at month-end)
           const emailRes = skipEmail
             ? { sent: false, skipped: true }
             : await sendSyncEmails("R", { rRows, asOfDate: now, week, month, fy });
@@ -774,7 +784,6 @@ export async function POST(request: Request) {
             count: rRows.length,
             deltaPushedCount: deltaRRows.length,
             webhook: webhookRes,
-            coSyncedKR,
             email: emailRes,
           };
         } finally {

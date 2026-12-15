@@ -937,11 +937,11 @@ function doPost(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
-    // 2. Data_KR - Composite Key: Month_TeamID_KR_ID
-    if (payload.type === "Data_KR") {
-      var sheet = ss.getSheetByName("Data_KR");
+    // 2. Data_TR (or legacy Data_KR) - Composite Key: Month_TeamID_TR_ID
+    if (payload.type === "Data_TR" || payload.type === "Data_KR") {
+      var sheet = ss.getSheetByName("Data_TR") || ss.getSheetByName("Data_KR");
       if (!sheet) {
-        return ContentService.createTextOutput(JSON.stringify({ status: "error", message: "Sheet Data_KR not found" }))
+        return ContentService.createTextOutput(JSON.stringify({ status: "error", message: "Sheet Data_TR / Data_KR not found" }))
           .setMimeType(ContentService.MimeType.JSON);
       }
 
@@ -1041,7 +1041,7 @@ function cleanT18DuplicatesOnly() {
     }
   }
 
-  var krSheet = ss.getSheetByName("Data_KR");
+  var krSheet = ss.getSheetByName("Data_TR") || ss.getSheetByName("Data_KR");
   if (krSheet && krSheet.getLastRow() >= 1) {
     var lastRowKR = krSheet.getLastRow();
     var dataKR = krSheet.getRange(1, 1, lastRowKR, 8).getValues();

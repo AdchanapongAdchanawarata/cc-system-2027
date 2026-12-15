@@ -267,12 +267,12 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
               <span>{isBackfilling ? "กำลังซิงค์ ต.ค.–ธ.ค...." : "ซิงค์ย้อนหลัง ต.ค.–ธ.ค."}</span>
             </button>
             <button
-              onClick={() => handleTriggerSync("both")}
+              onClick={() => handleTriggerSync(activeTab === "KR" ? "KR" : "R")}
               disabled={isSyncing || isBackfilling}
               className="px-5 py-2.5 rounded-full bg-[#18181B] text-white font-bold text-xs hover:bg-slate-800 disabled:opacity-50 flex items-center gap-2 shadow-xs transition-all cursor-pointer"
             >
               {isSyncing ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
-              <span>{isSyncing ? "กำลังนำส่งข้อมูล..." : `ซิงค์เดือน ${currentMonth} (R + TR)`}</span>
+              <span>{isSyncing ? "กำลังนำส่งข้อมูล..." : `ซิงค์เข้าชีต Data_${activeTab === "KR" ? "TR" : "R"} (${currentMonth})`}</span>
             </button>
           </div>
         </div>
@@ -293,7 +293,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
           <div className="bg-slate-50/80 rounded-2xl p-4 border border-slate-200/80">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-wider">
               <Clock size={14} className="text-emerald-600" />
-              <span>รอบนำส่งค่า T18TR1–T18TR3 (Data_KR)</span>
+              <span>รอบนำส่งค่า T18TR1–T18TR3 (Data_TR)</span>
             </div>
             <div className="text-lg font-black text-slate-900 mt-1">ทุกสิ้นเดือน เวลา 17.00 น.</div>
             <p className="text-[11px] text-slate-500 mt-0.5">
@@ -392,7 +392,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             }`}
           >
             <Users size={14} />
-            <span>2. ค่า T18TR1–T18TR3 รายทีม (Data_KR • {krRows.length} ตัวชี้วัด)</span>
+            <span>2. ค่า T18TR1–T18TR3 รายทีม (Data_TR • {krRows.length} ตัวชี้วัด)</span>
           </button>
 
           <button
@@ -537,7 +537,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                 </p>
               </div>
               <div className="text-xs text-slate-500">
-                พร้อมนำส่งเข้าชีต: <strong className="text-slate-800">Data_KR</strong>
+                พร้อมนำส่งเข้าชีต: <strong className="text-slate-800">Data_TR</strong>
               </div>
             </div>
 

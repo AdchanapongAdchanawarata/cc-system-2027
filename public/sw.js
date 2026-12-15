@@ -1,5 +1,5 @@
 // CC System Service Worker - Fresh Network First & Legacy Cache Cleaner
-const CACHE_NAME = 'cc-system-v14-meeting-agenda-3sections-20261211';
+const CACHE_NAME = 'cc-system-v15-meeting-capture-fullheight-20261215';
 const STATIC_ASSETS = [
   '/favicon.ico',
   '/manifest.webmanifest',

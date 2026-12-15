@@ -10,7 +10,7 @@ import {
   BarChart3, ThumbsUp, AlertTriangle, Target, Hourglass, Copy,
   Camera, Download, Loader2, UserPlus, User
 } from "lucide-react";
-import html2canvas from "html2canvas-pro";
+import { captureElementAsStyledCanvas } from "@/utils/captureDomToCanvas";
 import { createClient } from "@/utils/supabase/client";
 import { DEFAULT_MEMBER_METADATA, parseMemberRecord, isExecutive, isOperationalAssignee, sortMembersByCanonicalOrder } from "@/utils/memberProfile";
 import ModernSelect, { ModernSelectOption } from "@/components/ModernSelect";
@@ -997,18 +997,9 @@ function MeetingCaptureModal({
   };
 
   const captureCardCanvas = async (el: HTMLElement) => {
-    const fullHeight = Math.max(el.scrollHeight, el.offsetHeight);
-    const fullWidth = Math.max(el.scrollWidth, el.offsetWidth);
-    return html2canvas(el, {
+    return captureElementAsStyledCanvas(el, {
       scale: 2.5,
-      useCORS: true,
       backgroundColor: "#FFFFFF",
-      width: fullWidth,
-      height: fullHeight,
-      windowWidth: fullWidth + 64,
-      windowHeight: fullHeight + 120,
-      scrollY: 0,
-      logging: false,
     });
   };
 
@@ -1016,7 +1007,7 @@ function MeetingCaptureModal({
     if (!cardRef.current) return;
     setIsExporting(true);
     try {
-      await new Promise(r => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 80));
       const canvas = await captureCardCanvas(cardRef.current);
       const dataUrl = canvas.toDataURL("image/png");
       const link = document.createElement("a");
@@ -1037,23 +1028,24 @@ function MeetingCaptureModal({
     if (!cardRef.current) return;
     setIsExporting(true);
     try {
-      await new Promise(r => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 80));
       const canvas = await captureCardCanvas(cardRef.current);
-      canvas.toBlob(async (blob) => {
-        if (blob && navigator.clipboard && (window as any).ClipboardItem) {
-          try {
-            await navigator.clipboard.write([
-              new (window as any).ClipboardItem({ "image/png": blob })
-            ]);
-            showToast("✓ คัดลอกรูปภาพแล้ว! กด Ctrl+V วางใน LINE หรือแชตได้ทันที");
-          } catch (writeErr) {
-            console.error("ClipboardItem write error:", writeErr);
-            showToast("เบราว์เซอร์ไม่อนุญาตคัดลอกรูปภาพโดยตรง กรุณากดปุ่มดาวน์โหลดภาพ PNG แทน");
-          }
-        } else {
-          showToast("เบราว์เซอร์ไม่รองรับคัดลอกรูปภาพ กรุณากดปุ่มดาวน์โหลดภาพ PNG แทน");
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((b) => resolve(b), "image/png")
+      );
+      if (blob && navigator.clipboard && (window as any).ClipboardItem) {
+        try {
+          await navigator.clipboard.write([
+            new (window as any).ClipboardItem({ "image/png": blob }),
+          ]);
+          showToast("✓ คัดลอกรูปภาพแล้ว! กด Ctrl+V วางใน LINE หรือแชตได้ทันที");
+        } catch (writeErr) {
+          console.error("ClipboardItem write error:", writeErr);
+          showToast("เบราว์เซอร์ไม่อนุญาตคัดลอกรูปภาพโดยตรง กรุณากดปุ่มดาวน์โหลดภาพ PNG แทน");
         }
-      });
+      } else {
+        showToast("เบราว์เซอร์ไม่รองรับคัดลอกรูปภาพ กรุณากดปุ่มดาวน์โหลดภาพ PNG แทน");
+      }
     } catch (err) {
       console.error("Copy Image error:", err);
       showToast("เกิดข้อผิดพลาดในการสร้างภาพ");

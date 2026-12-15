@@ -7,7 +7,7 @@ import {
   Copy, Edit3, Search, RefreshCw, Calculator, History,
   ChevronRight, Lock, Unlock, Image as ImageIcon, Sparkles, CheckCircle2
 } from "lucide-react";
-import html2canvas from "html2canvas-pro";
+import { captureElementAsStyledCanvas } from "@/utils/captureDomToCanvas";
 import { jsPDF } from "jspdf";
 import { STEP_DOCUMENT_LOGO_BASE64 } from "@/utils/stepLogoBase64";
 import catalogData from "@/utils/stepQuotationCatalog.json";
@@ -619,11 +619,9 @@ export default function StepQuotationModal({
       const element = document.getElementById("step-quotation-a4-document");
       if (!element) throw new Error("Document element not found");
 
-      const canvas = await html2canvas(element, {
+      const canvas = await captureElementAsStyledCanvas(element, {
         scale: 2.5,
-        useCORS: true,
         backgroundColor: "#FFFFFF",
-        logging: false
       });
 
       const imgData = canvas.toDataURL("image/jpeg", 0.98);
@@ -658,11 +656,9 @@ export default function StepQuotationModal({
       const element = document.getElementById("step-quotation-a4-document");
       if (!element) throw new Error("Document element not found");
 
-      const canvas = await html2canvas(element, {
+      const canvas = await captureElementAsStyledCanvas(element, {
         scale: 2.5,
-        useCORS: true,
         backgroundColor: "#FFFFFF",
-        logging: false
       });
 
       const mimeType = formatType === "jpeg" ? "image/jpeg" : "image/png";

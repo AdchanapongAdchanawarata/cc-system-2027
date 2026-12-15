@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import { createClient } from '@supabase/supabase-js';
-import { shouldSendMorningBriefToday } from '@/utils/lineBotConfig';
+import { computeMonthlyLineQuotaPlan, shouldSendMorningBriefToday } from '@/utils/lineBotConfig';
 import { POST as notifyPOST } from '@/app/api/notify/route';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
@@ -14,16 +14,31 @@ function getSupabase() {
 }
 
 function getBangkokDate() {
-  const bkk = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Bangkok' }));
-  const hours = bkk.getHours();
-  const minutes = bkk.getMinutes();
-  const day = bkk.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
-  const yyyy = bkk.getFullYear();
-  const mm = String(bkk.getMonth() + 1).padStart(2, '0');
-  const dd = String(bkk.getDate()).padStart(2, '0');
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Bangkok',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+
+  const yyyy = Number(parts.find((p) => p.type === 'year')?.value || '2026');
+  const mmNum = Number(parts.find((p) => p.type === 'month')?.value || '1');
+  const ddNum = Number(parts.find((p) => p.type === 'day')?.value || '1');
+  let hours = Number(parts.find((p) => p.type === 'hour')?.value || '0');
+  if (hours === 24) hours = 0;
+  const minutes = Number(parts.find((p) => p.type === 'minute')?.value || '0');
+
+  const mm = String(mmNum).padStart(2, '0');
+  const dd = String(ddNum).padStart(2, '0');
   const dateStr = `${yyyy}-${mm}-${dd}`;
   const timeStr = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
-  return { hours, minutes, day, dateStr, timeStr, bkk };
+  const bkk = new Date(Date.UTC(yyyy, mmNum - 1, ddNum, hours, minutes));
+  const day = bkk.getUTCDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
+  return { hours, minutes, day, yyyy, mmNum, ddNum, dateStr, timeStr, bkk };
 }
 
 let memoryTracker: Record<string, any> = {};
@@ -126,7 +141,15 @@ async function invokeNotifyInProcess(action: string, extraBody: Record<string, a
 }
 
 function isActionLockedOrDone(dayRecord: Record<string, any>, actionKey: string): boolean {
-  if (dayRecord[actionKey]) return true;
+  if (!dayRecord) return false;
+  if (
+    dayRecord[actionKey] ||
+    dayRecord[`${actionKey}_manual`] ||
+    dayRecord[`${actionKey}_recovered`] ||
+    dayRecord[`${actionKey}_skipped`]
+  ) {
+    return true;
+  }
   const lockTime = dayRecord[`${actionKey}_lock`];
   if (typeof lockTime === 'number' && Date.now() - lockTime < 60000) {
     return true;
@@ -134,10 +157,21 @@ function isActionLockedOrDone(dayRecord: Record<string, any>, actionKey: string)
   return false;
 }
 
+function describeLineErrorThai(rawError?: string): string {
+  if (!rawError) return '';
+  if (rawError.includes('Length must be between 0 and 5000')) {
+    return 'LINE API ปฏิเสธข้อความยาวเกิน 5,000 ตัวอักษร (อัปเกรดระบบตัดแบ่งบอลลูนอัตโนมัติเรียบร้อยแล้ว พร้อมยิงชดเชยหรือข้ามได้ทันที)';
+  }
+  if (rawError.includes('429') || rawError.toLowerCase().includes('monthly limit')) {
+    return 'โควต้า LINE OA เต็มหรือเกินอัตราการส่งต่อวินาที (Rate Limit)';
+  }
+  return `LINE API Error: ${rawError.slice(0, 140)}`;
+}
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
   if (url.searchParams.get('mode') === 'status' || url.searchParams.get('inspect') === '1') {
-    return handleGetStatus(request);
+    return handleGetStatus();
   }
   return handleCronDispatch(request);
 }
@@ -149,92 +183,137 @@ export async function POST(request: Request) {
     if (body.action === 'force_run') {
       return handleForceRun(body);
     }
+    if (body.action === 'acknowledge_skip') {
+      return handleAcknowledgeSkip(body);
+    }
   } catch {}
   return handleCronDispatch(request);
 }
 
-async function handleGetStatus(request: Request) {
+const THAI_MONTHS = [
+  'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',
+];
+
+async function handleGetStatus() {
   try {
-    const { hours, minutes, day, dateStr, timeStr, bkk } = getBangkokDate();
+    const { hours, yyyy, mmNum, ddNum, dateStr, timeStr } = getBangkokDate();
     const tracker = await loadTrackerAsync();
-    const { getLineQuotaStatus, shouldSendMorningBriefToday } = await import('@/utils/lineBotConfig');
-    const [quota, pacing] = await Promise.all([
-      getLineQuotaStatus().catch(() => null),
-      shouldSendMorningBriefToday(bkk).catch(() => null),
+    const [quotaPlan, pacing] = await Promise.all([
+      computeMonthlyLineQuotaPlan({ dateInput: dateStr, tracker }).catch(() => null),
+      shouldSendMorningBriefToday(dateStr, tracker).catch(() => null),
     ]);
 
-    // Check for missed weekly reports in the past 14 days
-    const missedDetections: Array<{ date: string; type: string; reason: string }> = [];
-    const sortedDates = Object.keys(tracker).sort();
-    for (const d of sortedDates) {
-      if (d >= dateStr) continue; // Only check past dates
-      const [y, m, dt] = d.split('-').map(Number);
-      if (!y || !m || !dt) continue;
-      const testDate = new Date(y, m - 1, dt);
-      const dayOfWeek = testDate.getDay();
-      // Friday check (day 5)
-      if (dayOfWeek === 5) {
-        const lastDay = new Date(y, m, 0).getDate();
-        const isLastFriday = (dt + 7) > lastDay;
-        if (!isLastFriday) {
-          const record = tracker[d] || {};
-          if (!record.weekly_executive_report && !record.weekly_executive_report_manual) {
-            missedDetections.push({
-              date: d,
-              type: 'weekly_executive_report',
-              reason: 'วันศุกร์รอบปกติ (ไม่ใช่ศุกร์สิ้นเดือน) แต่ไม่มีประวัติการส่งรายงานผู้บริหาร 16:30 น. (อาจเกิดจาก Vercel Cron ไม่ได้ Trigger)',
-            });
-          }
+    const quota = quotaPlan
+      ? {
+          total: quotaPlan.total,
+          used: quotaPlan.used,
+          remaining: quotaPlan.remaining,
+          notyMembers: quotaPlan.notyMembers,
+          execMembers: quotaPlan.execMembers,
+        }
+      : null;
+
+    // ตรวจสอบรอบรายงานผู้บริหารที่ตกหล่นในเดือนปัจจุบัน (หรือย้อนหลัง 14 วัน)
+    const missedDetections: Array<{
+      date: string;
+      type: string;
+      reason: string;
+      errorType: 'api_error' | 'missed_trigger';
+      rawError?: string;
+    }> = [];
+
+    const curMonthIndex = mmNum - 1;
+    const lastDayCurMonth = new Date(Date.UTC(yyyy, curMonthIndex + 1, 0)).getUTCDate();
+
+    for (let d = 1; d <= lastDayCurMonth; d++) {
+      const fStr = `${yyyy}-${String(mmNum).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      if (fStr > dateStr) continue;
+      if (fStr === dateStr && hours < 17) continue; // ยังไม่พ้นรอบ 16:30 น. ของวันนี้
+
+      const dow = new Date(Date.UTC(yyyy, curMonthIndex, d)).getUTCDay();
+      const isLastFriday = dow === 5 && d + 7 > lastDayCurMonth;
+      if (dow === 5 && !isLastFriday) {
+        const record = tracker[fStr] || {};
+        const isDone = Boolean(
+          record.weekly_executive_report ||
+            record.weekly_executive_report_manual ||
+            record.weekly_executive_report_recovered ||
+            record.weekly_executive_report_skipped
+        );
+        if (!isDone) {
+          const rawErr = record.weekly_executive_report_error;
+          missedDetections.push({
+            date: fStr,
+            type: 'weekly_executive_report',
+            errorType: rawErr ? 'api_error' : 'missed_trigger',
+            rawError: rawErr || undefined,
+            reason: rawErr
+              ? describeLineErrorThai(String(rawErr))
+              : 'วันศุกร์รอบปกติ (ไม่ใช่ศุกร์สิ้นเดือน) แต่ไม่มีประวัติการส่งรายงานผู้บริหาร 16:30 น.',
+          });
         }
       }
     }
 
-    // Calculate upcoming events
-    const curYear = bkk.getFullYear();
-    const curMonth = bkk.getMonth();
-    const lastDayCurMonth = new Date(curYear, curMonth + 1, 0).getDate();
-
+    // คำนวณวันทำการสุดท้ายของเดือนปัจจุบัน และวันศุกร์รอบ Weekly Report ถัดไปแบบไดนามิก
     let lastWorkdayOfMonthDate = lastDayCurMonth;
     for (let dd = lastDayCurMonth; dd >= 1; dd--) {
-      const testD = new Date(curYear, curMonth, dd);
-      const dow = testD.getDay();
+      const dow = new Date(Date.UTC(yyyy, curMonthIndex, dd)).getUTCDay();
       if (dow >= 1 && dow <= 5) {
         lastWorkdayOfMonthDate = dd;
         break;
       }
     }
+    const mmStr = String(mmNum).padStart(2, '0');
+    const lastWorkdayStr = `${yyyy}-${mmStr}-${String(lastWorkdayOfMonthDate).padStart(2, '0')}`;
+    const curMonthThai = `${THAI_MONTHS[curMonthIndex]} ${yyyy + 543}`;
 
-    const mmStr = String(curMonth + 1).padStart(2, '0');
-    const lastWorkdayStr = `${curYear}-${mmStr}-${String(lastWorkdayOfMonthDate).padStart(2, '0')}`;
+    // หาวันศุกร์รอบ Weekly Report ถัดไป (ในเดือนนี้ หรือเดือนถัดไปหากเดือนนี้หมดรอบแล้ว)
+    let nextWeeklyStr = quotaPlan?.upcomingWeeklyDates?.[0] || '';
+    if (!nextWeeklyStr) {
+      const nextMonthYear = curMonthIndex === 11 ? yyyy + 1 : yyyy;
+      const nextMonthIdx = (curMonthIndex + 1) % 12;
+      const lastDayNext = new Date(Date.UTC(nextMonthYear, nextMonthIdx + 1, 0)).getUTCDate();
+      for (let d = 1; d <= lastDayNext; d++) {
+        const dow = new Date(Date.UTC(nextMonthYear, nextMonthIdx, d)).getUTCDay();
+        if (dow === 5 && d + 7 <= lastDayNext) {
+          nextWeeklyStr = `${nextMonthYear}-${String(nextMonthIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+          break;
+        }
+      }
+    }
 
     const upcomingEvents = [
-      {
-        action: 'monthly_performance_summary',
-        name: 'รายงานสรุปผลงานประจำเดือน & เป้าหมาย TR01–TR03 • R01–R08 (Monthly Performance Summary)',
-        targetGroup: 'CC TEAM (Executive)',
-        targetMembers: quota?.execMembers || 17,
-        scheduledDate: lastWorkdayStr,
-        scheduledTime: '09:00 น.',
-        isNextEvent: true,
-        note: 'วันทำการสุดท้ายของเดือน ตุลาคม ส่งตรงเข้ากลุ่ม CC TEAM สรุปผลงาน, Save Cost, โครงการ CC PM, KPI • TR01–TR03 • R01–R08 และผลประเมินความพึงพอใจ',
-      },
       {
         action: 'weekly_executive_report',
         name: 'รายงานสรุปผลงานประจำสัปดาห์ (Weekly Executive Report)',
         targetGroup: 'CC TEAM (Executive)',
-        targetMembers: quota?.execMembers || 17,
-        scheduledDate: '2026-11-06',
+        targetMembers: quota?.execMembers || 16,
+        scheduledDate: nextWeeklyStr,
         scheduledTime: '16:30 น.',
-        note: 'วันศุกร์แรกของเดือนพฤศจิกายน (วันศุกร์ที่ 30 ต.ค. ถูกยกเว้นเนื่องจากมีรายงานประจำเดือนช่วงเช้าแล้ว เพื่อไม่ให้ส่งซ้ำซ้อน)',
+        isNextEvent: Boolean(nextWeeklyStr && nextWeeklyStr <= lastWorkdayStr),
+        note: `ส่งทุกวันศุกร์เวลา 16:30 น. (ยกเว้นศุกร์สุดท้ายของเดือนซึ่งรวมอยู่ในรายงานประจำเดือน) เข้ากลุ่มผู้บริหาร (${quota?.execMembers || 16} ท่าน)`,
+      },
+      {
+        action: 'monthly_performance_summary',
+        name: 'รายงานสรุปผลงานประจำเดือน & เป้าหมาย TR01–TR03 • R01–R08 (Monthly Performance Summary)',
+        targetGroup: 'CC TEAM (Executive)',
+        targetMembers: quota?.execMembers || 16,
+        scheduledDate: lastWorkdayStr,
+        scheduledTime: '09:00 น.',
+        isNextEvent: !nextWeeklyStr || lastWorkdayStr < nextWeeklyStr,
+        note: `วันทำการสุดท้ายของเดือน ${curMonthThai} (${lastWorkdayStr}) ส่งตรงเข้ากลุ่ม CC TEAM (${quota?.execMembers || 16} ท่าน) สรุปผลงาน, Save Cost, โครงการ CC PM, KPI • TR01–TR03 • R01–R08 และผลประเมินความพึงพอใจ`,
       },
       {
         action: 'morning_brief',
         name: 'Morning Brief สรุปงานประจำวัน & แจกภารกิจ',
         targetGroup: 'Creative step (NOTY)',
-        targetMembers: quota?.notyMembers || 12,
-        scheduledTime: '09:00 น. (จันทร์ - พฤหัสฯ ตามการเกลี่ยโควต้า)',
-        note: pacing?.reason || 'ระบบเกลี่ยโควต้าสมดุล',
-      }
+        targetMembers: quota?.notyMembers || 14,
+        scheduledDate: quotaPlan?.plannedMorningBriefDates?.[0] || undefined,
+        scheduledTime: '09:00 น. (จันทร์ - พฤหัสฯ เกลี่ยพอดีโควต้า)',
+        note: quotaPlan?.scheduleDesc || pacing?.reason || 'ระบบเกลี่ยโควต้าสมดุลตามจำนวนสมาชิกจริง',
+      },
     ];
 
     return NextResponse.json({
@@ -244,6 +323,7 @@ async function handleGetStatus(request: Request) {
       todayStatus: tracker[dateStr] || {},
       tracker,
       quota,
+      quotaPlan,
       pacing,
       upcomingEvents,
       missedDetections,
@@ -253,10 +333,38 @@ async function handleGetStatus(request: Request) {
   }
 }
 
+async function handleAcknowledgeSkip(body: any) {
+  const targetDate = String(body.targetDate || '').trim();
+  const targetAction = String(body.targetAction || 'weekly_executive_report').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+    return NextResponse.json({ success: false, message: 'Invalid targetDate' }, { status: 400 });
+  }
+  if (!['weekly_executive_report', 'morning_brief', 'monthly_performance_summary'].includes(targetAction)) {
+    return NextResponse.json({ success: false, message: 'Invalid targetAction' }, { status: 400 });
+  }
+
+  try {
+    const tracker = await loadTrackerAsync();
+    if (!tracker[targetDate]) tracker[targetDate] = {};
+    tracker[targetDate][`${targetAction}_skipped`] = `SKIPPED_BY_ADMIN: ${new Date().toISOString()}`;
+    delete tracker[targetDate][`${targetAction}_error`];
+    await saveTrackerAsync(tracker);
+    return NextResponse.json({
+      success: true,
+      message: `บันทึกข้ามรอบ ${targetDate} (${targetAction}) และคืนโควต้าสำรองเข้าแผนเดือนนี้เรียบร้อยแล้ว`,
+    });
+  } catch (err: any) {
+    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+  }
+}
+
 async function handleForceRun(body: any) {
   const targetAction = body.targetAction;
+  const targetDate = typeof body.targetDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.targetDate)
+    ? body.targetDate
+    : '';
   const extra = body.extra || {};
-  const { dateStr, timeStr } = getBangkokDate();
+  const { dateStr } = getBangkokDate();
 
   if (!['weekly_executive_report', 'morning_brief', 'monthly_performance_summary'].includes(targetAction)) {
     return NextResponse.json({ success: false, message: 'Invalid targetAction' }, { status: 400 });
@@ -265,28 +373,36 @@ async function handleForceRun(body: any) {
   try {
     const { ok, data } = await invokeNotifyInProcess(targetAction, { force: true, ...extra });
     const tracker = await loadTrackerAsync();
-    if (!tracker[dateStr]) tracker[dateStr] = {};
+    const recordDate = targetDate || dateStr;
+    if (!tracker[recordDate]) tracker[recordDate] = {};
 
-    if (ok && (data?.lineSent || data?.skipped)) {
-      tracker[dateStr][`${targetAction}_manual`] = new Date().toISOString();
-      delete tracker[dateStr][`${targetAction}_error`];
-      if (body.targetDate && tracker[body.targetDate]) {
-        tracker[body.targetDate][`${targetAction}_recovered`] = new Date().toISOString();
+    if (ok && data?.lineSent === true) {
+      const nowIso = new Date().toISOString();
+      tracker[recordDate][`${targetAction}_manual`] = nowIso;
+      if (targetDate && targetDate !== dateStr) {
+        tracker[recordDate][`${targetAction}_recovered`] = nowIso;
       }
+      delete tracker[recordDate][`${targetAction}_error`];
       await saveTrackerAsync(tracker);
       return NextResponse.json({
         success: true,
-        message: `จัดส่ง ${targetAction} สำเร็จแล้ว`,
+        message: targetDate
+          ? `จัดส่งชดเชย ${targetAction} สำหรับรอบวันที่ ${targetDate} สำเร็จแล้ว`
+          : `จัดส่ง ${targetAction} สำเร็จแล้ว`,
         data,
       });
     } else {
-      tracker[dateStr][`${targetAction}_error`] = data?.error ? JSON.stringify(data.error) : 'lineSent was false';
+      const errStr = data?.error ? JSON.stringify(data.error) : 'lineSent was false';
+      tracker[recordDate][`${targetAction}_error`] = errStr;
       await saveTrackerAsync(tracker);
-      return NextResponse.json({
-        success: false,
-        message: `ไม่สามารถส่ง ${targetAction} ได้: ${data?.error ? JSON.stringify(data.error) : data?.message || 'LINE API or Server error'}`,
-        data,
-      }, { status: 500 });
+      return NextResponse.json(
+        {
+          success: false,
+          message: `ไม่สามารถส่ง ${targetAction} ได้: ${describeLineErrorThai(errStr)}`,
+          data,
+        },
+        { status: 500 }
+      );
     }
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
@@ -304,7 +420,7 @@ async function handleCronDispatch(request: Request) {
 
   isCronExecuting = true;
   try {
-    const { hours, minutes, day, dateStr, timeStr, bkk } = getBangkokDate();
+    const { hours, minutes, day, yyyy, mmNum, ddNum, dateStr, timeStr } = getBangkokDate();
     const tracker = await loadTrackerAsync();
     if (!tracker[dateStr]) {
       tracker[dateStr] = {};
@@ -314,44 +430,29 @@ async function handleCronDispatch(request: Request) {
     let trackerModified = false;
     const origin = new URL(request.url).origin || process.env.NEXT_PUBLIC_APP_URL || 'https://ccteam.vercel.app';
 
-    function isLastWorkdayOfMonth(bkkDate: Date): boolean {
-      const curDay = bkkDate.getDay();
-      if (curDay < 1 || curDay > 5) return false;
-      const year = bkkDate.getFullYear();
-      const month = bkkDate.getMonth();
-      const curDate = bkkDate.getDate();
-      const lastDayOfMonth = new Date(year, month + 1, 0).getDate();
+    const curMonthIndex = mmNum - 1;
+    const lastDayOfMonth = new Date(Date.UTC(yyyy, curMonthIndex + 1, 0)).getUTCDate();
 
-      for (let d = curDate + 1; d <= lastDayOfMonth; d++) {
-        const nextDate = new Date(year, month, d);
-        const nextDay = nextDate.getDay();
-        if (nextDay >= 1 && nextDay <= 5) {
-          return false;
-        }
+    const isLastWorkdayOfMonthCheck = (): boolean => {
+      if (day < 1 || day > 5) return false;
+      for (let d = ddNum + 1; d <= lastDayOfMonth; d++) {
+        const nextDow = new Date(Date.UTC(yyyy, curMonthIndex, d)).getUTCDay();
+        if (nextDow >= 1 && nextDow <= 5) return false;
       }
       return true;
-    }
+    };
 
-    function isLastFridayOfMonth(bkkDate: Date): boolean {
-      if (bkkDate.getDay() !== 5) return false;
-      const year = bkkDate.getFullYear();
-      const month = bkkDate.getMonth();
-      const curDate = bkkDate.getDate();
-      const lastDayOfMonth = new Date(year, month + 1, 0).getDate();
-      return (curDate + 7) > lastDayOfMonth;
-    }
-
+    const isLastFriday = day === 5 && ddNum + 7 > lastDayOfMonth;
     const isMonToThu = day >= 1 && day <= 4;
-    const isLastWorkday = isLastWorkdayOfMonth(bkk);
+    const isLastWorkday = isLastWorkdayOfMonthCheck();
 
     // 1. DAILY DISPATCH: 09:00 AM - Morning Brief (Workdays Mon-Thu, catch-up window 09:00 - 12:59 BKK)
-    // Sent to 'Creative step (NOTY)' with Dynamic Quota Balancing across weeks
     if (isMonToThu && !isLastWorkday && hours >= 9 && hours < 13 && !isActionLockedOrDone(tracker[dateStr], 'morning_brief')) {
       try {
         tracker[dateStr]['morning_brief_lock'] = Date.now();
         await saveTrackerAsync(tracker);
 
-        const pacing = await shouldSendMorningBriefToday(bkk);
+        const pacing = await shouldSendMorningBriefToday(dateStr, tracker);
         if (pacing.allowed) {
           const { ok, data } = await invokeNotifyInProcess('morning_brief', { force: true });
           if (ok && data?.lineSent) {
@@ -380,9 +481,8 @@ async function handleCronDispatch(request: Request) {
     }
 
     // 1.1 WEEKLY EXECUTIVE DISPATCH: Every Friday at 16:30 PM (catch-up window 16:30 - 22:59 BKK) -> Pushed to 'CC TEAM'
-    // Skip on the last Friday of month because Monthly Performance Summary covers it
     const isFridayReportWindow = day === 5 && ((hours === 16 && minutes >= 30) || (hours >= 17 && hours < 23));
-    if (isFridayReportWindow && !isLastFridayOfMonth(bkk) && !isActionLockedOrDone(tracker[dateStr], 'weekly_executive_report')) {
+    if (isFridayReportWindow && !isLastFriday && !isActionLockedOrDone(tracker[dateStr], 'weekly_executive_report')) {
       try {
         tracker[dateStr]['weekly_executive_report_lock'] = Date.now();
         await saveTrackerAsync(tracker);
@@ -404,6 +504,46 @@ async function handleCronDispatch(request: Request) {
         delete tracker[dateStr]['weekly_executive_report_lock'];
         trackerModified = true;
         console.error('Cron error on weekly_executive_report:', e);
+      }
+    }
+
+    // 1.2 AUTO-RECOVERY CATCHUP (Within 72h: Sat / Sun / Monday Morning 09:00-12:59 BKK for future Fridays >= 2026-12-18)
+    // หากวันศุกร์ 16:30 เกิดเหตุสุดวิสัยไม่ได้ส่ง ระบบจะส่งชดเชยให้อัตโนมัติเช้าวันจันทร์ (ไม่ปล่อยตกหล่นอีก)
+    const isMondayMorningCatchup = day === 1 && hours >= 9 && hours < 13;
+    if (isMondayMorningCatchup) {
+      const prevFriUtc = new Date(Date.UTC(yyyy, curMonthIndex, ddNum - 3));
+      const pfY = prevFriUtc.getUTCFullYear();
+      const pfM = prevFriUtc.getUTCMonth();
+      const pfD = prevFriUtc.getUTCDate();
+      const pfLastDay = new Date(Date.UTC(pfY, pfM + 1, 0)).getUTCDate();
+      const pfIsLastFriday = pfD + 7 > pfLastDay;
+      const pfStr = `${pfY}-${String(pfM + 1).padStart(2, '0')}-${String(pfD).padStart(2, '0')}`;
+
+      if (!pfIsLastFriday && pfStr >= '2026-12-18') {
+        if (!tracker[pfStr]) tracker[pfStr] = {};
+        if (!isActionLockedOrDone(tracker[pfStr], 'weekly_executive_report')) {
+          try {
+            tracker[pfStr]['weekly_executive_report_lock'] = Date.now();
+            await saveTrackerAsync(tracker);
+
+            const { ok, data } = await invokeNotifyInProcess('weekly_executive_report', { force: true });
+            if (ok && data?.lineSent) {
+              tracker[pfStr]['weekly_executive_report_recovered'] = new Date().toISOString();
+              delete tracker[pfStr]['weekly_executive_report_lock'];
+              delete tracker[pfStr]['weekly_executive_report_error'];
+              trackerModified = true;
+              triggeredActions.push(`weekly_executive_report_auto_recovered (${pfStr})`);
+            } else {
+              delete tracker[pfStr]['weekly_executive_report_lock'];
+              tracker[pfStr]['weekly_executive_report_error'] = data?.error ? JSON.stringify(data.error) : 'lineSent was false';
+              trackerModified = true;
+            }
+          } catch (e) {
+            delete tracker[pfStr]['weekly_executive_report_lock'];
+            trackerModified = true;
+            console.error('Auto-catchup error on weekly_executive_report:', e);
+          }
+        }
       }
     }
 

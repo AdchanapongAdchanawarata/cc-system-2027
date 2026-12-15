@@ -84,6 +84,40 @@ export default function GoogleSheetsAutoSyncWorker() {
           }
         }
       }
+
+      // 3. Tier-3 LINE Cron Passive Watchdog Heartbeat
+      // Pings /api/cron 5 minutes after scheduled windows (09:05–12:59 Mon–Fri & 16:35–22:59 Fri/Mon catchup)
+      // Throttled once per window via localStorage so Vercel Cron Tier-1 always runs first and no duplicate requests occur
+      const yyyy = nowBkk.getFullYear();
+      const mm = String(nowBkk.getMonth() + 1).padStart(2, "0");
+      const dd = String(nowBkk.getDate()).padStart(2, "0");
+      const bkkDateStr = `${yyyy}-${mm}-${dd}`;
+      const minute = nowBkk.getMinutes();
+
+      let lineWindowTag = "";
+      if (dayOfWeek >= 1 && dayOfWeek <= 5 && ((hour === 9 && minute >= 5) || (hour >= 10 && hour < 13))) {
+        lineWindowTag = "morning_0900";
+      } else if (dayOfWeek === 5 && ((hour === 16 && minute >= 35) || (hour >= 17 && hour < 23))) {
+        lineWindowTag = "friday_1630";
+      }
+
+      if (lineWindowTag) {
+        const watchdogKey = `cc_line_watchdog_v2_${bkkDateStr}_${lineWindowTag}`;
+        const inflightWatchdog = `${watchdogKey}_inflight`;
+        if (!localStorage.getItem(watchdogKey) && !sessionStorage.getItem(inflightWatchdog)) {
+          sessionStorage.setItem(inflightWatchdog, "true");
+          try {
+            const res = await fetch("/api/cron?source=client_watchdog", { cache: "no-store" });
+            if (res.ok) {
+              localStorage.setItem(watchdogKey, new Date().toISOString());
+            }
+          } catch {
+            // Silent passive fallback
+          } finally {
+            sessionStorage.removeItem(inflightWatchdog);
+          }
+        }
+      }
     }
 
     checkAndTriggerSync();

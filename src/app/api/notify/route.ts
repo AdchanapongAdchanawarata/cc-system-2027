@@ -434,12 +434,25 @@ ${targetUrl}
       };
 
       const targetId = notyGroupId || execGroupId;
+      if (body?.dryRun === true) {
+        const previewChunks = splitTextIntoLineChunks(lineMsg, 4400, 5);
+        return NextResponse.json({
+          success: true,
+          dryRun: true,
+          totalLength: lineMsg.length,
+          bubbleCount: previewChunks.length,
+          bubbleLengths: previewChunks.map((c) => c.length),
+        });
+      }
       const pushRes = await pushLineMessage(targetId, lineMsg, mentionPayload);
 
       return NextResponse.json({
-        success: true,
-        message: 'ส่ง Morning Brief ประจำวัน (ตรงไปตรงมา เน้น Action ด่วน) เข้ากลุ่ม NOTY เรียบร้อยแล้ว',
+        success: Boolean(pushRes.ok),
+        message: pushRes.ok
+          ? 'ส่ง Morning Brief ประจำวัน (ตรงไปตรงมา เน้น Action ด่วน) เข้ากลุ่ม NOTY เรียบร้อยแล้ว'
+          : 'ส่ง Morning Brief ไม่สำเร็จ กรุณาตรวจสอบรายละเอียดข้อผิดพลาดจาก LINE API',
         lineSent: pushRes.ok,
+        bubbleCount: (pushRes as any).bubbleCount,
         error: pushRes.ok ? undefined : pushRes.error,
       });
     }
@@ -933,7 +946,9 @@ ${targetUrl}
         lineMsg += `• ⚙️ **งานที่อยู่ระหว่างดำเนินการ (In Progress):** ${inProgressTasks.length} งาน\n`;
         lineMsg += `• 📋 **งานในคิวรอเริ่ม (To-Do List):** ${todoTasks.length} งาน\n`;
         lineMsg += `• 📥 **งานรอมอบหมายผู้รับผิดชอบ (Unassigned):** ${unassignedTasks.length} งาน\n`;
-        const satAvgStr = okrSummary.totalEvaluatedBriefs > 0 ? `${okrSummary.averageSatisfactionRate}% (ประเมินแล้ว ${evaluatedBriefs.length} งาน • เป้าหมาย ≥ 85%)` : 'ยังไม่มีการประเมินจริง (0%)';
+        const satAvgStr = okrSummary.totalEvaluatedBriefs > 0
+          ? `${okrSummary.averageSatisfactionRate}% (ประเมินแล้ว ${evaluatedBriefs.length} งาน • เป้าหมาย ≥ 85% • ${okrSummary.averageSatisfactionRate >= 85 ? 'บรรลุตามเกณฑ์' : 'ต่ำกว่าเกณฑ์'})`
+          : 'ยังไม่มีการประเมินจริง (0%)';
         lineMsg += `• 🌟 **ผลประเมินความพึงพอใจคุณภาพบริการ:** ${satAvgStr}\n\n`;
 
         if (completedThisWeek.length > 0) {
@@ -999,18 +1014,29 @@ ${targetUrl}
         lineMsg += `• **R08 (กำไรจาก มช.):** ฿${(rMap['R08']?.actual || 0).toLocaleString()} / ฿${(rMap['R08']?.activeTarget || 100000).toLocaleString()} บาท${(rMap['R08']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R08'].pipeline.toLocaleString()})` : ''}\n\n`;
 
         if (evaluatedBriefs.length > 0) {
-          lineMsg += `🌟 **ไฮไลต์ผลประเมินความพึงพอใจ (${evaluatedBriefs.length} งานที่ประเมินแล้ว):**\n`;
-          evaluatedBriefs.forEach((eb: any, idx: number) => {
+          const sortedEvaluated = [...evaluatedBriefs].sort((a: any, b: any) => {
+            const tA = new Date(a.details?.survey_submitted_at || a.completed_at || a.created_at || 0).getTime();
+            const tB = new Date(b.details?.survey_submitted_at || b.completed_at || b.created_at || 0).getTime();
+            return tB - tA;
+          });
+          const highlightLimit = 6;
+          const highlightedEval = sortedEvaluated.slice(0, highlightLimit);
+          lineMsg += `🌟 **ไฮไลต์ผลประเมินความพึงพอใจล่าสุด (${evaluatedBriefs.length} งานที่ประเมินแล้ว):**\n`;
+          highlightedEval.forEach((eb: any, idx: number) => {
             const scores = eb.details?.satisfaction_scores || {};
             const evalBy = scores.evaluatedBy || 'ผู้รับบริการ';
             const evalScore = scores.averagePercent || scores.scorePercent || eb.details?.satisfaction_rate || 100;
-            const comment = scores.comment || scores.suggestions || 'พึงพอใจระดับดีเยี่ยม';
+            const rawComment = String(scores.comment || scores.suggestions || 'พึงพอใจระดับดีเยี่ยม').trim();
+            const comment = rawComment.length > 180 ? `${rawComment.slice(0, 177)}...` : rawComment;
             lineMsg += `${idx + 1}. **${eb.project_name}** [Unit ${(eb.unit || '').toUpperCase()}]\n`;
             lineMsg += `   └ คะแนน: **${evalScore}%** (ประเมินโดย: ${evalBy})\n`;
             if (comment && comment !== 'ไม่มีข้อเสนอแนะเพิ่มเติม') {
               lineMsg += `   └ ความคิดเห็น: *"${comment}"*\n`;
             }
           });
+          if (evaluatedBriefs.length > highlightLimit) {
+            lineMsg += `   └ *(+ งานที่ประเมินแล้วก่อนหน้าอีก ${evaluatedBriefs.length - highlightLimit} งาน • รวมทั้งหมด ${evaluatedBriefs.length} งาน)*\n`;
+          }
           lineMsg += `\n`;
         }
 
@@ -1029,12 +1055,25 @@ ${targetUrl}
         lineMsg += `ขอให้คณะผู้บริหารและพี่ๆ ทุกท่านมีความสุขในวันศุกร์และสุดสัปดาห์นี้ครับ! 🌿☕`;
 
         const targetId = execGroupId || notyGroupId;
+        if (body?.dryRun === true) {
+          const previewChunks = splitTextIntoLineChunks(lineMsg, 4400, 5);
+          return NextResponse.json({
+            success: true,
+            dryRun: true,
+            totalLength: lineMsg.length,
+            bubbleCount: previewChunks.length,
+            bubbleLengths: previewChunks.map((c) => c.length),
+          });
+        }
         const pushRes = await pushLineMessage(targetId, lineMsg);
 
         return NextResponse.json({
-          success: true,
-          message: `จัดส่งรายงานประจำสัปดาห์ (วันศุกร์ 16:30 น.) เข้ากลุ่ม LINE CC TEAM เรียบร้อยแล้ว`,
+          success: Boolean(pushRes.ok),
+          message: pushRes.ok
+            ? `จัดส่งรายงานประจำสัปดาห์ (วันศุกร์ 16:30 น.) เข้ากลุ่ม LINE CC TEAM เรียบร้อยแล้ว`
+            : `จัดส่งรายงานประจำสัปดาห์ไม่สำเร็จ กรุณาตรวจสอบรายละเอียดข้อผิดพลาดจาก LINE API`,
           lineSent: pushRes.ok,
+          bubbleCount: (pushRes as any).bubbleCount,
           error: pushRes.ok ? undefined : pushRes.error,
           completedCount: completedThisWeek.length,
           inProgressCount: inProgressTasks.length
@@ -1249,7 +1288,7 @@ ${targetUrl}
         lineMsg += `• 🚫 **งานยกเลิก (Cancelled):** ${cancelledTasks.length} งาน\n`;
       }
       const monthSatStr = okrSummary.totalEvaluatedBriefs > 0
-        ? `${okrSummary.averageSatisfactionRate}% (ประเมินแล้ว ${evaluatedBriefs.length} งาน • เป้าหมาย ≥ 85%)`
+        ? `${okrSummary.averageSatisfactionRate}% (ประเมินแล้ว ${evaluatedBriefs.length} งาน • เป้าหมาย ≥ 85% • ${okrSummary.averageSatisfactionRate >= 85 ? 'บรรลุตามเกณฑ์' : 'ต่ำกว่าเกณฑ์'})`
         : 'ยังไม่มีการประเมินจริง (0%)';
       lineMsg += `• 🌟 **ผลประเมินความพึงพอใจคุณภาพบริการ:** ${monthSatStr}\n\n`;
 
@@ -1295,18 +1334,29 @@ ${targetUrl}
       lineMsg += `• **R08 (กำไรจาก มช.):** ฿${(rMap['R08']?.actual || 0).toLocaleString()} / ฿${(rMap['R08']?.activeTarget || 100000).toLocaleString()} บาท${(rMap['R08']?.pipeline || 0) > 0 ? ` (Pipeline ฿${rMap['R08'].pipeline.toLocaleString()})` : ''}\n\n`;
 
       if (evaluatedBriefs.length > 0) {
-        lineMsg += `🌟 **ไฮไลต์ผลประเมินความพึงพอใจ (${evaluatedBriefs.length} งานที่ประเมินแล้ว):**\n`;
-        evaluatedBriefs.forEach((eb: any, idx: number) => {
+        const sortedEvaluated = [...evaluatedBriefs].sort((a: any, b: any) => {
+          const tA = new Date(a.details?.survey_submitted_at || a.completed_at || a.created_at || 0).getTime();
+          const tB = new Date(b.details?.survey_submitted_at || b.completed_at || b.created_at || 0).getTime();
+          return tB - tA;
+        });
+        const highlightLimit = 6;
+        const highlightedEval = sortedEvaluated.slice(0, highlightLimit);
+        lineMsg += `🌟 **ไฮไลต์ผลประเมินความพึงพอใจล่าสุด (${evaluatedBriefs.length} งานที่ประเมินแล้ว):**\n`;
+        highlightedEval.forEach((eb: any, idx: number) => {
           const scores = eb.details?.satisfaction_scores || {};
           const evalBy = scores.evaluatedBy || 'ผู้รับบริการ';
           const evalScore = scores.averagePercent || scores.scorePercent || eb.details?.satisfaction_rate || 100;
-          const comment = scores.comment || scores.suggestions || 'พึงพอใจระดับดีเยี่ยม';
+          const rawComment = String(scores.comment || scores.suggestions || 'พึงพอใจระดับดีเยี่ยม').trim();
+          const comment = rawComment.length > 180 ? `${rawComment.slice(0, 177)}...` : rawComment;
           lineMsg += `${idx + 1}. **${eb.project_name}** [Unit ${(eb.unit || '').toUpperCase()}]\n`;
           lineMsg += `   └ คะแนน: **${evalScore}%** (ประเมินโดย: ${evalBy})\n`;
           if (comment && comment !== 'ไม่มีข้อเสนอแนะเพิ่มเติม') {
             lineMsg += `   └ ความคิดเห็น: *"${comment}"*\n`;
           }
         });
+        if (evaluatedBriefs.length > highlightLimit) {
+          lineMsg += `   └ *(+ งานที่ประเมินแล้วก่อนหน้าอีก ${evaluatedBriefs.length - highlightLimit} งาน • รวมทั้งหมด ${evaluatedBriefs.length} งาน)*\n`;
+        }
         lineMsg += `\n`;
       }
 
@@ -1325,12 +1375,25 @@ ${targetUrl}
       lineMsg += `ขอบคุณทีมงานทุกท่านที่ร่วมสร้างสรรค์ผลงานอย่างเต็มที่ครับ! 💪✨`;
 
       const targetId = execGroupId || notyGroupId;
+      if (body?.dryRun === true) {
+        const previewChunks = splitTextIntoLineChunks(lineMsg, 4400, 5);
+        return NextResponse.json({
+          success: true,
+          dryRun: true,
+          totalLength: lineMsg.length,
+          bubbleCount: previewChunks.length,
+          bubbleLengths: previewChunks.map((c) => c.length),
+        });
+      }
       const pushRes = await pushLineMessage(targetId, lineMsg);
 
       return NextResponse.json({
-        success: true,
-        message: `จัดส่งสรุปผลการดำเนินงานประจำเดือน ${monthNameThai} ${yearThai} เข้ากลุ่ม LINE สำเร็จ`,
+        success: Boolean(pushRes.ok),
+        message: pushRes.ok
+          ? `จัดส่งสรุปผลการดำเนินงานประจำเดือน ${monthNameThai} ${yearThai} เข้ากลุ่ม LINE สำเร็จ`
+          : `จัดส่งสรุปผลการดำเนินงานประจำเดือนไม่สำเร็จ กรุณาตรวจสอบข้อผิดพลาดจาก LINE API`,
         lineSent: pushRes.ok,
+        bubbleCount: (pushRes as any).bubbleCount,
         error: pushRes.ok ? undefined : pushRes.error,
         targetGroup: execGroupId ? 'CC TEAM' : 'Fallback Group'
       });

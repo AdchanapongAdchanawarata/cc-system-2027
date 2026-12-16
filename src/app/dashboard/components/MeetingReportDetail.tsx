@@ -11,6 +11,7 @@ import {
   Camera, Download, Loader2, UserPlus, User
 } from "lucide-react";
 import { captureElementAsStyledCanvas } from "@/utils/captureDomToCanvas";
+import { normalizeThaiTextSpacing } from "@/utils/thaiTypography";
 import { createClient } from "@/utils/supabase/client";
 import { DEFAULT_MEMBER_METADATA, parseMemberRecord, isExecutive, isOperationalAssignee, sortMembersByCanonicalOrder } from "@/utils/memberProfile";
 import ModernSelect, { ModernSelectOption } from "@/components/ModernSelect";
@@ -85,6 +86,28 @@ export function sortAgendasByCanonicalOrder(agendas: MeetingAgendaItem[] = []): 
   return [...agendas]
     .map((a) => ({ ...a, category: normalizeAgendaCategory(a.category) }))
     .sort((a, b) => rank[a.category] - rank[b.category]);
+}
+
+export function sanitizeMeetingTypography(m: MeetingTask): MeetingTask {
+  return {
+    ...m,
+    title: normalizeThaiTextSpacing(m.title),
+    chair: m.chair ? normalizeThaiTextSpacing(m.chair) : m.chair,
+    recorder: m.recorder ? normalizeThaiTextSpacing(m.recorder) : m.recorder,
+    observations: m.observations ? normalizeThaiTextSpacing(m.observations).replace(/\)\)/g, ")") : m.observations,
+    risks: m.risks ? normalizeThaiTextSpacing(m.risks) : m.risks,
+    solutions: m.solutions ? normalizeThaiTextSpacing(m.solutions) : m.solutions,
+    agendas: sortAgendasByCanonicalOrder(
+      (m.agendas || []).map((ag) => ({
+        ...ag,
+        title: normalizeThaiTextSpacing(ag.title),
+        notes: ag.notes ? normalizeThaiTextSpacing(ag.notes) : ag.notes,
+        originMeetingTitle: ag.originMeetingTitle
+          ? normalizeThaiTextSpacing(ag.originMeetingTitle)
+          : ag.originMeetingTitle,
+      }))
+    ),
+  };
 }
 
 export function groupAgendasByCanonicalSection(agendas: MeetingAgendaItem[] = []): Array<
@@ -190,7 +213,7 @@ export default function MeetingReportDetail() {
       if (saved) {
         try {
           const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) return parsed;
+          if (Array.isArray(parsed)) return parsed.map(sanitizeMeetingTypography);
         } catch (e) {
           console.error(e);
         }
@@ -215,12 +238,7 @@ export default function MeetingReportDetail() {
           "cc_meeting_tasks_v3_fy70"
         );
         if (cloudData && Array.isArray(cloudData)) {
-          setMeetings(
-            cloudData.map((m) => ({
-              ...m,
-              agendas: sortAgendasByCanonicalOrder(m.agendas || []),
-            }))
-          );
+          setMeetings(cloudData.map(sanitizeMeetingTypography));
         }
       } catch (err) {
         console.warn("Failed to load meetings from cloud:", err);
@@ -1000,6 +1018,7 @@ function MeetingCaptureModal({
     return captureElementAsStyledCanvas(el, {
       scale: 2.5,
       backgroundColor: "#FFFFFF",
+      fixedWidthPx: 600,
     });
   };
 
@@ -1124,7 +1143,7 @@ function MeetingCaptureModal({
           <div
             ref={cardRef}
             id="meeting-agenda-capture-card"
-            className="mx-auto h-fit w-full max-w-[560px] bg-white p-6 sm:p-7 rounded-2xl border border-slate-200 shadow-sm text-slate-800 space-y-5"
+            className="mx-auto h-fit w-full max-w-[600px] bg-white p-6 sm:p-7 rounded-2xl border border-slate-200 shadow-sm text-slate-800 space-y-5"
           >
             {/* Minimal Formal Letterhead */}
             <div className="border-b-2 border-slate-900 pb-3.5 space-y-2">
@@ -1137,48 +1156,48 @@ function MeetingCaptureModal({
                 </span>
               </div>
 
-              <h3 className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug tracking-tight w-full">
-                {meeting.title}
+              <h3 className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug w-full">
+                {normalizeThaiTextSpacing(meeting.title)}
               </h3>
             </div>
 
-            {/* Clean Symmetrical 2x2 Metadata Table */}
+            {/* Clean Proportional Metadata Table (3:2 ratio so full chair name + title fits cleanly without clipping) */}
             <div className="rounded-xl border border-slate-200 overflow-hidden bg-slate-50/70 divide-y divide-slate-200">
-              <div className="grid grid-cols-2 divide-x divide-slate-200">
-                <div className="px-3.5 py-2.5 space-y-0.5">
-                  <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+              <div className="grid grid-cols-5 divide-x divide-slate-200">
+                <div className="col-span-3 px-3.5 py-2.5 space-y-0.5">
+                  <div className="text-[10.5px] font-semibold text-slate-500">
                     วันที่ประชุม
                   </div>
-                  <div className="font-bold text-slate-900 text-xs sm:text-[13px]">
+                  <div className="font-bold text-slate-900 text-xs sm:text-[13px] leading-normal">
                     {formatThaiMeetingDate(meeting.date)}
                   </div>
                 </div>
-                <div className="px-3.5 py-2.5 space-y-0.5">
-                  <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                <div className="col-span-2 px-3.5 py-2.5 space-y-0.5">
+                  <div className="text-[10.5px] font-semibold text-slate-500">
                     รอบประจำเดือน
                   </div>
-                  <div className="font-bold text-slate-900 text-xs sm:text-[13px]">
-                    {meeting.monthName || "-"}
+                  <div className="font-bold text-slate-900 text-xs sm:text-[13px] leading-normal">
+                    {normalizeThaiTextSpacing(meeting.monthName) || "-"}
                   </div>
                 </div>
               </div>
 
               {(meeting.chair || meeting.recorder) && (
-                <div className="grid grid-cols-2 divide-x divide-slate-200">
-                  <div className="px-3.5 py-2.5 space-y-0.5">
-                    <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                <div className="grid grid-cols-5 divide-x divide-slate-200">
+                  <div className="col-span-3 px-3.5 py-2.5 space-y-0.5">
+                    <div className="text-[10.5px] font-semibold text-slate-500">
                       ประธานการประชุม
                     </div>
-                    <div className="font-bold text-slate-900 text-xs sm:text-[13px] leading-snug">
-                      {meeting.chair || "-"}
+                    <div className="font-bold text-slate-900 text-xs sm:text-[13px] leading-normal">
+                      {normalizeThaiTextSpacing(meeting.chair) || "-"}
                     </div>
                   </div>
-                  <div className="px-3.5 py-2.5 space-y-0.5">
-                    <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                  <div className="col-span-2 px-3.5 py-2.5 space-y-0.5">
+                    <div className="text-[10.5px] font-semibold text-slate-500">
                       ผู้จดบันทึก
                     </div>
-                    <div className="font-bold text-slate-900 text-xs sm:text-[13px] leading-snug">
-                      {meeting.recorder || "-"}
+                    <div className="font-bold text-slate-900 text-xs sm:text-[13px] leading-normal">
+                      {normalizeThaiTextSpacing(meeting.recorder) || "-"}
                     </div>
                   </div>
                 </div>
@@ -1196,11 +1215,11 @@ function MeetingCaptureModal({
                   <div className="flex items-center justify-between px-4 py-2.5 bg-slate-100 border-b border-slate-200">
                     <div className="flex items-center gap-2.5">
                       <span className="w-1 h-4 rounded-full bg-slate-900 shrink-0" />
-                      <h4 className="text-xs sm:text-[13px] font-extrabold text-slate-900 tracking-tight">
+                      <h4 className="text-xs sm:text-[13.5px] font-extrabold text-slate-900">
                         {section.title}
                       </h4>
                     </div>
-                    <span className="text-[10.5px] font-semibold text-slate-600 bg-white px-2 py-0.5 rounded border border-slate-200/90">
+                    <span className="text-[10.5px] font-semibold text-slate-600 bg-white px-2 py-0.5 rounded border border-slate-200/90 whitespace-nowrap">
                       {section.items.length > 0 ? `${section.items.length} วาระ` : "ไม่มีวาระ"}
                     </span>
                   </div>
@@ -1223,7 +1242,7 @@ function MeetingCaptureModal({
                             <div className="flex-1 min-w-0 space-y-2">
                               <div className="flex items-start justify-between gap-2.5">
                                 <div className="font-bold text-slate-900 leading-snug text-xs sm:text-[13.5px]">
-                                  {ag.title}
+                                  {normalizeThaiTextSpacing(ag.title)}
                                 </div>
                                 {ag.completed && (
                                   <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0 whitespace-nowrap">
@@ -1233,8 +1252,8 @@ function MeetingCaptureModal({
                               </div>
 
                               {ag.notes && (
-                                <div className="text-[11.5px] text-slate-600 font-normal leading-relaxed whitespace-pre-line bg-slate-50/70 px-3 py-2 rounded-lg border border-slate-200/70">
-                                  {ag.notes.trim()}
+                                <div className="text-[11.5px] text-slate-700 font-normal leading-relaxed whitespace-pre-line bg-slate-50/70 px-3.5 py-2.5 rounded-lg border border-slate-200/70">
+                                  {normalizeThaiTextSpacing(ag.notes)}
                                 </div>
                               )}
 
@@ -1242,16 +1261,16 @@ function MeetingCaptureModal({
                                 <div className="pt-1.5 space-y-1.5">
                                   {ag.assignees && ag.assignees.length > 0 && (
                                     <div className="flex items-start gap-2">
-                                      <span className="text-[11px] font-semibold text-slate-500 shrink-0 pt-0.5">
+                                      <span className="text-[11px] font-semibold text-slate-500 shrink-0 whitespace-nowrap pt-0.5">
                                         ผู้รับผิดชอบ:
                                       </span>
                                       <div className="flex items-center gap-1.5 flex-wrap">
                                         {ag.assignees.map((name) => (
                                           <span
                                             key={name}
-                                            className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200 text-slate-800 text-[11px] font-semibold"
+                                            className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200 text-slate-800 text-[11px] font-semibold whitespace-nowrap"
                                           >
-                                            {name}
+                                            {normalizeThaiTextSpacing(name)}
                                           </span>
                                         ))}
                                       </div>
@@ -1261,10 +1280,10 @@ function MeetingCaptureModal({
                                   {ag.carriedFromMonth && (
                                     <div className="text-[10.5px] text-slate-500 flex items-center justify-between gap-2 pt-0.5">
                                       <span>
-                                        สืบเนื่องจาก: {ag.originMeetingTitle || ag.carriedFromMonthName || ag.carriedFromMonth}
+                                        สืบเนื่องจาก: {normalizeThaiTextSpacing(ag.originMeetingTitle || ag.carriedFromMonthName || ag.carriedFromMonth)}
                                       </span>
                                       {ag.originMeetingDate && (
-                                        <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                                        <span className="font-mono text-[10px] text-slate-400 shrink-0 whitespace-nowrap">
                                           ({ag.originMeetingDate})
                                         </span>
                                       )}
@@ -1287,31 +1306,31 @@ function MeetingCaptureModal({
               <div className="rounded-xl border border-slate-200 overflow-hidden divide-y divide-slate-200 bg-white text-xs">
                 {meeting.observations && (
                   <div className="flex items-stretch">
-                    <div className="w-24 shrink-0 px-3 py-2.5 bg-slate-100/80 border-r border-slate-200 font-bold text-slate-900 text-[11px] flex items-start">
+                    <div className="w-24 shrink-0 px-3 py-2.5 bg-slate-100/80 border-r border-slate-200 font-bold text-slate-900 text-[11px] flex items-start whitespace-nowrap">
                       ข้อสังเกต
                     </div>
                     <div className="flex-1 px-3.5 py-2.5 text-[11.5px] text-slate-700 leading-relaxed whitespace-pre-line">
-                      {meeting.observations.replace(/\)\)/g, ")")}
+                      {normalizeThaiTextSpacing(meeting.observations).replace(/\)\)/g, ")")}
                     </div>
                   </div>
                 )}
                 {meeting.risks && (
                   <div className="flex items-stretch">
-                    <div className="w-24 shrink-0 px-3 py-2.5 bg-slate-100/80 border-r border-slate-200 font-bold text-slate-900 text-[11px] flex items-start">
+                    <div className="w-24 shrink-0 px-3 py-2.5 bg-slate-100/80 border-r border-slate-200 font-bold text-slate-900 text-[11px] flex items-start whitespace-nowrap">
                       ความเสี่ยง
                     </div>
                     <div className="flex-1 px-3.5 py-2.5 text-[11.5px] text-slate-700 leading-relaxed whitespace-pre-line">
-                      {meeting.risks}
+                      {normalizeThaiTextSpacing(meeting.risks)}
                     </div>
                   </div>
                 )}
                 {meeting.solutions && (
                   <div className="flex items-stretch">
-                    <div className="w-24 shrink-0 px-3 py-2.5 bg-slate-100/80 border-r border-slate-200 font-bold text-slate-900 text-[11px] flex items-start">
+                    <div className="w-24 shrink-0 px-3 py-2.5 bg-slate-100/80 border-r border-slate-200 font-bold text-slate-900 text-[11px] flex items-start whitespace-nowrap">
                       แนวทางแก้ไข
                     </div>
                     <div className="flex-1 px-3.5 py-2.5 text-[11.5px] text-slate-700 leading-relaxed whitespace-pre-line">
-                      {meeting.solutions}
+                      {normalizeThaiTextSpacing(meeting.solutions)}
                     </div>
                   </div>
                 )}
@@ -1556,7 +1575,7 @@ function MeetingCard({
                             <div className="pt-1 space-y-1.5">
                               {ag.assignees && ag.assignees.length > 0 && (
                                 <div className="flex items-start gap-2">
-                                  <span className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400 shrink-0 pt-0.5">
+                                  <span className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400 shrink-0 whitespace-nowrap pt-0.5">
                                     ผู้รับผิดชอบ:
                                   </span>
                                   <div className="flex items-center gap-1.5 flex-wrap">
@@ -2402,7 +2421,7 @@ function CreateEditMeetingModal({
 
     const orderedAgendas = sortAgendasByCanonicalOrder(agendas);
 
-    const meetingToSave: MeetingTask = {
+    const meetingToSave: MeetingTask = sanitizeMeetingTypography({
       id: initialMeeting?.id || `mtg-${monthKey}-${Date.now()}`,
       meetingType,
       monthKey,
@@ -2419,7 +2438,7 @@ function CreateEditMeetingModal({
       emailSentAt: initialMeeting?.emailSentAt,
       emailRecipientCount: initialMeeting?.emailRecipientCount,
       isoLinked: meetingType === "executive" ? true : isoLinked,
-    };
+    });
 
     onSave(meetingToSave);
   };

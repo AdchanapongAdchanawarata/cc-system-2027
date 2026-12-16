@@ -17,6 +17,11 @@ import {
   Check,
   Calendar,
   History,
+  Star,
+  MessageSquare,
+  ShieldCheck,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import {
   TEAM_MEMBERS,
@@ -36,6 +41,15 @@ import {
   SheetDataRRow,
   SheetDataKRRow,
 } from "@/utils/googleSheetsSync";
+import {
+  computeCustomerFeedback18CCData,
+  feedbackScoresToTSV,
+  feedbackCommentsToTSV,
+  feedback18CCToCSV,
+  CUSTOMER_FEEDBACK_SHEET_URL,
+  CUSTOMER_FEEDBACK_18CC_APPS_SCRIPT,
+  FeedbackQuarterCode,
+} from "@/utils/customerFeedbackSheetSync";
 
 interface GoogleSheetsSyncHubProps {
   tasks?: any[];
@@ -43,13 +57,19 @@ interface GoogleSheetsSyncHubProps {
 }
 
 export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: GoogleSheetsSyncHubProps) {
-  const [activeTab, setActiveTab] = useState<"R" | "KR" | "guide">("R");
+  const [activeTab, setActiveTab] = useState<"R" | "KR" | "FEEDBACK_18CC" | "guide">("R");
   const [isSyncing, setIsSyncing] = useState(false);
   const [isBackfilling, setIsBackfilling] = useState(false);
   const [syncStatus, setSyncStatus] = useState<{ success?: boolean; message?: string; syncedAt?: string } | null>(null);
   const [copiedType, setCopiedType] = useState<string | null>(null);
   const [webhookUrl, setWebhookUrl] = useState("");
   const [isSavingUrl, setIsSavingUrl] = useState(false);
+
+  // Customer Feedback (18-CC) Cloud Webhook State
+  const [feedbackWebhookUrl, setFeedbackWebhookUrl] = useState("");
+  const [isSavingFeedbackUrl, setIsSavingFeedbackUrl] = useState(false);
+  const [feedbackLastSyncedAt, setFeedbackLastSyncedAt] = useState<string | null>(null);
+  const [showFeedbackScript, setShowFeedbackScript] = useState(false);
 
   // Month selector for monthly reporting
   const monthOptions = useMemo(() => {
@@ -93,9 +113,31 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
     return calculateAllKRRows(tasks, selectedDate, undefined, assignees);
   }, [tasks, assignees, selectedDate]);
 
+  const feedbackData = useMemo(() => {
+    return computeCustomerFeedback18CCData(tasks, selectedDate);
+  }, [tasks, selectedDate]);
+
   useEffect(() => {
     const saved = localStorage.getItem("cc_google_sheets_webhook_url");
     if (saved) setWebhookUrl(saved);
+    const savedFb = localStorage.getItem("cc_customer_feedback_18cc_webhook_url");
+    if (savedFb) setFeedbackWebhookUrl(savedFb);
+
+    // โหลดค่า Webhook URL ของแท็บ 18-CC จากฐานข้อมูลกลาง Supabase
+    fetch("/api/sheets-sync", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (json?.feedback18CCConfig) {
+          if (json.feedback18CCConfig.webhookUrl) {
+            setFeedbackWebhookUrl(json.feedback18CCConfig.webhookUrl);
+            localStorage.setItem("cc_customer_feedback_18cc_webhook_url", json.feedback18CCConfig.webhookUrl);
+          }
+          if (json.feedback18CCConfig.lastSyncedAt) {
+            setFeedbackLastSyncedAt(json.feedback18CCConfig.lastSyncedAt);
+          }
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const handleSaveWebhookUrl = () => {
@@ -103,30 +145,87 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
     localStorage.setItem("cc_google_sheets_webhook_url", webhookUrl.trim());
     setTimeout(() => {
       setIsSavingUrl(false);
-      alert("บันทึก Google Apps Script Webhook URL เรียบร้อยแล้ว!");
+      alert("บันทึก Google Apps Script Webhook URL (ALL_KR2026_PROD) เรียบร้อยแล้ว!");
     }, 400);
   };
 
-  const handleCopyTSV = (type: "R" | "KR") => {
-    const text = type === "R" ? rRowsToTSV(rRows) : krRowsToTSV(krRows);
+  const handleSaveFeedbackWebhookUrl = async () => {
+    setIsSavingFeedbackUrl(true);
+    setSyncStatus(null);
+    const cleanUrl = feedbackWebhookUrl.trim();
+    localStorage.setItem("cc_customer_feedback_18cc_webhook_url", cleanUrl);
+    try {
+      const res = await fetch("/api/sheets-sync", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ feedbackWebhookUrl: cleanUrl }),
+      });
+      const json = await res.json();
+      if (res.ok && json.status === "success") {
+        const foundTab = json.healthCheck?.foundTargetTab;
+        const healthMsg =
+          foundTab === true
+            ? " • ตรวจสอบพบแท็บ 18-CC พร้อมซิงค์ทันที!"
+            : foundTab === false
+            ? " • คำเตือน: ไม่พบแท็บชื่อ 18-CC ในไฟล์ปลายทาง กรุณาตรวจสอบชื่อแท็บ"
+            : "";
+        setSyncStatus({
+          success: true,
+          message: `${json.message}${healthMsg}`,
+          syncedAt: new Date().toLocaleTimeString("th-TH"),
+        });
+      } else {
+        setSyncStatus({
+          success: false,
+          message: json.message || "ไม่สามารถบันทึก Webhook URL สำหรับแท็บ 18-CC ได้",
+          syncedAt: new Date().toLocaleTimeString("th-TH"),
+        });
+      }
+    } catch (err: any) {
+      setSyncStatus({
+        success: false,
+        message: err.message || "เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์",
+        syncedAt: new Date().toLocaleTimeString("th-TH"),
+      });
+    } finally {
+      setIsSavingFeedbackUrl(false);
+    }
+  };
+
+  const handleCopyTSV = (type: "R" | "KR" | "FB_SCORES" | "FB_COMMENTS") => {
+    let text = "";
+    if (type === "R") text = rRowsToTSV(rRows);
+    else if (type === "KR") text = krRowsToTSV(krRows);
+    else if (type === "FB_SCORES") text = feedbackScoresToTSV(feedbackData);
+    else if (type === "FB_COMMENTS") text = feedbackCommentsToTSV(feedbackData.commentRows);
     navigator.clipboard.writeText(text);
     setCopiedType(type);
     setTimeout(() => setCopiedType(null), 2500);
   };
 
-  const handleDownloadCSV = (type: "R" | "KR") => {
-    const csv = type === "R" ? rRowsToCSV(rRows) : krRowsToCSV(krRows);
+  const handleDownloadCSV = (type: "R" | "KR" | "FEEDBACK_18CC") => {
+    const csv =
+      type === "R"
+        ? rRowsToCSV(rRows)
+        : type === "KR"
+        ? krRowsToCSV(krRows)
+        : feedback18CCToCSV(feedbackData);
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.setAttribute("download", `CC_Team_T18_${type}_Data_${currentMonth}_FY${currentFY}.csv`);
+    link.setAttribute(
+      "download",
+      type === "FEEDBACK_18CC"
+        ? `CC_Team_18-CC_Customer_Feedback_${currentMonth}_FY${currentFY}.csv`
+        : `CC_Team_T18_${type}_Data_${currentMonth}_FY${currentFY}.csv`
+    );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
-  const handleTriggerSync = async (type: "R" | "KR" | "both") => {
+  const handleTriggerSync = async (type: "R" | "KR" | "both" | "FEEDBACK_18CC") => {
     setIsSyncing(true);
     setSyncStatus(null);
     try {
@@ -138,15 +237,27 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
           force: true,
           updatedBy: "admin_manual_hub",
           asOfDate: selectedDate.toISOString(),
+          ...(type === "FEEDBACK_18CC" && feedbackWebhookUrl.trim()
+            ? { webhookUrlOverride: feedbackWebhookUrl.trim() }
+            : {}),
         }),
       });
       const data = await res.json();
       if (data.status === "success") {
-        setSyncStatus({
-          success: true,
-          message: `นำส่งข้อมูลเฉพาะเดือน ${currentMonth} (FY${currentFY}) สำเร็จ! ซิงค์ทั้ง Data_R (T18R1–T18R8 แบบรายสัปดาห์ไม่ซ้ำซ้อน) และ Data_KR (T18TR1–T18TR3) โดยผลรวม R ทุกคนตรงกับ TR 100%`,
-          syncedAt: new Date().toLocaleTimeString("th-TH"),
-        });
+        if (type === "FEEDBACK_18CC") {
+          setFeedbackLastSyncedAt(data.syncedAt || new Date().toISOString());
+          setSyncStatus({
+            success: true,
+            message: `นำส่งผลประเมินความพึงพอใจเข้าแท็บ "18-CC" สำเร็จ! (ประเมินสะสม ${data.evaluatedCount} งาน • เฉลี่ย ${data.overallAveragePercent}% • ความคิดเห็นลูกค้า ${data.commentsCount} รายการ • ไม่กระทบแท็บทีมอื่น)`,
+            syncedAt: new Date().toLocaleTimeString("th-TH"),
+          });
+        } else {
+          setSyncStatus({
+            success: true,
+            message: `นำส่งข้อมูลเฉพาะเดือน ${currentMonth} (FY${currentFY}) สำเร็จ! ซิงค์ทั้ง Data_R (T18R1–T18R8 แบบรายสัปดาห์ไม่ซ้ำซ้อน) และ Data_KR (T18TR1–T18TR3) โดยผลรวม R ทุกคนตรงกับ TR 100%`,
+            syncedAt: new Date().toLocaleTimeString("th-TH"),
+          });
+        }
       } else if (data.status === "skipped") {
         setSyncStatus({
           success: true,
@@ -232,83 +343,118 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#18181B] text-white">
-                Team T18 • ALL_KR2026_PROD
+                Team T18 • ALL_KR2026_PROD &amp; Customer Feedback (18-CC)
               </span>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
-                ระบบนำส่งอัตโนมัติเปิดใช้งาน (T18R1–T18R8 &amp; T18TR1–T18TR3)
+                ซิงค์อัตโนมัติทุกสัปดาห์/สิ้นเดือน (Data_R • Data_TR • แท็บ 18-CC)
               </span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight mt-2">
-              ระบบเชื่อมโยงและนำส่งข้อมูล Google Sheet (T18R1–T18R8 &amp; T18TR1–T18TR3)
+              ศูนย์เชื่อมต่อและนำส่งข้อมูล Google Sheet อัตโนมัติ (T18 &amp; 18-CC)
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-3xl">
-              คำนวณเฉพาะผลงานที่ส่งมอบสำเร็จในแต่ละเดือนแบบแยกสัปดาห์ไม่ซ้ำซ้อน (W1–W4) โอนค่า R ของ STK เข้า CC07 (เตนท์ TC) ทั้งหมด และรับประกันผลรวม R ของสมาชิกทั้ง 12 คนเท่ากับค่า TR ของทีม 100% ทุกบาท
+              นำส่งผลงานรายสัปดาห์/รายเดือนเข้าชีต <strong>ALL_KR2026_PROD</strong> (ผลรวม R 12 คน = TR 100%) และนำส่งคะแนนความพึงพอใจ 5 มิติ พร้อมข้อคิดเห็นลูกค้าเข้าชีต <strong>Customer Feedback เฉพาะแท็บ 18-CC</strong> ทุกสิ้นเดือนอัตโนมัติ
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <a
-              href="https://docs.google.com/spreadsheets/d/1fjfd7oPCqmfARPjf3XDy1QhcwSbQddMA2C1r0GzxjL0/edit"
-              target="_blank"
-              rel="noreferrer"
-              className="px-4 py-2.5 rounded-full border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-100 flex items-center gap-1.5 transition-all shadow-2xs"
-            >
-              <ExternalLink size={14} />
-              <span>เปิด Google Sheet</span>
-            </a>
-            <button
-              onClick={handleBackfillOctToDec}
-              disabled={isSyncing || isBackfilling}
-              className="px-4 py-2.5 rounded-full border border-emerald-300 bg-emerald-50 text-emerald-900 font-bold text-xs hover:bg-emerald-100 disabled:opacity-50 flex items-center gap-1.5 transition-all cursor-pointer"
-              title="อัพเดทย้อนหลังเดือนตุลาคม–ธันวาคม ทั้ง Data_R และ Data_KR ให้ตรงกัน 100%"
-            >
-              {isBackfilling ? <RefreshCw size={14} className="animate-spin" /> : <History size={14} />}
-              <span>{isBackfilling ? "กำลังซิงค์ ต.ค.–ธ.ค...." : "ซิงค์ย้อนหลัง ต.ค.–ธ.ค."}</span>
-            </button>
-            <button
-              onClick={() => handleTriggerSync(activeTab === "KR" ? "KR" : "R")}
-              disabled={isSyncing || isBackfilling}
-              className="px-5 py-2.5 rounded-full bg-[#18181B] text-white font-bold text-xs hover:bg-slate-800 disabled:opacity-50 flex items-center gap-2 shadow-xs transition-all cursor-pointer"
-            >
-              {isSyncing ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
-              <span>{isSyncing ? "กำลังนำส่งข้อมูล..." : `ซิงค์เข้าชีต Data_${activeTab === "KR" ? "TR" : "R"} (${currentMonth})`}</span>
-            </button>
+            {activeTab === "FEEDBACK_18CC" ? (
+              <>
+                <a
+                  href={CUSTOMER_FEEDBACK_SHEET_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-4 py-2.5 rounded-full border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-100 flex items-center gap-1.5 transition-all shadow-2xs"
+                >
+                  <ExternalLink size={14} />
+                  <span>เปิดชีต 18-CC</span>
+                </a>
+                <button
+                  onClick={() => handleTriggerSync("FEEDBACK_18CC")}
+                  disabled={isSyncing || isBackfilling}
+                  className="px-5 py-2.5 rounded-full bg-[#18181B] text-white font-bold text-xs hover:bg-slate-800 disabled:opacity-50 flex items-center gap-2 shadow-xs transition-all cursor-pointer"
+                >
+                  {isSyncing ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
+                  <span>{isSyncing ? "กำลังซิงค์เข้า 18-CC..." : `ซิงค์ผลประเมินเข้าแท็บ 18-CC (${currentMonth})`}</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <a
+                  href="https://docs.google.com/spreadsheets/d/1fjfd7oPCqmfARPjf3XDy1QhcwSbQddMA2C1r0GzxjL0/edit"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-4 py-2.5 rounded-full border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-100 flex items-center gap-1.5 transition-all shadow-2xs"
+                >
+                  <ExternalLink size={14} />
+                  <span>เปิด Google Sheet (KR/TR)</span>
+                </a>
+                <button
+                  onClick={handleBackfillOctToDec}
+                  disabled={isSyncing || isBackfilling}
+                  className="px-4 py-2.5 rounded-full border border-emerald-300 bg-emerald-50 text-emerald-900 font-bold text-xs hover:bg-emerald-100 disabled:opacity-50 flex items-center gap-1.5 transition-all cursor-pointer"
+                  title="อัพเดทย้อนหลังเดือนตุลาคม–ธันวาคม ทั้ง Data_R และ Data_KR ให้ตรงกัน 100%"
+                >
+                  {isBackfilling ? <RefreshCw size={14} className="animate-spin" /> : <History size={14} />}
+                  <span>{isBackfilling ? "กำลังซิงค์ ต.ค.–ธ.ค...." : "ซิงค์ย้อนหลัง ต.ค.–ธ.ค."}</span>
+                </button>
+                <button
+                  onClick={() => handleTriggerSync(activeTab === "KR" ? "KR" : "R")}
+                  disabled={isSyncing || isBackfilling}
+                  className="px-5 py-2.5 rounded-full bg-[#18181B] text-white font-bold text-xs hover:bg-slate-800 disabled:opacity-50 flex items-center gap-2 shadow-xs transition-all cursor-pointer"
+                >
+                  {isSyncing ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
+                  <span>{isSyncing ? "กำลังนำส่งข้อมูล..." : `ซิงค์เข้าชีต Data_${activeTab === "KR" ? "TR" : "R"} (${currentMonth})`}</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        {/* 3 Metric Summary Pill Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-6">
+        {/* 4 Metric Summary Pill Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-6">
           <div className="bg-slate-50/80 rounded-2xl p-4 border border-slate-200/80">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-wider">
               <Clock size={14} className="text-amber-600" />
-              <span>รอบนำส่งค่า T18R1–T18R8 (Data_R)</span>
+              <span>1. Data_R (T18R1–T18R8)</span>
             </div>
-            <div className="text-lg font-black text-slate-900 mt-1">ทุกวันศุกร์ เวลา 17.00 น.</div>
+            <div className="text-base font-black text-slate-900 mt-1">ทุกวันศุกร์ 17.00 น.</div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              เดือน <strong>{currentMonth} (FY{currentFY})</strong> • {rRows.length} แถวรายสัปดาห์ (รวมค่า 0 ครบ 96 แถว/สัปดาห์ ไม่เบิ้ลยอด)
+              เดือน <strong>{currentMonth} (FY{currentFY})</strong> • {rRows.length} แถวรายสัปดาห์ (รวมค่า 0 ไม่เบิ้ลยอด)
             </p>
           </div>
 
           <div className="bg-slate-50/80 rounded-2xl p-4 border border-slate-200/80">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-wider">
               <Clock size={14} className="text-emerald-600" />
-              <span>รอบนำส่งค่า T18TR1–T18TR3 (Data_TR)</span>
+              <span>2. Data_TR (T18TR1–T18TR3)</span>
             </div>
-            <div className="text-lg font-black text-slate-900 mt-1">ทุกสิ้นเดือน เวลา 17.00 น.</div>
+            <div className="text-base font-black text-slate-900 mt-1">ทุกสิ้นเดือน 17.00 น.</div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              รวมผลงานเดือน <strong>{currentMonth}</strong>: <strong>฿{((monthlyMatrix.trTotals.T18TR1 || 0) + (monthlyMatrix.trTotals.T18TR2 || 0) + (monthlyMatrix.trTotals.T18TR3 || 0)).toLocaleString()}</strong> ({monthlyMatrix.completedTaskCount} งานเสร็จ)
+              ผลงานเดือน <strong>{currentMonth}</strong>: <strong>฿{((monthlyMatrix.trTotals.T18TR1 || 0) + (monthlyMatrix.trTotals.T18TR2 || 0) + (monthlyMatrix.trTotals.T18TR3 || 0)).toLocaleString()}</strong> ({monthlyMatrix.completedTaskCount} งานเสร็จ)
             </p>
           </div>
 
           <div className="bg-slate-50/80 rounded-2xl p-4 border border-slate-200/80">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-wider">
-              <Mail size={14} className="text-blue-600" />
-              <span>ความถูกต้องของรหัส &amp; ยอดรวม</span>
+              <Star size={14} className="text-amber-500" />
+              <span>3. ความพึงพอใจ (แท็บ 18-CC)</span>
             </div>
-            <div className="text-lg font-black text-emerald-700 mt-1">SUM(R 12 คน) = TR 100%</div>
+            <div className="text-base font-black text-slate-900 mt-1">ทุกสิ้นเดือน 17.00 น.</div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              CC01–CC12 ตรงชีต Settings_Members (โอน STK ➔ CC07 เตนท์ TC ครบถ้วน)
+              <strong>{feedbackData.overallAveragePercent}%</strong> (ประเมินแล้ว {feedbackData.totalEvaluatedCount} งาน • เป้าหมาย ≥ 85% • ความเห็น {feedbackData.commentRows.length} รายการ)
+            </p>
+          </div>
+
+          <div className="bg-slate-50/80 rounded-2xl p-4 border border-slate-200/80">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-wider">
+              <ShieldCheck size={14} className="text-blue-600" />
+              <span>4. มาตรฐานความถูกต้อง</span>
+            </div>
+            <div className="text-base font-black text-emerald-700 mt-1">ล็อกเฉพาะแท็บ 18-CC</div>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              SUM(R 12 คน) = TR 100% • ไม่กระทบแท็บทีมอื่น (1-GA ถึง 22.2)
             </p>
           </div>
         </div>
@@ -320,14 +466,18 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
               <Calendar size={17} />
             </div>
             <div>
-              <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
-                <span>เลือกเดือนที่ต้องการดู / นำส่ง Google Sheet (เฉพาะเดือนที่เลือกเท่านั้น)</span>
+              <div className="text-xs font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                <span>เลือกเดือนอ้างอิงที่ต้องการตรวจสอบ / นำส่ง Google Sheet</span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
-                  ไม่สะสมข้ามเดือน &amp; ไม่เบิ้ลรายสัปดาห์
+                  {activeTab === "FEEDBACK_18CC"
+                    ? `สะสมตามไตรมาสปีงบฯ พ.ศ. ${feedbackData.fiscalYearBE} (ถึงสิ้นเดือน ${currentMonth})`
+                    : "ไม่สะสมข้ามเดือน & ไม่เบิ้ลรายสัปดาห์"}
                 </span>
               </div>
               <div className="text-[11px] text-slate-500">
-                คำนวณเฉพาะงานที่ส่งมอบสำเร็จในเดือน {currentMonth} ({monthlyMatrix.completedTaskCount} งาน) แบ่งตามสัปดาห์ W1–W4 แบบไม่ซ้ำซ้อน
+                {activeTab === "FEEDBACK_18CC"
+                  ? `รวมผลประเมินจริงในปีงบฯ ${feedbackData.fiscalYearBE} ถึงสิ้นเดือน ${currentMonth} จำนวน ${feedbackData.totalEvaluatedCount} งาน (แยก Q1–Q4 และแยกหมวดบริการครบ 100%)`
+                  : `คำนวณเฉพาะงานที่ส่งมอบสำเร็จในเดือน ${currentMonth} (${monthlyMatrix.completedTaskCount} งาน) แบ่งตามสัปดาห์ W1–W4 แบบไม่ซ้ำซ้อน`}
               </div>
             </div>
           </div>
@@ -370,45 +520,57 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
 
       {/* Navigation Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setActiveTab("R")}
-            className={`px-5 py-2.5 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            className={`px-4 py-2.5 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
               activeTab === "R"
                 ? "bg-[#18181B] text-white shadow-xs"
                 : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
             }`}
           >
             <UserCheck size={14} />
-            <span>1. ค่า T18R1–T18R8 รายบุคคล (Data_R • {rRows.length} แถวสัปดาห์)</span>
+            <span>1. Data_R รายบุคคล ({rRows.length} แถว)</span>
           </button>
 
           <button
             onClick={() => setActiveTab("KR")}
-            className={`px-5 py-2.5 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            className={`px-4 py-2.5 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
               activeTab === "KR"
                 ? "bg-[#18181B] text-white shadow-xs"
                 : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
             }`}
           >
             <Users size={14} />
-            <span>2. ค่า T18TR1–T18TR3 รายทีม (Data_TR • {krRows.length} ตัวชี้วัด)</span>
+            <span>2. Data_TR รายทีม ({krRows.length} ตัวชี้วัด)</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab("FEEDBACK_18CC")}
+            className={`px-4 py-2.5 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+              activeTab === "FEEDBACK_18CC"
+                ? "bg-[#18181B] text-white shadow-xs"
+                : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
+            }`}
+          >
+            <Star size={14} className={activeTab === "FEEDBACK_18CC" ? "text-amber-400" : "text-amber-500"} />
+            <span>3. ผลประเมินความพึงพอใจ (18-CC • {feedbackData.totalEvaluatedCount} งาน)</span>
           </button>
 
           <button
             onClick={() => setActiveTab("guide")}
-            className={`px-5 py-2.5 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            className={`px-4 py-2.5 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
               activeTab === "guide"
                 ? "bg-[#18181B] text-white shadow-xs"
                 : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
             }`}
           >
             <Code2 size={14} />
-            <span>3. คู่มือ &amp; Webhook Script</span>
+            <span>4. คู่มือ &amp; Webhook Script</span>
           </button>
         </div>
 
-        {activeTab !== "guide" && (
+        {(activeTab === "R" || activeTab === "KR") && (
           <div className="flex items-center gap-2">
             <button
               onClick={() => handleCopyTSV(activeTab)}
@@ -424,6 +586,34 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             >
               <Download size={14} />
               <span>ดาวน์โหลด CSV</span>
+            </button>
+          </div>
+        )}
+
+        {activeTab === "FEEDBACK_18CC" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => handleCopyTSV("FB_SCORES")}
+              className="px-3.5 py-2 rounded-full bg-white border border-slate-200 text-slate-700 font-bold text-xs hover:bg-slate-50 flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+              title="คัดลอกตารางคะแนน 5 มิติ (คอลัมน์ V–AD) เพื่อวางในแท็บ 18-CC"
+            >
+              {copiedType === "FB_SCORES" ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+              <span>{copiedType === "FB_SCORES" ? "คัดลอกคะแนนแล้ว!" : "คัดลอกตารางคะแนน"}</span>
+            </button>
+            <button
+              onClick={() => handleCopyTSV("FB_COMMENTS")}
+              className="px-3.5 py-2 rounded-full bg-white border border-slate-200 text-slate-700 font-bold text-xs hover:bg-slate-50 flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+              title="คัดลอกรายการความเห็นลูกค้า (คอลัมน์ F–S) เพื่อวางตั้งแต่แถว 6 ในแท็บ 18-CC"
+            >
+              {copiedType === "FB_COMMENTS" ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+              <span>{copiedType === "FB_COMMENTS" ? "คัดลอกความเห็นแล้ว!" : "คัดลอกความเห็น"}</span>
+            </button>
+            <button
+              onClick={() => handleDownloadCSV("FEEDBACK_18CC")}
+              className="px-3.5 py-2 rounded-full bg-white border border-slate-200 text-slate-700 font-bold text-xs hover:bg-slate-50 flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+            >
+              <Download size={14} />
+              <span>ดาวน์โหลด CSV (18-CC)</span>
             </button>
           </div>
         )}
@@ -590,16 +780,351 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 3: SETUP GUIDE & APPS SCRIPT                                      */}
+      {/* TAB 3: CUSTOMER FEEDBACK (18-CC) MONTHLY SYNC                         */}
+      {/* ===================================================================== */}
+      {activeTab === "FEEDBACK_18CC" && (
+        <div className="space-y-6">
+          {/* Card 1: Cloud Webhook Configuration & Safety Guard */}
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-2xs space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 flex items-center gap-1">
+                    <ShieldCheck size={13} />
+                    <span>Hard-Lock เฉพาะแท็บ 18-CC เท่านั้น</span>
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700">
+                    ซิงค์อัตโนมัติทุกสิ้นเดือน 17.00 น.
+                  </span>
+                  {feedbackLastSyncedAt && (
+                    <span className="text-[11px] text-slate-500">
+                      ซิงค์ล่าสุด: {new Date(feedbackLastSyncedAt).toLocaleString("th-TH")}
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-base font-black text-slate-900 mt-2">
+                  การเชื่อมต่อไฟล์ &ldquo;ปี {feedbackData.fiscalYearShort} quarter-1 Customer Feedback&rdquo; (เฉพาะแท็บ 18-CC)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  สคริปต์ถูกล็อกตายตัวที่ <code>TARGET_TAB_NAME = &quot;18-CC&quot;</code> ไม่แตะต้องแท็บทีมอื่น (1-GA ถึง 22.2) ข้ามแถวตัวอย่างที่ 5 (<code>E5=&quot;ตัวอย่าง&quot;</code>) ไม่เขียนทับสูตรในคอลัมน์ <code>AB–AD</code> และไม่ทับข้อมูลการตอบสนองที่ทีมงานกรอกเองในคอลัมน์ <code>L–S</code>
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <a
+                  href={CUSTOMER_FEEDBACK_SHEET_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-4 py-2 rounded-full border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-50 flex items-center gap-1.5 transition-all"
+                >
+                  <ExternalLink size={13} />
+                  <span>เปิดแท็บ 18-CC</span>
+                </a>
+                <button
+                  onClick={() => handleTriggerSync("FEEDBACK_18CC")}
+                  disabled={isSyncing}
+                  className="px-4 py-2 rounded-full bg-[#18181B] text-white font-bold text-xs hover:bg-slate-800 disabled:opacity-50 flex items-center gap-1.5 transition-all cursor-pointer"
+                >
+                  {isSyncing ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />}
+                  <span>{isSyncing ? "กำลังซิงค์..." : "ซิงค์เข้าแท็บ 18-CC ทันที"}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-slate-700">
+                Webhook URL ของไฟล์ Customer Feedback (บันทึกบนฐานข้อมูลกลาง Supabase เพื่อซิงค์อัตโนมัติทุกสิ้นเดือน)
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="url"
+                  value={feedbackWebhookUrl}
+                  onChange={(e) => setFeedbackWebhookUrl(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/.../exec (Web App URL จากไฟล์ Customer Feedback)"
+                  className="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-mono focus:outline-none focus:border-[#18181B]"
+                />
+                <button
+                  onClick={handleSaveFeedbackWebhookUrl}
+                  disabled={isSavingFeedbackUrl || !feedbackWebhookUrl.trim()}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-700 text-white font-bold text-xs hover:bg-emerald-800 disabled:opacity-50 transition-all cursor-pointer shrink-0"
+                >
+                  {isSavingFeedbackUrl ? "กำลังบันทึก & ทดสอบ..." : "บันทึก & ทดสอบ URL (18-CC)"}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowFeedbackScript((prev) => !prev)}
+                className="text-xs font-bold text-slate-700 hover:text-slate-900 flex items-center gap-1.5 cursor-pointer py-1"
+              >
+                <Code2 size={14} className="text-slate-600" />
+                <span>
+                  {showFeedbackScript
+                    ? "ซ่อนโค้ด Google Apps Script (สำหรับไฟล์ Customer Feedback • แท็บ 18-CC)"
+                    : "ดูโค้ด Google Apps Script & วิธีติดตั้ง 3 ขั้นตอน (สำหรับไฟล์ Customer Feedback • แท็บ 18-CC)"}
+                </span>
+                {showFeedbackScript ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </button>
+
+              {showFeedbackScript && (
+                <div className="mt-3 p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="text-xs text-slate-600 space-y-0.5">
+                      <div className="font-bold text-slate-900">วิธีติดตั้งครั้งเดียวในไฟล์ &ldquo;ปี 70 quarter-1 Customer Feedback&rdquo;:</div>
+                      <div>1. เปิดไฟล์ Google Sheet ➔ เมนู <strong>Extensions (ส่วนขยาย)</strong> ➔ <strong>Apps Script</strong> แล้ววางโค้ดนี้ทับทั้งหมด</div>
+                      <div>2. กด <strong>Deploy ➔ New deployment ➔ Web app</strong> (Execute as: <strong>Me</strong>, Who has access: <strong>Anyone</strong>)</div>
+                      <div>3. คัดลอก Web App URL มาวางในช่องด้านบน แล้วกด <strong>&ldquo;บันทึก &amp; ทดสอบ URL (18-CC)&rdquo;</strong></div>
+                    </div>
+                    <button
+                      onClick={() => {
+                        navigator.clipboard.writeText(CUSTOMER_FEEDBACK_18CC_APPS_SCRIPT);
+                        setCopiedType("FB_SCRIPT");
+                        setTimeout(() => setCopiedType(null), 2500);
+                      }}
+                      className="px-4 py-2 rounded-full bg-slate-900 text-white font-bold text-xs flex items-center gap-1.5 hover:bg-slate-800 transition-all cursor-pointer shrink-0"
+                    >
+                      {copiedType === "FB_SCRIPT" ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                      <span>{copiedType === "FB_SCRIPT" ? "คัดลอกสคริปต์ 18-CC แล้ว!" : "คัดลอกสคริปต์ 18-CC"}</span>
+                    </button>
+                  </div>
+                  <pre className="bg-slate-900 text-slate-200 p-4 rounded-2xl text-[11px] font-mono overflow-x-auto max-h-80">
+                    <code>{CUSTOMER_FEEDBACK_18CC_APPS_SCRIPT}</code>
+                  </pre>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Card 2: Table 2 Preview (Columns U–AD: 5-Dimension SERVQUAL Scores) */}
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-2xs space-y-5">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+              <div>
+                <h3 className="text-base font-black text-slate-900">
+                  ตารางที่ 1: คะแนนความพึงพอใจทีม CC 5 มิติ SERVQUAL (คอลัมน์ U–AD • แถว 7–35)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  ภาพรวมปีงบฯ {feedbackData.fiscalYearBE}:{" "}
+                  <strong className="text-emerald-700">
+                    {feedbackData.overallAveragePercent}% (ประเมินแล้ว {feedbackData.totalEvaluatedCount} งาน • เป้าหมาย ≥ 85% •{" "}
+                    {feedbackData.overallAveragePercent >= 85 ? "บรรลุตามเกณฑ์" : "รอผลประเมิน/ต่ำกว่าเกณฑ์"})
+                  </strong>
+                </p>
+              </div>
+              <div className="text-[11px] text-slate-500 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200">
+                รวมหมวดย่อย = ภาพรวม 100% (ออกแบบ {Object.values(feedbackData.scoresBySection.design).reduce((s, r) => s + r.respondents, 0)} + ประชาสัมพันธ์ {Object.values(feedbackData.scoresBySection.pr).reduce((s, r) => s + r.respondents, 0)} + คอนเทนต์ {Object.values(feedbackData.scoresBySection.content).reduce((s, r) => s + r.respondents, 0)} = {feedbackData.totalEvaluatedCount} งาน)
+              </div>
+            </div>
+
+            {/* 5-Dimension Mapping Legend */}
+            <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 text-[11px]">
+              <div className="bg-emerald-50/70 border border-emerald-200/70 rounded-xl p-2.5">
+                <div className="font-black text-emerald-900">Col W • Tangibility</div>
+                <div className="text-emerald-700 mt-0.5">← ความถูกต้องสมบูรณ์ตามบรีฟ (accuracy)</div>
+              </div>
+              <div className="bg-amber-50/70 border border-amber-200/70 rounded-xl p-2.5">
+                <div className="font-black text-amber-900">Col X • Reliability</div>
+                <div className="text-amber-700 mt-0.5">← ความตรงต่อเวลาตามข้อตกลง (timeliness)</div>
+              </div>
+              <div className="bg-purple-50/70 border border-purple-200/70 rounded-xl p-2.5">
+                <div className="font-black text-purple-900">Col Y • Responsiveness</div>
+                <div className="text-purple-700 mt-0.5">← การประสานงานรวดเร็ว เอาใจใส่ (attentiveness)</div>
+              </div>
+              <div className="bg-sky-50/70 border border-sky-200/70 rounded-xl p-2.5">
+                <div className="font-black text-sky-900">Col Z • Assurance</div>
+                <div className="text-sky-700 mt-0.5">← งานมีคุณภาพ ประณีต เชี่ยวชาญ (quality)</div>
+              </div>
+              <div className="bg-indigo-50/70 border border-indigo-200/70 rounded-xl p-2.5">
+                <div className="font-black text-indigo-900">Col AA • Empathy</div>
+                <div className="text-indigo-700 mt-0.5">← ความใส่ใจและความเป็นเจ้าของงาน (ownership)</div>
+              </div>
+            </div>
+
+            {(
+              [
+                {
+                  key: "overall" as const,
+                  title: "1. คะแนนความพึงพอใจทีม CC (ภาพรวมทั้งหมด)",
+                  rangeLabel: "U7:AD10",
+                },
+                {
+                  key: "design" as const,
+                  title: "2. งานออกแบบ (บริการงานออกแบบ Creative Designer)",
+                  rangeLabel: "U16:AD19",
+                },
+                {
+                  key: "pr" as const,
+                  title: "3. งานประชาสัมพันธ์ (บริการงานประชาสัมพันธ์ PR & ข่าว RSP)",
+                  rangeLabel: "U24:AD27",
+                },
+                {
+                  key: "content" as const,
+                  title: "4. งานคอนเทนต์ (บริการงานคอนเทนต์ Content Creator)",
+                  rangeLabel: "U32:AD35",
+                },
+              ]
+            ).map((section) => {
+              const qMap = feedbackData.scoresBySection[section.key];
+              const quarters: FeedbackQuarterCode[] = ["Q1", "Q2", "Q3", "Q4"];
+              return (
+                <div key={section.key} className="border border-slate-200 rounded-2xl overflow-hidden">
+                  <div className="bg-slate-50 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
+                    <span className="text-xs font-black text-slate-900">{section.title}</span>
+                    <span className="text-[11px] font-mono font-bold text-slate-500">พิกัดชีต 18-CC: {section.rangeLabel}</span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left border-collapse">
+                      <thead>
+                        <tr className="bg-slate-900 text-white font-bold text-[10px] uppercase tracking-wider">
+                          <th className="py-2.5 px-3">ไตรมาส (U)</th>
+                          <th className="py-2.5 px-2 text-right">จำนวนคนตอบ (V)</th>
+                          <th className="py-2.5 px-2 text-right">Tangibility (W)</th>
+                          <th className="py-2.5 px-2 text-right">Reliability (X)</th>
+                          <th className="py-2.5 px-2 text-right">Responsiveness (Y)</th>
+                          <th className="py-2.5 px-2 text-right">Assurance (Z)</th>
+                          <th className="py-2.5 px-2 text-right">Empathy (AA)</th>
+                          <th className="py-2.5 px-2 text-right">รวมคะแนน (AB)</th>
+                          <th className="py-2.5 px-2 text-right">คะแนนเต็ม (AC)</th>
+                          <th className="py-2.5 px-3 text-right">ร้อยละความพึงพอใจ (AD)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {quarters.map((q) => {
+                          const row = qMap[q];
+                          const hasData = row.respondents > 0;
+                          return (
+                            <tr key={q} className={hasData ? "bg-white hover:bg-slate-50/80" : "bg-slate-50/40 text-slate-400"}>
+                              <td className="py-2.5 px-3 font-mono font-black text-slate-900">{row.quarter}</td>
+                              <td className="py-2.5 px-2 text-right font-mono font-bold">{row.respondents}</td>
+                              <td className="py-2.5 px-2 text-right font-mono">
+                                <div className="font-bold">{row.tangibility}</div>
+                                {hasData && <div className="text-[10px] text-slate-400">({row.avgTangibility.toFixed(2)}/5)</div>}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono">
+                                <div className="font-bold">{row.reliability}</div>
+                                {hasData && <div className="text-[10px] text-slate-400">({row.avgReliability.toFixed(2)}/5)</div>}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono">
+                                <div className="font-bold">{row.responsiveness}</div>
+                                {hasData && <div className="text-[10px] text-slate-400">({row.avgResponsiveness.toFixed(2)}/5)</div>}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono">
+                                <div className="font-bold">{row.assurance}</div>
+                                {hasData && <div className="text-[10px] text-slate-400">({row.avgAssurance.toFixed(2)}/5)</div>}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono">
+                                <div className="font-bold">{row.empathy}</div>
+                                {hasData && <div className="text-[10px] text-slate-400">({row.avgEmpathy.toFixed(2)}/5)</div>}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono font-bold text-slate-800">{row.totalPoints}</td>
+                              <td className="py-2.5 px-2 text-right font-mono text-slate-600">{row.maxPoints}</td>
+                              <td className="py-2.5 px-3 text-right font-mono font-black">
+                                {hasData ? (
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                                    {row.percentage.toFixed(2)}%
+                                  </span>
+                                ) : (
+                                  <span>0.00%</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Card 3: Table 1 Preview (Columns F–S: Customer Feedback Comments starting at Row 6) */}
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-2xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+              <div>
+                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                  <MessageSquare size={16} className="text-emerald-600" />
+                  <span>ตารางที่ 2: การตอบสนองต่อความเห็นของลูกค้าทีม CC (คอลัมน์ F–S • เริ่มแถวที่ 6)</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  คัดกรองเฉพาะความคิดเห็นจริงจากผู้รับบริการ ({feedbackData.commentRows.length} รายการ) ข้ามแถวตัวอย่างที่ 5 (<code>E5=&quot;ตัวอย่าง&quot;</code>) และใช้ระบบ Smart Upsert อ้างอิงรหัสงานโดยไม่เขียนทับคอลัมน์การตอบสนอง (<code>L–S</code>) ที่ทีมงานบันทึกไว้แล้วในชีต
+                </p>
+              </div>
+              <div className="text-xs font-bold text-slate-600 shrink-0">
+                รวม {feedbackData.commentRows.length} รายการความเห็นจริง
+              </div>
+            </div>
+
+            {feedbackData.commentRows.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                ยังไม่มีข้อความข้อเสนอแนะหรือความคิดเห็นเพิ่มเติมในช่วงเวลานี้
+              </div>
+            ) : (
+              <div className="overflow-x-auto -mx-6 px-6">
+                <table className="w-full text-xs text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-900 text-white font-bold text-[10px] uppercase tracking-wider">
+                      <th className="py-2.5 px-3 rounded-l-xl">ไตรมาส (F)</th>
+                      <th className="py-2.5 px-2 text-center">ลำดับ (G)</th>
+                      <th className="py-2.5 px-3">วัน-เวลา (H)</th>
+                      <th className="py-2.5 px-3">ประเภทผู้รับบริการ (I)</th>
+                      <th className="py-2.5 px-3">ประเภทบริการ (J)</th>
+                      <th className="py-2.5 px-3">ความคิดเห็นลูกค้า (K)</th>
+                      <th className="py-2.5 px-3">ระดับความเห็น (L)</th>
+                      <th className="py-2.5 px-3 rounded-r-xl">หมายเหตุอ้างอิงงาน (S)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {feedbackData.commentRows.map((c) => (
+                      <tr key={c.briefId} className="hover:bg-slate-50/80 transition-colors align-top">
+                        <td className="py-3 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">{c.quarterTag}</td>
+                        <td className="py-3 px-2 text-center font-mono font-bold text-slate-700">{c.seq}</td>
+                        <td className="py-3 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">{c.timeStr}</td>
+                        <td className="py-3 px-3 text-slate-700 whitespace-nowrap">{c.employeeType}</td>
+                        <td className="py-3 px-3 font-semibold text-slate-800 whitespace-nowrap">{c.serviceType}</td>
+                        <td className="py-3 px-3 text-slate-900 font-medium min-w-[220px]">{c.comment}</td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              c.feedbackLevel === "คำชมเชย"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {c.feedbackLevel}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-[11px] text-slate-500 min-w-[200px]">{c.note}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 4: SETUP GUIDE & APPS SCRIPT                                      */}
       {/* ===================================================================== */}
       {activeTab === "guide" && (
         <div className="space-y-6">
+          {/* Connector 1: ALL_KR2026_PROD */}
           <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-2xs space-y-4">
-            <h3 className="text-base font-black text-slate-900">
-              ตั้งค่า Google Apps Script Webhook URL
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-900 text-white">
+                  Connector #1 • ไฟล์ ALL_KR2026_PROD (Data_R &amp; Data_TR)
+                </span>
+                <h3 className="text-base font-black text-slate-900 mt-1.5">
+                  1. ตั้งค่า Webhook URL สำหรับชีต ALL_KR2026_PROD
+                </h3>
+              </div>
+            </div>
             <p className="text-xs text-slate-500 leading-relaxed">
-              เมื่อคุณนำสคริปต์ด้านล่างไป Deploy เป็น Web App ใน Google Sheet แล้ว ให้นำ URL ที่ได้มาใส่ในช่องนี้ เพื่อให้ระบบสามารถส่งข้อมูลเข้าชีตได้โดยตรงโดยไม่ต้องเปิดหน้าเว็บ
+              สำหรับซิงค์ค่า T18R1–T18R8 (ทุกวันศุกร์ 17.00 น.) และ T18TR1–T18TR3 (ทุกสิ้นเดือน 17.00 น.)
             </p>
 
             <div className="flex gap-2">
@@ -618,33 +1143,92 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                 {isSavingUrl ? "กำลังบันทึก..." : "บันทึก URL"}
               </button>
             </div>
+
+            <div className="pt-3 border-t border-slate-100 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-sm font-black text-slate-900">
+                    Google Apps Script สำหรับไฟล์ ALL_KR2026_PROD
+                  </h4>
+                  <p className="text-xs text-slate-500">
+                    คัดลอกไปวางในไฟล์ ALL_KR2026_PROD &gt; Extensions &gt; Apps Script &gt; Deploy as Web App
+                  </p>
+                </div>
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(GOOGLE_APPS_SCRIPT_TEMPLATE);
+                    alert("คัดลอกโค้ด Google Apps Script (ALL_KR2026_PROD) เรียบร้อยแล้ว!");
+                  }}
+                  className="px-4 py-2 rounded-full bg-slate-900 text-white font-bold text-xs flex items-center gap-1.5 hover:bg-slate-800 transition-all cursor-pointer"
+                >
+                  <Copy size={13} />
+                  <span>คัดลอกสคริปต์ (KR/TR)</span>
+                </button>
+              </div>
+
+              <pre className="bg-slate-900 text-slate-200 p-4 rounded-2xl text-[11px] font-mono overflow-x-auto max-h-72">
+                <code>{GOOGLE_APPS_SCRIPT_TEMPLATE}</code>
+              </pre>
+            </div>
           </div>
 
+          {/* Connector 2: Customer Feedback 18-CC */}
           <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-2xs space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-black text-slate-900">
-                  Google Apps Script (โค้ดเชื่อมต่อสำเร็จรูป)
-                </h3>
-                <p className="text-xs text-slate-500">
-                  คัดลอกโค้ดนี้ไปวางใน Google Sheet &gt; Extensions &gt; Apps Script &gt; Deploy as Web App
-                </p>
-              </div>
+            <div>
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-700 text-white">
+                Connector #2 • ไฟล์ Customer Feedback (ล็อกเฉพาะแท็บ 18-CC)
+              </span>
+              <h3 className="text-base font-black text-slate-900 mt-1.5">
+                2. ตั้งค่า Webhook URL สำหรับชีต Customer Feedback (เฉพาะแท็บ 18-CC)
+              </h3>
+              <p className="text-xs text-slate-500 leading-relaxed mt-0.5">
+                สำหรับซิงค์คะแนนความพึงพอใจ 5 มิติ (คอลัมน์ U–AD) และข้อคิดเห็นลูกค้า (คอลัมน์ F–S เริ่มแถว 6) เข้าเฉพาะแท็บ <strong>18-CC</strong> ทุกสิ้นเดือน เวลา 17.00 น. โดยบันทึก URL ไว้บนฐานข้อมูลกลาง Supabase
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="url"
+                value={feedbackWebhookUrl}
+                onChange={(e) => setFeedbackWebhookUrl(e.target.value)}
+                placeholder="https://script.google.com/macros/s/.../exec (Web App URL ของไฟล์ Customer Feedback)"
+                className="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-mono focus:outline-none focus:border-[#18181B]"
+              />
               <button
-                onClick={() => {
-                  navigator.clipboard.writeText(GOOGLE_APPS_SCRIPT_TEMPLATE);
-                  alert("คัดลอกโค้ด Google Apps Script เรียบร้อยแล้ว!");
-                }}
-                className="px-4 py-2 rounded-full bg-slate-900 text-white font-bold text-xs flex items-center gap-1.5 hover:bg-slate-800 transition-all cursor-pointer"
+                onClick={handleSaveFeedbackWebhookUrl}
+                disabled={isSavingFeedbackUrl || !feedbackWebhookUrl.trim()}
+                className="px-5 py-2.5 rounded-xl bg-emerald-700 text-white font-bold text-xs hover:bg-emerald-800 disabled:opacity-50 transition-all cursor-pointer shrink-0"
               >
-                <Copy size={13} />
-                <span>คัดลอกสคริปต์</span>
+                {isSavingFeedbackUrl ? "กำลังบันทึก & ทดสอบ..." : "บันทึก & ทดสอบ URL (18-CC)"}
               </button>
             </div>
 
-            <pre className="bg-slate-900 text-slate-200 p-4 rounded-2xl text-[11px] font-mono overflow-x-auto max-h-96">
-              <code>{GOOGLE_APPS_SCRIPT_TEMPLATE}</code>
-            </pre>
+            <div className="pt-3 border-t border-slate-100 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-sm font-black text-slate-900">
+                    Google Apps Script สำหรับไฟล์ Customer Feedback (Hard-Locked แท็บ 18-CC)
+                  </h4>
+                  <p className="text-xs text-slate-500">
+                    คัดลอกไปวางในไฟล์ &ldquo;ปี 70 quarter-1 Customer Feedback&rdquo; &gt; Extensions &gt; Apps Script &gt; Deploy as Web App
+                  </p>
+                </div>
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(CUSTOMER_FEEDBACK_18CC_APPS_SCRIPT);
+                    alert("คัดลอกโค้ด Google Apps Script (ล็อกแท็บ 18-CC) เรียบร้อยแล้ว!");
+                  }}
+                  className="px-4 py-2 rounded-full bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 hover:bg-emerald-800 transition-all cursor-pointer"
+                >
+                  <Copy size={13} />
+                  <span>คัดลอกสคริปต์ (18-CC)</span>
+                </button>
+              </div>
+
+              <pre className="bg-slate-900 text-slate-200 p-4 rounded-2xl text-[11px] font-mono overflow-x-auto max-h-72">
+                <code>{CUSTOMER_FEEDBACK_18CC_APPS_SCRIPT}</code>
+              </pre>
+            </div>
           </div>
         </div>
       )}

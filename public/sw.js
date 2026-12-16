@@ -1,5 +1,5 @@
 // CC System Service Worker - Fresh Network First & Legacy Cache Cleaner
-const CACHE_NAME = 'cc-system-v18-thai-typography-svg-20261216';
+const CACHE_NAME = 'cc-system-v19-feedback-18cc-sync-20261216';
 const STATIC_ASSETS = [
   '/favicon.ico',
   '/manifest.webmanifest',

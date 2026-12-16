@@ -1,0 +1,931 @@
+import { normalizeThaiTextSpacing } from "@/utils/thaiTypography";
+
+export const CUSTOMER_FEEDBACK_SHEET_ID = "1B3ll0iPhpbJTCgWKAREZFsd1pjMXg5gzuWzV79Woi4g";
+export const CUSTOMER_FEEDBACK_18CC_GID = "893900484";
+export const CUSTOMER_FEEDBACK_TAB_NAME = "18-CC";
+export const CUSTOMER_FEEDBACK_SHEET_URL = `https://docs.google.com/spreadsheets/d/${CUSTOMER_FEEDBACK_SHEET_ID}/edit?gid=${CUSTOMER_FEEDBACK_18CC_GID}#gid=${CUSTOMER_FEEDBACK_18CC_GID}`;
+
+export type FeedbackQuarterCode = "Q1" | "Q2" | "Q3" | "Q4";
+export type FeedbackUnitCategory = "design" | "pr" | "content";
+
+export interface FeedbackQuarterScoreRow {
+  quarter: FeedbackQuarterCode;
+  respondents: number;       // Col V: จำนวนคนตอบ
+  tangibility: number;       // Col W: Tangibility (ผลรวมคะแนนด้านความถูกต้องสมบูรณ์ตามบรีฟ - accuracy)
+  reliability: number;       // Col X: Reliability (ผลรวมคะแนนด้านความตรงต่อเวลา - timeliness)
+  responsiveness: number;    // Col Y: Responsiveness (ผลรวมคะแนนด้านการตอบสนอง/ประสานงาน - attentiveness)
+  assurance: number;         // Col Z: Assurance (ผลรวมคะแนนด้านความเชี่ยวชาญ/คุณภาพงาน - quality)
+  empathy: number;           // Col AA: Empathy (ผลรวมคะแนนด้านความใส่ใจ/ความเป็นเจ้าของงาน - ownership)
+  totalPoints: number;       // Col AB: รวมคะแนน (= SUM(W:AA))
+  maxPoints: number;         // Col AC: คะแนนเต็ม (= V * 25)
+  percentage: number;        // Col AD: ร้อยละ คะแนนความพึงพอใจ (= AB / AC * 100)
+  // ค่าเฉลี่ยเต็ม 5.00 สำหรับแสดงตรวจสอบบนหน้า Dashboard
+  avgTangibility: number;
+  avgReliability: number;
+  avgResponsiveness: number;
+  avgAssurance: number;
+  avgEmpathy: number;
+}
+
+export interface FeedbackCommentSheetRow {
+  briefId: string;
+  quarterTag: string;        // Col F: เช่น "Q1-70"
+  seq: number;               // Col G: ลำดับ 1, 2, 3...
+  timeStr: string;           // Col H: M/D/YYYY HH:mm:ss (Asia/Bangkok)
+  employeeType: string;      // Col I: ประเภทพนักงาน / ผู้รับบริการ
+  serviceType: string;       // Col J: ประเภทบริการ (ตรงตาม B3:B5 ของแท็บ 18-CC)
+  comment: string;           // Col K: ความคิดเห็น
+  feedbackLevel: string;     // Col L: ระดับความเห็นของลูกค้า (ข้อเสนอแนะ / คำชมเชย)
+  responseAction: string;    // Col M: การตอบสนอง (ค่าเริ่มต้นสำหรับแถวใหม่ • ไม่ทับค่าเดิมในชีต)
+  nonActionReason: string;   // Col N: เหตุผล กรณีไม่ดำเนินการ
+  method: string;            // Col O: วิธีการดำเนินงาน
+  dueDate: string;           // Col P: กำหนดแล้วเสร็จ
+  status: string;            // Col Q: สถานะการดำเนินงาน
+  result: string;            // Col R: ผลการดำเนินงาน
+  note: string;              // Col S: หมายเหตุ (อ้างอิงชื่องาน + รหัสอ้างอิงป้องกันข้อมูลซ้ำ)
+  projectName: string;
+  evaluatedBy: string;
+  averagePercent: number;
+}
+
+export interface CustomerFeedback18CCPayload {
+  tabName: "18-CC";
+  fiscalYearBE: number;      // เช่น 2570
+  fiscalYearShort: string;   // เช่น "70"
+  asOfMonthCode: string;     // เช่น "DEC"
+  asOfIso: string;
+  totalEvaluatedCount: number;
+  overallAveragePercent: number;
+  scoresBySection: {
+    overall: Record<FeedbackQuarterCode, FeedbackQuarterScoreRow>;
+    design: Record<FeedbackQuarterCode, FeedbackQuarterScoreRow>;
+    pr: Record<FeedbackQuarterCode, FeedbackQuarterScoreRow>;
+    content: Record<FeedbackQuarterCode, FeedbackQuarterScoreRow>;
+  };
+  commentRows: FeedbackCommentSheetRow[];
+}
+
+const PLACEHOLDER_COMMENTS = new Set([
+  "",
+  "-",
+  "--",
+  "ไม่มี",
+  "ไม่มีครับ",
+  "ไม่มีค่ะ",
+  "ไม่ได้ระบุ",
+  "ไม่ระบุ",
+  "ไม่มีข้อเสนอแนะ",
+  "ไม่มีข้อเสนอแนะเพิ่มเติม",
+  "พึงพอใจต่อการให้บริการ",
+  "พึงพอใจระดับดีเยี่ยม",
+  "n/a",
+  "none",
+]);
+
+function toBangkokParts(rawDate: Date | string): {
+  year: number;
+  monthIndex: number; // 0..11
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+} {
+  const dt = rawDate instanceof Date ? rawDate : new Date(rawDate);
+  const validDt = Number.isNaN(dt.getTime()) ? new Date() : dt;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Bangkok",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(validDt);
+
+  const year = Number(parts.find((p) => p.type === "year")?.value || 2026);
+  const monthIndex = Number(parts.find((p) => p.type === "month")?.value || 1) - 1;
+  const day = Number(parts.find((p) => p.type === "day")?.value || 1);
+  let hour = Number(parts.find((p) => p.type === "hour")?.value || 0);
+  if (hour === 24) hour = 0;
+  const minute = Number(parts.find((p) => p.type === "minute")?.value || 0);
+  const second = Number(parts.find((p) => p.type === "second")?.value || 0);
+
+  return { year, monthIndex, day, hour, minute, second };
+}
+
+/**
+ * คำนวณปีงบประมาณ พ.ศ. และไตรมาส (ต.ค.–ธ.ค. = Q1, ม.ค.–มี.ค. = Q2, เม.ย.–มิ.ย. = Q3, ก.ค.–ก.ย. = Q4)
+ */
+export function resolveThaiFiscalQuarter(rawDate: Date | string): {
+  fyBE: number;
+  fyShort: string;
+  quarter: FeedbackQuarterCode;
+  quarterTag: string;
+  formattedTime: string;
+} {
+  const { year, monthIndex, day, hour, minute, second } = toBangkokParts(rawDate);
+  const fyCE = monthIndex >= 9 ? year + 1 : year;
+  const fyBE = fyCE + 543;
+  const fyShort = String(fyBE).slice(-2);
+
+  let quarter: FeedbackQuarterCode = "Q1";
+  if (monthIndex >= 9 && monthIndex <= 11) quarter = "Q1";
+  else if (monthIndex >= 0 && monthIndex <= 2) quarter = "Q2";
+  else if (monthIndex >= 3 && monthIndex <= 5) quarter = "Q3";
+  else quarter = "Q4";
+
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  const formattedTime = `${monthIndex + 1}/${day}/${year} ${pad2(hour)}:${pad2(minute)}:${pad2(second)}`;
+
+  return {
+    fyBE,
+    fyShort,
+    quarter,
+    quarterTag: `${quarter}-${fyShort}`,
+    formattedTime,
+  };
+}
+
+/**
+ * จำแนกสายงานของชิ้นงานให้เข้ากับ 3 หมวดบริการมาตรฐานในแท็บ 18-CC แบบครบ 100% (ไม่มีตกหล่น)
+ * ผลรวม (งานออกแบบ + งานประชาสัมพันธ์ + งานคอนเทนต์) = ภาพรวมทีม CC 100%
+ */
+export function resolveFeedbackServiceUnit(brief: any): {
+  unitKey: FeedbackUnitCategory;
+  serviceLabel: string;
+} {
+  const u = String(brief?.unit || "").trim().toLowerCase();
+  const d = brief?.details || {};
+  const project = String(brief?.project_name || "").toLowerCase();
+  const cat = String(d.category || d.service_name || "").toLowerCase();
+
+  if (
+    u === "creative" ||
+    u === "design" ||
+    Boolean(d.is_idc) ||
+    Boolean(d.idc_code) ||
+    cat.includes("ออกแบบ") ||
+    cat.includes("graphic") ||
+    cat.includes("design")
+  ) {
+    return {
+      unitKey: "design",
+      serviceLabel: "บริการงานออกแบบ (Creative Designer)",
+    };
+  }
+
+  if (
+    u === "content" ||
+    cat.includes("คอนเทนต์") ||
+    cat.includes("content") ||
+    cat.includes("คลิป") ||
+    cat.includes("video") ||
+    cat.includes("วิดีโอ")
+  ) {
+    return {
+      unitKey: "content",
+      serviceLabel: "บริการงานคอนเทนต์ (Content Creator)",
+    };
+  }
+
+  // งาน PR รวมถึงข่าวประชาสัมพันธ์ RSP ([RSP] ข่าวประชาสัมพันธ์ / เขียนข่าว) นับเข้าบริการงานประชาสัมพันธ์ (PR)
+  if (
+    u === "pr" ||
+    project.includes("ข่าวประชาสัมพันธ์") ||
+    project.includes("[rsp]") ||
+    Boolean(d.rsp_code) ||
+    cat.includes("ข่าว") ||
+    cat.includes("ประชาสัมพันธ์") ||
+    cat.includes("pr")
+  ) {
+    return {
+      unitKey: "pr",
+      serviceLabel: "บริการงานประชาสัมพันธ์ (PR)",
+    };
+  }
+
+  return {
+    unitKey: "pr",
+    serviceLabel: "บริการงานประชาสัมพันธ์ (PR)",
+  };
+}
+
+function mapStakeholderToSheetEmployeeType(rawRole?: string, brief?: any): string {
+  const role = String(rawRole || "").trim();
+  if (role.includes("ผู้บริหาร")) return "ผู้บริหาร";
+  if (role.includes("มหาวิทยาลัยเชียงใหม่") || role.includes("มช")) return "บุคลากร มช.";
+  if (role.includes("ภาคเอกชน") || role.includes("อุตสาหกรรม")) return "ลูกค้าภายนอก (ภาคเอกชน)";
+  if (role.includes("พันธมิตร") || role.includes("ร่วมมือ")) return "ลูกค้าภายนอก (พันธมิตร/เครือข่าย)";
+  if (role.includes("ผู้เข้าร่วม")) return "ผู้เข้าร่วมโครงการ/อบรม";
+  const org = String(brief?.details?.organization || brief?.decision_maker || "").toLowerCase();
+  if (org.includes("private") || org.includes("เอกชน")) return "ลูกค้าภายนอก (ภาคเอกชน)";
+  return "พนักงานโครงการ";
+}
+
+function extractMeaningfulComment(brief: any): string {
+  const sc = brief?.details?.satisfaction_scores || {};
+  const candidates = [sc.suggestions, sc.comment, sc.needs, sc.expectations, brief?.details?.satisfaction_feedback]
+    .map((v) => normalizeThaiTextSpacing(String(v || "")))
+    .filter((s) => s.length > 0 && !PLACEHOLDER_COMMENTS.has(s.toLowerCase()));
+
+  if (candidates.length === 0) return "";
+
+  // รวมข้อความที่ไม่ซ้ำกัน (เช่น กรณีกรอกทั้งความต้องการและข้อเสนอแนะคนละข้อความ)
+  const unique: string[] = [];
+  for (const text of candidates) {
+    if (!unique.some((existing) => existing.includes(text) || text.includes(existing))) {
+      unique.push(text);
+    }
+  }
+  return unique.join(" • ");
+}
+
+function classifyFeedbackLevel(comment: string, averagePercent: number): string {
+  const c = comment.toLowerCase();
+  const suggestionKeywords = [
+    "อยากให้",
+    "ต้องการให้",
+    "ควร",
+    "แนะนำให้",
+    "เสนอ",
+    "ปรับปรุง",
+    "เร็วขึ้น",
+    "ล่วงหน้า",
+    "แนบลิ้ง",
+    "แนบลิงก์",
+    "calendar",
+  ];
+  if (suggestionKeywords.some((kw) => c.includes(kw))) {
+    return "ข้อเสนอแนะเพื่อพัฒนา";
+  }
+  if (averagePercent >= 85) {
+    return "คำชมเชย";
+  }
+  return "ข้อคิดเห็นทั่วไป";
+}
+
+function createEmptyQuarterRow(quarter: FeedbackQuarterCode): FeedbackQuarterScoreRow {
+  return {
+    quarter,
+    respondents: 0,
+    tangibility: 0,
+    reliability: 0,
+    responsiveness: 0,
+    assurance: 0,
+    empathy: 0,
+    totalPoints: 0,
+    maxPoints: 0,
+    percentage: 0,
+    avgTangibility: 0,
+    avgReliability: 0,
+    avgResponsiveness: 0,
+    avgAssurance: 0,
+    avgEmpathy: 0,
+  };
+}
+
+function createEmptyQuarterMap(): Record<FeedbackQuarterCode, FeedbackQuarterScoreRow> {
+  return {
+    Q1: createEmptyQuarterRow("Q1"),
+    Q2: createEmptyQuarterRow("Q2"),
+    Q3: createEmptyQuarterRow("Q3"),
+    Q4: createEmptyQuarterRow("Q4"),
+  };
+}
+
+function finalizeQuarterMap(map: Record<FeedbackQuarterCode, FeedbackQuarterScoreRow>) {
+  (["Q1", "Q2", "Q3", "Q4"] as FeedbackQuarterCode[]).forEach((q) => {
+    const row = map[q];
+    if (row.respondents > 0) {
+      row.tangibility = Math.round(row.tangibility * 100) / 100;
+      row.reliability = Math.round(row.reliability * 100) / 100;
+      row.responsiveness = Math.round(row.responsiveness * 100) / 100;
+      row.assurance = Math.round(row.assurance * 100) / 100;
+      row.empathy = Math.round(row.empathy * 100) / 100;
+      row.totalPoints =
+        Math.round(
+          (row.tangibility + row.reliability + row.responsiveness + row.assurance + row.empathy) * 100
+        ) / 100;
+      row.maxPoints = row.respondents * 25;
+      row.percentage = Math.round((row.totalPoints / row.maxPoints) * 10000) / 100;
+
+      row.avgTangibility = Math.round((row.tangibility / row.respondents) * 100) / 100;
+      row.avgReliability = Math.round((row.reliability / row.respondents) * 100) / 100;
+      row.avgResponsiveness = Math.round((row.responsiveness / row.respondents) * 100) / 100;
+      row.avgAssurance = Math.round((row.assurance / row.respondents) * 100) / 100;
+      row.avgEmpathy = Math.round((row.empathy / row.respondents) * 100) / 100;
+    }
+  });
+}
+
+/**
+ * คำนวณข้อมูลความพึงพอใจและข้อคิดเห็นลูกค้าทั้งหมดของปีงบประมาณนั้น (สะสมถึงสิ้นเดือน asOfDate)
+ * สำหรับกรอกลงแท็บ 18-CC ทั้งตารางคะแนน 5 มิติ (U–AD) และตารางการตอบสนองความเห็นลูกค้า (F–S)
+ */
+export function computeCustomerFeedback18CCData(
+  briefs: any[],
+  asOfDate: Date = new Date()
+): CustomerFeedback18CCPayload {
+  const { year: refYear, monthIndex: refMonth } = toBangkokParts(asOfDate);
+  const targetFyCE = refMonth >= 9 ? refYear + 1 : refYear;
+  const targetFyBE = targetFyCE + 543;
+  const targetFyShort = String(targetFyBE).slice(-2);
+
+  // วันสิ้นสุดของเดือนที่เลือก (23:59:59 เวลาไทย) เพื่อให้ซิงค์รายเดือนสะสมยอดถึงสิ้นเดือนนั้นอย่างแม่นยำ
+  const endOfSelectedMonthUtc = new Date(Date.UTC(refYear, refMonth + 1, 0, 16, 59, 59, 999));
+  const monthCodes = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+  const asOfMonthCode = monthCodes[refMonth] || "DEC";
+
+  const scoresBySection = {
+    overall: createEmptyQuarterMap(),
+    design: createEmptyQuarterMap(),
+    pr: createEmptyQuarterMap(),
+    content: createEmptyQuarterMap(),
+  };
+
+  // กรองตามกฎเหล็ก CC TEAM Rule #1 และ #4 (เฉพาะงานจริงที่ไม่ถูกลบ ไม่ใช่งานทดสอบ และมีผลประเมินจริง)
+  const validEvaluated = (briefs || []).filter((b) => {
+    if (!b || b.status === "purged" || b.status === "cancelled" || b.status === "cancel") return false;
+    const d = b.details || {};
+    if (d.is_deleted || d.is_permanently_deleted || d.is_test || d.is_quotation || d.quotation) return false;
+    const pName = String(b.project_name || "");
+    if (
+      /\[(STRESS_TEST|TEST|BENCHMARK)\]/i.test(pName) ||
+      /Automated Load Benchmark/i.test(pName) ||
+      pName.toLowerCase().startsWith("test")
+    ) {
+      return false;
+    }
+    const avgPct = Number(d.satisfaction_scores?.averagePercent || d.satisfaction_rate || 0);
+    return avgPct > 0;
+  });
+
+  interface EnrichedSurveyItem {
+    brief: any;
+    evalTimestampMs: number;
+    quarter: FeedbackQuarterCode;
+    quarterTag: string;
+    formattedTime: string;
+    unitKey: FeedbackUnitCategory;
+    serviceLabel: string;
+    tangibility: number;
+    reliability: number;
+    responsiveness: number;
+    assurance: number;
+    empathy: number;
+    averagePercent: number;
+    commentText: string;
+  }
+
+  const fyItems: EnrichedSurveyItem[] = [];
+
+  for (const b of validEvaluated) {
+    const d = b.details || {};
+    const sc = d.satisfaction_scores || {};
+    const rawEvalTime = sc.evaluatedAt || d.satisfaction_evaluated_at || b.completed_at || b.created_at;
+    const evalDateObj = rawEvalTime ? new Date(rawEvalTime) : new Date();
+    const safeEvalDate = Number.isNaN(evalDateObj.getTime()) ? new Date() : evalDateObj;
+
+    if (safeEvalDate.getTime() > endOfSelectedMonthUtc.getTime()) {
+      continue;
+    }
+
+    const qInfo = resolveThaiFiscalQuarter(safeEvalDate);
+    if (qInfo.fyBE !== targetFyBE) {
+      continue;
+    }
+
+    const fallbackScore = Math.min(
+      5,
+      Math.max(1, Math.round(((Number(d.satisfaction_rate || 100) / 100) * 5) * 100) / 100)
+    );
+
+    // Mapping 5 มิติตามที่ยืนยัน:
+    // W: Tangibility <- accuracy
+    // X: Reliability <- timeliness
+    // Y: Responsiveness <- attentiveness
+    // Z: Assurance <- quality
+    // AA: Empathy <- ownership
+    const tangibility = Number(sc.accuracy || fallbackScore);
+    const reliability = Number(sc.timeliness || fallbackScore);
+    const responsiveness = Number(sc.attentiveness || fallbackScore);
+    const assurance = Number(sc.quality || fallbackScore);
+    const empathy = Number(sc.ownership || fallbackScore);
+    const averagePercent =
+      Number(sc.averagePercent || d.satisfaction_rate) ||
+      Math.round(((tangibility + reliability + responsiveness + assurance + empathy) / 25) * 100);
+
+    const { unitKey, serviceLabel } = resolveFeedbackServiceUnit(b);
+    const commentText = extractMeaningfulComment(b);
+
+    fyItems.push({
+      brief: b,
+      evalTimestampMs: safeEvalDate.getTime(),
+      quarter: qInfo.quarter,
+      quarterTag: qInfo.quarterTag,
+      formattedTime: qInfo.formattedTime,
+      unitKey,
+      serviceLabel,
+      tangibility,
+      reliability,
+      responsiveness,
+      assurance,
+      empathy,
+      averagePercent,
+      commentText,
+    });
+  }
+
+  // เรียงตามเวลาประเมินจากเก่าไปใหม่เพื่อให้ลำดับความคิดเห็น (ลำดับ 1, 2, 3...) คงที่เสมอ
+  fyItems.sort((a, b) => a.evalTimestampMs - b.evalTimestampMs);
+
+  const addScoreToRow = (target: FeedbackQuarterScoreRow, item: EnrichedSurveyItem) => {
+    target.respondents += 1;
+    target.tangibility += item.tangibility;
+    target.reliability += item.reliability;
+    target.responsiveness += item.responsiveness;
+    target.assurance += item.assurance;
+    target.empathy += item.empathy;
+  };
+
+  const commentRows: FeedbackCommentSheetRow[] = [];
+
+  for (const item of fyItems) {
+    addScoreToRow(scoresBySection.overall[item.quarter], item);
+    addScoreToRow(scoresBySection[item.unitKey][item.quarter], item);
+
+    if (item.commentText) {
+      const sc = item.brief.details?.satisfaction_scores || {};
+      const level = classifyFeedbackLevel(item.commentText, item.averagePercent);
+      const shortRef = String(item.brief.id || "").slice(0, 8);
+      const cleanProj = normalizeThaiTextSpacing(item.brief.project_name || "งานบริการทีม CC");
+      const evaluator = normalizeThaiTextSpacing(
+        sc.evaluatedBy || item.brief.coordinator_nickname || "ผู้รับบริการ"
+      );
+
+      commentRows.push({
+        briefId: String(item.brief.id || ""),
+        quarterTag: item.quarterTag,
+        seq: commentRows.length + 1,
+        timeStr: item.formattedTime,
+        employeeType: mapStakeholderToSheetEmployeeType(sc.stakeholderRole, item.brief),
+        serviceType: item.serviceLabel,
+        comment: item.commentText,
+        feedbackLevel: level,
+        responseAction: level === "คำชมเชย" ? "รับทราบและขอบคุณผู้รับบริการ" : "ดำเนินการ",
+        nonActionReason: "-",
+        method:
+          level === "คำชมเชย"
+            ? "แจ้งผลชื่นชมแก่ทีมงานเพื่อรักษามาตรฐานการให้บริการ"
+            : "นำข้อเสนอแนะเข้าที่ประชุมทีม CC เพื่อปรับปรุงกระบวนการให้บริการ",
+        dueDate: "-",
+        status: level === "คำชมเชย" ? "Done" : "กำลังดำเนินการ",
+        result:
+          level === "คำชมเชย"
+            ? "ทีมงานรับทราบและรักษามาตรฐานคุณภาพบริการ"
+            : "อยู่ระหว่างติดตามผลการปรับปรุงตามข้อเสนอแนะ",
+        note: `${cleanProj} (${evaluator}) [REF:${shortRef}]`,
+        projectName: cleanProj,
+        evaluatedBy: evaluator,
+        averagePercent: item.averagePercent,
+      });
+    }
+  }
+
+  finalizeQuarterMap(scoresBySection.overall);
+  finalizeQuarterMap(scoresBySection.design);
+  finalizeQuarterMap(scoresBySection.pr);
+  finalizeQuarterMap(scoresBySection.content);
+
+  const totalEarned = (["Q1", "Q2", "Q3", "Q4"] as FeedbackQuarterCode[]).reduce(
+    (s, q) => s + scoresBySection.overall[q].totalPoints,
+    0
+  );
+  const totalMax = (["Q1", "Q2", "Q3", "Q4"] as FeedbackQuarterCode[]).reduce(
+    (s, q) => s + scoresBySection.overall[q].maxPoints,
+    0
+  );
+  const overallAveragePercent = totalMax > 0 ? Math.round((totalEarned / totalMax) * 10000) / 100 : 0;
+
+  return {
+    tabName: "18-CC",
+    fiscalYearBE: targetFyBE,
+    fiscalYearShort: targetFyShort,
+    asOfMonthCode,
+    asOfIso: asOfDate.toISOString(),
+    totalEvaluatedCount: fyItems.length,
+    overallAveragePercent,
+    scoresBySection,
+    commentRows,
+  };
+}
+
+/**
+ * แปลงตารางคะแนนความพึงพอใจ 5 มิติ (U–AD) เป็น TSV สำหรับคัดลอกไปวางในแท็บ 18-CC ได้ทันที
+ */
+export function feedbackScoresToTSV(payload: CustomerFeedback18CCPayload): string {
+  const sections: Array<{ label: string; key: keyof CustomerFeedback18CCPayload["scoresBySection"] }> = [
+    { label: "คะแนนความพึงพอใจทีม CC (ภาพรวม)", key: "overall" },
+    { label: "งานออกแบบ", key: "design" },
+    { label: "งานประชาสัมพันธ์", key: "pr" },
+    { label: "งานคอนเทนต์", key: "content" },
+  ];
+
+  const lines: string[] = [];
+  for (const sec of sections) {
+    lines.push(
+      [
+        sec.label,
+        "จำนวนคนตอบ",
+        "Tangibility",
+        "Reliability",
+        "Responsiveness",
+        "Assurance",
+        "Empathy",
+        "รวมคะแนน",
+        "คะแนนเต็ม",
+        "ร้อยละความพึงพอใจ",
+      ].join("\t")
+    );
+    (["Q1", "Q2", "Q3", "Q4"] as FeedbackQuarterCode[]).forEach((q) => {
+      const r = payload.scoresBySection[sec.key][q];
+      if (r.respondents === 0) {
+        lines.push([q, "", "", "", "", "", "", "", "", ""].join("\t"));
+      } else {
+        lines.push(
+          [
+            q,
+            r.respondents,
+            r.tangibility,
+            r.reliability,
+            r.responsiveness,
+            r.assurance,
+            r.empathy,
+            r.totalPoints,
+            r.maxPoints,
+            `${r.percentage}%`,
+          ].join("\t")
+        );
+      }
+    });
+    lines.push("");
+  }
+  return lines.join("\n").trim();
+}
+
+/**
+ * แปลงตารางความคิดเห็นลูกค้า (F–S) เป็น TSV สำหรับคัดลอกวางตั้งแต่เซลล์ F6 ของแท็บ 18-CC
+ */
+export function feedbackCommentsToTSV(rows: FeedbackCommentSheetRow[]): string {
+  return rows
+    .map((r) =>
+      [
+        r.quarterTag,
+        r.seq,
+        r.timeStr,
+        r.employeeType,
+        r.serviceType,
+        r.comment.replace(/[\r\n]+/g, " "),
+        r.feedbackLevel,
+        r.responseAction,
+        r.nonActionReason,
+        r.method,
+        r.dueDate,
+        r.status,
+        r.result,
+        r.note.replace(/[\r\n]+/g, " "),
+      ].join("\t")
+    )
+    .join("\n");
+}
+
+export function feedback18CCToCSV(payload: CustomerFeedback18CCPayload): string {
+  const esc = (v: any) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lines: string[] = [];
+
+  lines.push("=== ส่วนที่ 1: คะแนนความพึงพอใจทีม CC (แท็บ 18-CC คอลัมน์ U-AD) ===");
+  lines.push(
+    [
+      "หมวดหมู่",
+      "ไตรมาส",
+      "จำนวนคนตอบ",
+      "Tangibility",
+      "Reliability",
+      "Responsiveness",
+      "Assurance",
+      "Empathy",
+      "รวมคะแนน",
+      "คะแนนเต็ม",
+      "ร้อยละความพึงพอใจ",
+    ]
+      .map(esc)
+      .join(",")
+  );
+
+  const sections: Array<{ label: string; key: keyof CustomerFeedback18CCPayload["scoresBySection"] }> = [
+    { label: "ภาพรวมทีม CC", key: "overall" },
+    { label: "งานออกแบบ", key: "design" },
+    { label: "งานประชาสัมพันธ์", key: "pr" },
+    { label: "งานคอนเทนต์", key: "content" },
+  ];
+
+  for (const sec of sections) {
+    (["Q1", "Q2", "Q3", "Q4"] as FeedbackQuarterCode[]).forEach((q) => {
+      const r = payload.scoresBySection[sec.key][q];
+      lines.push(
+        [
+          sec.label,
+          q,
+          r.respondents,
+          r.tangibility,
+          r.reliability,
+          r.responsiveness,
+          r.assurance,
+          r.empathy,
+          r.totalPoints,
+          r.maxPoints,
+          r.percentage,
+        ]
+          .map(esc)
+          .join(",")
+      );
+    });
+  }
+
+  lines.push("");
+  lines.push("=== ส่วนที่ 2: การตอบสนองต่อความเห็นของลูกค้าทีม CC (แท็บ 18-CC คอลัมน์ F-S) ===");
+  lines.push(
+    [
+      "ไตรมาส",
+      "ลำดับ",
+      "Time",
+      "ประเภทพนักงาน",
+      "ประเภทบริการ",
+      "ความคิดเห็น",
+      "ระดับความเห็นของลูกค้า",
+      "การตอบสนอง",
+      "เหตุผล กรณีไม่ดำเนินการ",
+      "วิธีการดำเนินงาน",
+      "กำหนดแล้วเสร็จ",
+      "สถานะการดำเนินงาน",
+      "ผลการดำเนินงาน",
+      "หมายเหตุ",
+    ]
+      .map(esc)
+      .join(",")
+  );
+
+  for (const c of payload.commentRows) {
+    lines.push(
+      [
+        c.quarterTag,
+        c.seq,
+        c.timeStr,
+        c.employeeType,
+        c.serviceType,
+        c.comment,
+        c.feedbackLevel,
+        c.responseAction,
+        c.nonActionReason,
+        c.method,
+        c.dueDate,
+        c.status,
+        c.result,
+        c.note,
+      ]
+        .map(esc)
+        .join(",")
+    );
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * โค้ด Google Apps Script สำเร็จรูปสำหรับวางในไฟล์ "ปี 70 quarter-1 Customer Feedback"
+ * ล็อกสิทธิ์ Hard-Guard ให้เขียนเฉพาะแท็บ "18-CC" เท่านั้น 100% (ไม่แตะแท็บทีมอื่นเด็ดขาด)
+ */
+export const CUSTOMER_FEEDBACK_18CC_APPS_SCRIPT = `/**
+ * CC TEAM Customer Feedback Sync Connector (เฉพาะแท็บ "18-CC" เท่านั้น)
+ * ไฟล์เป้าหมาย: ปี 70 quarter-1 Customer Feedback
+ * ความปลอดภัยสูงสุด:
+ * 1. Hard-Locked Tab Guard: เขียนข้อมูลเฉพาะแท็บที่ชื่อ "18-CC" เท่านั้น ไม่แตะแท็บทีมอื่นเด็ดขาด
+ * 2. Formula Preservation: คงสูตรคำนวณเดิมในชีต (หากมี) และใช้สูตรมาตรฐาน =SUM(...) / =ROUND(...)
+ * 3. Non-Destructive Feedback Upsert: อัปเดตความเห็นลูกค้าโดยไม่ทับผลการตอบสนอง (คอลัมน์ L–S) ที่ทีมงานกรอกไว้แล้ว
+ * 4. Example Row Protection: ข้ามแถวที่ 5 หากคอลัมน์ E มีคำว่า "ตัวอย่าง" และเริ่มกรอกตั้งแต่แถวที่ 6 เป็นต้นไป
+ */
+var TARGET_TAB_NAME = "18-CC";
+
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(30000);
+  } catch (err) {
+    return jsonOut({ status: "error", message: "Script lock timeout" });
+  }
+
+  try {
+    var payload = JSON.parse(e.postData.contents);
+    if (payload.type !== "Customer_Feedback_18CC") {
+      return jsonOut({ status: "error", message: "Unsupported payload type: " + payload.type });
+    }
+
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheetByName(TARGET_TAB_NAME);
+    if (!sheet || sheet.getName() !== TARGET_TAB_NAME) {
+      return jsonOut({ status: "error", message: "ไม่พบแท็บชื่อ " + TARGET_TAB_NAME + " ในไฟล์นี้" });
+    }
+
+    var data = payload.data || {};
+    var scoresUpdated = updateSatisfactionScoreTables_(sheet, data.scoresBySection || {});
+    var commentsResult = upsertCustomerCommentsTable_(sheet, data.commentRows || []);
+
+    return jsonOut({
+      status: "success",
+      tab: TARGET_TAB_NAME,
+      scoresUpdated: scoresUpdated,
+      commentsUpserted: commentsResult.upserted,
+      commentsAppended: commentsResult.appended
+    });
+  } catch (err) {
+    return jsonOut({ status: "error", message: err.toString() });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function doGet() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(TARGET_TAB_NAME);
+  return jsonOut({
+    status: "ok",
+    message: "CC Customer Feedback 18-CC Connector Ready",
+    foundTargetTab: Boolean(sheet && sheet.getName() === TARGET_TAB_NAME)
+  });
+}
+
+/**
+ * อัปเดตตารางคะแนนความพึงพอใจ 5 มิติ (คอลัมน์ U–AD) ทั้งภาพรวมและแยก 3 สายงาน
+ */
+function updateSatisfactionScoreTables_(sheet, scoresBySection) {
+  // สแกนคอลัมน์ U (col 21) แถว 1..50 เพื่อหาตำแหน่งแถว Q1..Q4 ของทั้ง 4 บล็อกอย่างแม่นยำ
+  var uValues = sheet.getRange(1, 21, 50, 1).getValues();
+  var currentSection = "overall";
+  var updatedRows = 0;
+
+  for (var i = 0; i < uValues.length; i++) {
+    var rowNum = i + 1;
+    var label = String(uValues[i][0] || "").replace(/\\s+/g, "").trim();
+
+    if (label.indexOf("งานออกแบบ") !== -1) {
+      currentSection = "design";
+      continue;
+    } else if (label.indexOf("งานประชาสัมพันธ์") !== -1) {
+      currentSection = "pr";
+      continue;
+    } else if (label.indexOf("งานคอนเทนต์") !== -1) {
+      currentSection = "content";
+      continue;
+    }
+
+    if (label === "Q1" || label === "Q2" || label === "Q3" || label === "Q4") {
+      var secObj = scoresBySection[currentSection];
+      if (!secObj || !secObj[label]) continue;
+      var qData = secObj[label];
+
+      // คอลัมน์ V..AA (col 22..27 = 6 ช่อง): จำนวนคนตอบ + คะแนน 5 มิติ
+      var targetRangeVtoAA = sheet.getRange(rowNum, 22, 1, 6);
+      var targetRangeABtoAD = sheet.getRange(rowNum, 28, 1, 3);
+      var existingFormulas = targetRangeABtoAD.getFormulas()[0];
+
+      if (Number(qData.respondents) > 0) {
+        targetRangeVtoAA.setValues([[
+          qData.respondents,
+          qData.tangibility,
+          qData.reliability,
+          qData.responsiveness,
+          qData.assurance,
+          qData.empathy
+        ]]);
+
+        // AB = รวมคะแนน, AC = คะแนนเต็ม (N * 25), AD = ร้อยละ
+        if (!existingFormulas[0]) {
+          sheet.getRange(rowNum, 28).setFormula("=SUM(W" + rowNum + ":AA" + rowNum + ")");
+        }
+        if (!existingFormulas[1]) {
+          sheet.getRange(rowNum, 29).setValue(qData.maxPoints);
+        }
+        if (!existingFormulas[2]) {
+          sheet.getRange(rowNum, 30).setFormula("=IF(AC" + rowNum + ">0, ROUND(AB" + rowNum + "/AC" + rowNum + "*100, 2), 0)");
+        }
+      } else {
+        // ไตรมาสที่ยังมาไม่ถึงและยังไม่มีผู้ประเมิน: ล้างเฉพาะค่าตัวเลขโดยไม่ลบสูตรเดิมถ้ามี
+        targetRangeVtoAA.clearContent();
+        if (!existingFormulas[0]) sheet.getRange(rowNum, 28).clearContent();
+        if (!existingFormulas[1]) sheet.getRange(rowNum, 29).clearContent();
+        if (!existingFormulas[2]) sheet.getRange(rowNum, 30).clearContent();
+      }
+      updatedRows++;
+    }
+  }
+  return updatedRows;
+}
+
+/**
+ * Smart Upsert ตารางความเห็นลูกค้า (คอลัมน์ F–S = col 6..19)
+ * เริ่มแถวที่ 6 (ข้ามแถวที่ 5 ที่เป็นแถว "ตัวอย่าง") และไม่เขียนทับคอลัมน์ L–S หากทีมงานบันทึกการตอบสนองไว้แล้ว
+ */
+function upsertCustomerCommentsTable_(sheet, commentRows) {
+  var startRow = 5;
+  var e5Val = String(sheet.getRange(5, 5).getValue() || "").trim();
+  if (e5Val.indexOf("ตัวอย่าง") !== -1) {
+    startRow = 6; // ข้ามแถวตัวอย่างสีเหลือง
+  }
+
+  var lastRow = Math.max(sheet.getLastRow(), startRow);
+  var scanCount = Math.max(1, lastRow - startRow + 1);
+  var existingData = sheet.getRange(startRow, 6, scanCount, 14).getValues(); // F..S (14 คอลัมน์)
+
+  var refRowMap = {};
+  var maxUsedRow = startRow - 1;
+
+  for (var i = 0; i < existingData.length; i++) {
+    var row = existingData[i];
+    var fQuarter = String(row[0] || "").trim();
+    var kComment = String(row[5] || "").trim();
+    var sNote = String(row[13] || "").trim();
+    if (fQuarter || kComment || sNote) {
+      maxUsedRow = startRow + i;
+      var refMatch = sNote.match(/\\[REF:([a-zA-Z0-9-]+)\\]/);
+      if (refMatch && refMatch[1]) {
+        refRowMap["REF_" + refMatch[1]] = { rowNum: startRow + i, values: row };
+      }
+      if (kComment) {
+        refRowMap["TXT_" + kComment.slice(0, 80)] = { rowNum: startRow + i, values: row };
+      }
+    }
+  }
+
+  var appended = 0;
+  var upserted = 0;
+  var nextAppendRow = maxUsedRow + 1;
+
+  for (var cIdx = 0; cIdx < commentRows.length; cIdx++) {
+    var c = commentRows[cIdx];
+    var shortRef = String(c.briefId || "").slice(0, 8);
+    var matchInfo = (shortRef && refRowMap["REF_" + shortRef]) || refRowMap["TXT_" + String(c.comment || "").trim().slice(0, 80)];
+
+    if (matchInfo) {
+      var prev = matchInfo.values;
+      // อัปเดต F..K ให้เป็นปัจจุบัน แต่คงค่า L..S ที่ทีมงานอาจพิมพ์ตอบสนองในชีตไว้แล้ว!
+      var mergedRow = [
+        c.quarterTag,
+        c.seq,
+        c.timeStr,
+        c.employeeType,
+        c.serviceType,
+        c.comment,
+        prev[6] || c.feedbackLevel,
+        prev[7] || c.responseAction,
+        prev[8] || c.nonActionReason,
+        prev[9] || c.method,
+        prev[10] || c.dueDate,
+        prev[11] || c.status,
+        prev[12] || c.result,
+        prev[13] || c.note
+      ];
+      sheet.getRange(matchInfo.rowNum, 6, 1, 14).setValues([mergedRow]);
+      upserted++;
+    } else {
+      var newRow = [
+        c.quarterTag,
+        c.seq,
+        c.timeStr,
+        c.employeeType,
+        c.serviceType,
+        c.comment,
+        c.feedbackLevel,
+        c.responseAction,
+        c.nonActionReason,
+        c.method,
+        c.dueDate,
+        c.status,
+        c.result,
+        c.note
+      ];
+      sheet.getRange(nextAppendRow, 6, 1, 14).setValues([newRow]);
+      nextAppendRow++;
+      appended++;
+      upserted++;
+    }
+  }
+
+  return { upserted: upserted, appended: appended };
+}
+
+function jsonOut(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+`;

@@ -17,6 +17,12 @@ import {
   SheetDataRRow,
   SheetDataKRRow,
 } from "@/utils/googleSheetsSync";
+import {
+  computeCustomerFeedback18CCData,
+  CUSTOMER_FEEDBACK_SHEET_URL,
+  CUSTOMER_FEEDBACK_TAB_NAME,
+  CustomerFeedback18CCPayload,
+} from "@/utils/customerFeedbackSheetSync";
 
 function getSupabase() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -417,6 +423,121 @@ async function sendSyncEmails(
 const DEFAULT_WEBHOOK_URL =
   "https://script.google.com/macros/s/AKfycbwgKuPmRorTPJH25vw8pmTCyJudJW3O7kq_5kp3Sa9tjYqHtK2pBDa-K4Fnj8OQZWrt5Q/exec";
 
+const FEEDBACK_18CC_CONFIG_DESC = "CONFIG_CUSTOMER_FEEDBACK_18CC_WEBHOOK_JSON";
+
+interface Feedback18CCCloudConfig {
+  webhookUrl: string;
+  lastSyncedAt?: string;
+  lastSyncedMonth?: string;
+  lastSyncedFY?: number;
+  lastScoresUpdated?: number;
+  lastCommentsUpserted?: number;
+}
+
+async function getFeedback18CCCloudConfig(): Promise<Feedback18CCCloudConfig> {
+  const envUrl = process.env.CUSTOMER_FEEDBACK_18CC_WEBHOOK_URL || "";
+  const supabase = getSupabase();
+  if (!supabase) return { webhookUrl: envUrl };
+  try {
+    const { data } = await supabase
+      .from("okr_settings")
+      .select("target_value")
+      .eq("description", FEEDBACK_18CC_CONFIG_DESC)
+      .maybeSingle();
+    if (data?.target_value) {
+      const parsed = JSON.parse(data.target_value);
+      return {
+        ...parsed,
+        webhookUrl: parsed.webhookUrl || envUrl,
+      };
+    }
+  } catch (err) {
+    console.warn("[SHEETS SYNC] Failed to read 18-CC webhook config:", err);
+  }
+  return { webhookUrl: envUrl };
+}
+
+async function saveFeedback18CCCloudConfig(nextCfg: Feedback18CCCloudConfig): Promise<void> {
+  const supabase = getSupabase();
+  if (!supabase) return;
+  try {
+    const payloadStr = JSON.stringify(nextCfg);
+    const { data: existing } = await supabase
+      .from("okr_settings")
+      .select("id")
+      .eq("description", FEEDBACK_18CC_CONFIG_DESC)
+      .maybeSingle();
+    if (existing?.id) {
+      await supabase.from("okr_settings").update({ target_value: payloadStr }).eq("id", existing.id);
+    } else {
+      await supabase.from("okr_settings").insert({
+        type: "KR",
+        description: FEEDBACK_18CC_CONFIG_DESC,
+        target_value: payloadStr,
+        is_active: true,
+      });
+    }
+  } catch (err) {
+    console.warn("[SHEETS SYNC] Failed to save 18-CC webhook config:", err);
+  }
+}
+
+async function pushToCustomerFeedback18CCWebhook(
+  feedbackData: CustomerFeedback18CCPayload,
+  webhookUrlOverride?: string
+) {
+  const cfg = await getFeedback18CCCloudConfig();
+  const targetUrl = (webhookUrlOverride || cfg.webhookUrl || "").trim();
+  if (!targetUrl) {
+    return {
+      pushed: false,
+      needsWebhookSetup: true,
+      message:
+        "ยังไม่ได้ตั้งค่า Apps Script Webhook URL สำหรับไฟล์ Customer Feedback (18-CC) กรุณานำโค้ดสคริปต์ไปวางในชีตแล้วนำ URL มาบันทึกในช่องตั้งค่าด้านล่าง",
+    };
+  }
+
+  try {
+    const res = await fetch(targetUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "Customer_Feedback_18CC",
+        tabName: CUSTOMER_FEEDBACK_TAB_NAME,
+        data: feedbackData,
+      }),
+      redirect: "follow",
+    });
+    const text = await res.text();
+    let json: any = {};
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = { text };
+    }
+    const isOk = res.ok && json?.status !== "error";
+    if (isOk) {
+      await saveFeedback18CCCloudConfig({
+        ...cfg,
+        webhookUrl: targetUrl,
+        lastSyncedAt: new Date().toISOString(),
+        lastSyncedMonth: feedbackData.asOfMonthCode,
+        lastSyncedFY: feedbackData.fiscalYearBE,
+        lastScoresUpdated: json?.scoresUpdated,
+        lastCommentsUpserted: json?.commentsUpserted,
+      });
+    }
+    return {
+      pushed: isOk,
+      response: json,
+      error: isOk ? undefined : json?.message || `HTTP ${res.status}`,
+    };
+  } catch (err: any) {
+    console.error("[18-CC FEEDBACK WEBHOOK POST ERROR]", err);
+    return { pushed: false, error: err.message };
+  }
+}
+
 async function pushToGoogleSheetWebhook(payload: { type: "Data_R" | "Data_KR"; rows: any[] }) {
   const webhookUrl = process.env.GOOGLE_SHEETS_WEBHOOK_URL || DEFAULT_WEBHOOK_URL;
   if (!webhookUrl) {
@@ -569,6 +690,36 @@ export async function GET(request: Request) {
       } else {
         results.executed.push({ type: "Data_KR", skipped: true, reason: "Already synced for this month", record: existingKR });
       }
+
+      // Auto-sync Customer Feedback (Tab "18-CC" ONLY) every month-end alongside Data_TR
+      const syncKeyFeedback = `sheets_sync_feedback_18cc_v1_${fy}_${month}`;
+      const existingFb = await getSyncRecord(syncKeyFeedback);
+      if (!existingFb?.syncedAt && !activeSyncLocks.has(syncKeyFeedback)) {
+        const fbCfg = await getFeedback18CCCloudConfig();
+        if (fbCfg.webhookUrl) {
+          activeSyncLocks.add(syncKeyFeedback);
+          try {
+            const fbPayload = computeCustomerFeedback18CCData(tasks, now);
+            const fbRes = await pushToCustomerFeedback18CCWebhook(fbPayload);
+            if (fbRes.pushed) {
+              await saveSyncRecord(syncKeyFeedback, {
+                syncedAt: now.toISOString(),
+                evaluatedCount: fbPayload.totalEvaluatedCount,
+                commentsCount: fbPayload.commentRows.length,
+                trigger: "cron_auto_sync",
+              });
+            }
+            results.executed.push({
+              type: "Customer_Feedback_18CC",
+              evaluatedCount: fbPayload.totalEvaluatedCount,
+              commentsCount: fbPayload.commentRows.length,
+              webhookRes: fbRes,
+            });
+          } finally {
+            activeSyncLocks.delete(syncKeyFeedback);
+          }
+        }
+      }
     }
 
     return NextResponse.json({
@@ -580,6 +731,11 @@ export async function GET(request: Request) {
       results,
     });
   }
+
+  const [fbCfg, feedback18CC] = await Promise.all([
+    getFeedback18CCCloudConfig(),
+    Promise.resolve(computeCustomerFeedback18CCData(tasks, now)),
+  ]);
 
   return NextResponse.json({
     status: "ok",
@@ -599,13 +755,68 @@ export async function GET(request: Request) {
     members: TEAM_MEMBERS,
     rDefinitions: R_DEFINITIONS,
     krDefinitions: KR_DEFINITIONS,
+    feedback18CC,
+    feedback18CCSheetUrl: CUSTOMER_FEEDBACK_SHEET_URL,
+    feedback18CCConfig: {
+      webhookConfigured: Boolean(fbCfg.webhookUrl),
+      webhookUrl: fbCfg.webhookUrl || "",
+      lastSyncedAt: fbCfg.lastSyncedAt || null,
+      lastSyncedMonth: fbCfg.lastSyncedMonth || null,
+      lastSyncedFY: fbCfg.lastSyncedFY || null,
+      lastScoresUpdated: fbCfg.lastScoresUpdated ?? null,
+      lastCommentsUpserted: fbCfg.lastCommentsUpserted ?? null,
+    },
   });
+}
+
+export async function PUT(request: Request) {
+  try {
+    const body = await request.json().catch(() => ({}));
+    const rawUrl = String(body.feedbackWebhookUrl ?? "").trim();
+    if (rawUrl && !/^https:\/\/script\.google\.com\/macros\/s\//i.test(rawUrl)) {
+      return NextResponse.json(
+        {
+          status: "error",
+          message: "รูปแบบ URL ไม่ถูกต้อง กรุณาใส่ Google Apps Script Web App URL (ขึ้นต้นด้วย https://script.google.com/macros/s/.../exec)",
+        },
+        { status: 400 }
+      );
+    }
+
+    const prev = await getFeedback18CCCloudConfig();
+    await saveFeedback18CCCloudConfig({
+      ...prev,
+      webhookUrl: rawUrl,
+    });
+
+    // ทดสอบ Health Check ไปยัง doGet() ของ Apps Script เพื่อยืนยันว่าพบแท็บ 18-CC จริง
+    let healthCheck: any = null;
+    if (rawUrl) {
+      try {
+        const res = await fetch(rawUrl, { method: "GET", redirect: "follow" });
+        healthCheck = await res.json().catch(() => ({ httpStatus: res.status }));
+      } catch (e: any) {
+        healthCheck = { warning: e.message };
+      }
+    }
+
+    return NextResponse.json({
+      status: "success",
+      message: rawUrl
+        ? "บันทึก Webhook URL สำหรับแท็บ 18-CC ลงฐานข้อมูลเรียบร้อยแล้ว (พร้อมซิงค์อัตโนมัติทุกสิ้นเดือน)"
+        : "ล้างค่า Webhook URL สำหรับแท็บ 18-CC เรียบร้อยแล้ว",
+      webhookUrl: rawUrl,
+      healthCheck,
+    });
+  } catch (err: any) {
+    return NextResponse.json({ status: "error", message: err.message }, { status: 500 });
+  }
 }
 
 export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => ({}));
-    const targetType: "R" | "KR" | "both" = body.type || "both";
+    const targetType: "R" | "KR" | "both" | "FEEDBACK_18CC" = body.type || "both";
     const isForce = Boolean(body.force);
     const skipEmail = Boolean(body.skipEmail);
 
@@ -622,6 +833,74 @@ export async function POST(request: Request) {
         tasks = tasksRes.data.filter((t) => t.status !== "purged" && !t.details?.is_permanently_deleted);
       }
       if (assigneesRes.data) assignees = assigneesRes.data;
+    }
+
+    // Dedicated Customer Feedback ("18-CC" ONLY) Sync Handler
+    if (targetType === "FEEDBACK_18CC") {
+      const asOf = body.asOfDate ? new Date(body.asOfDate) : new Date();
+      const month = getMonthCode(asOf);
+      const fy = getFiscalYear(asOf);
+      const syncKeyFeedback = `sheets_sync_feedback_18cc_v1_${fy}_${month}`;
+
+      if (!isForce) {
+        if (activeSyncLocks.has(syncKeyFeedback)) {
+          return NextResponse.json({
+            status: "skipped",
+            message: `กำลังนำส่งผลประเมินความพึงพอใจเข้าแท็บ 18-CC (${month}) อยู่ กรุณารอสักครู่`,
+            inProgress: true,
+          });
+        }
+        const existingFb = await getSyncRecord(syncKeyFeedback);
+        if (existingFb?.syncedAt) {
+          return NextResponse.json({
+            status: "skipped",
+            message: `ผลประเมินความพึงพอใจประจำเดือน ${month} (FY${fy}) ถูกนำส่งเข้าแท็บ 18-CC ไปเรียบร้อยแล้ว`,
+            alreadySynced: true,
+            syncedAt: existingFb.syncedAt,
+          });
+        }
+      }
+
+      activeSyncLocks.add(syncKeyFeedback);
+      try {
+        const fbPayload = computeCustomerFeedback18CCData(tasks, asOf);
+        const webhookRes = await pushToCustomerFeedback18CCWebhook(fbPayload, body.webhookUrlOverride);
+
+        if (!webhookRes.pushed) {
+          return NextResponse.json(
+            {
+              status: "error",
+              needsWebhookSetup: Boolean((webhookRes as any).needsWebhookSetup),
+              message:
+                (webhookRes as any).message ||
+                `ไม่สามารถส่งข้อมูลเข้าแท็บ 18-CC ได้: ${(webhookRes as any).error || "เกิดข้อผิดพลาด"}`,
+              feedback18CC: fbPayload,
+            },
+            { status: (webhookRes as any).needsWebhookSetup ? 400 : 502 }
+          );
+        }
+
+        await saveSyncRecord(syncKeyFeedback, {
+          syncedAt: new Date().toISOString(),
+          evaluatedCount: fbPayload.totalEvaluatedCount,
+          commentsCount: fbPayload.commentRows.length,
+          trigger: body.updatedBy || "user_manual",
+        });
+
+        return NextResponse.json({
+          status: "success",
+          mode: "feedback_18cc",
+          syncedAt: new Date().toISOString(),
+          month,
+          fy,
+          evaluatedCount: fbPayload.totalEvaluatedCount,
+          overallAveragePercent: fbPayload.overallAveragePercent,
+          commentsCount: fbPayload.commentRows.length,
+          webhook: webhookRes,
+        });
+      } finally {
+        activeSyncLocks.delete(syncKeyFeedback);
+      }
     }
 
     // Multi-month historical backfill mode (e.g. [{ year: 2026, monthIndex: 9 }, { year: 2026, monthIndex: 10 }, { year: 2026, monthIndex: 11 }])

@@ -57,7 +57,7 @@ export default function GoogleSheetsAutoSyncWorker() {
         }
       }
 
-      // 2. Monthly Last Day >= 17:00 for Data_KR
+      // 2. Monthly Last Day >= 17:00 for Data_KR (Data_TR) + Customer Feedback (18-CC)
       if (isLastDayOfMonth && hour >= 17) {
         const syncKeyKR = `cc_auto_sync_kr_v2_${fy}_${monthCode}`;
         const inflightKeyKR = `${syncKeyKR}_inflight`;
@@ -80,6 +80,32 @@ export default function GoogleSheetsAutoSyncWorker() {
             console.error(`[AUTO-SYNC] KR-sync failed:`, e);
           } finally {
             sessionStorage.removeItem(inflightKeyKR);
+            isSyncingRef.current = false;
+          }
+        }
+
+        // 2.1 Monthly Customer Feedback Sync -> Tab "18-CC" ONLY
+        const syncKeyFeedback = `cc_auto_sync_feedback_18cc_v1_${fy}_${monthCode}`;
+        const inflightKeyFeedback = `${syncKeyFeedback}_inflight`;
+        const alreadySyncedFeedback = localStorage.getItem(syncKeyFeedback);
+
+        if (!alreadySyncedFeedback && !sessionStorage.getItem(inflightKeyFeedback) && !isSyncingRef.current) {
+          sessionStorage.setItem(inflightKeyFeedback, "true");
+          isSyncingRef.current = true;
+          try {
+            const res = await fetch("/api/sheets-sync", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ type: "FEEDBACK_18CC", force: false, updatedBy: "auto_sync_worker" }),
+            });
+            const data = await res.json();
+            if (data.status === "success" || data.status === "skipped") {
+              localStorage.setItem(syncKeyFeedback, JSON.stringify({ syncedAt: new Date().toISOString(), result: data }));
+            }
+          } catch (e) {
+            console.error(`[AUTO-SYNC] Feedback 18-CC sync failed:`, e);
+          } finally {
+            sessionStorage.removeItem(inflightKeyFeedback);
             isSyncingRef.current = false;
           }
         }

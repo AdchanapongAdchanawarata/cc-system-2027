@@ -121,13 +121,6 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
     return computeCustomerFeedback18CCData(tasks, selectedDate, { assignees });
   }, [tasks, assignees, selectedDate]);
 
-  const feedbackDataActiveQuarter = useMemo(() => {
-    return computeCustomerFeedback18CCData(tasks, selectedDate, {
-      assignees,
-      includeActiveQuarter: true,
-    });
-  }, [tasks, assignees, selectedDate]);
-
   useEffect(() => {
     const saved = localStorage.getItem("cc_google_sheets_webhook_url");
     if (saved) setWebhookUrl(saved);
@@ -207,7 +200,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
     let text = "";
     if (type === "R") text = rRowsToTSV(rRows);
     else if (type === "KR") text = krRowsToTSV(krRows);
-    else if (type === "FB_SCORES") text = feedbackScoresToTSV(feedbackDataActiveQuarter);
+    else if (type === "FB_SCORES") text = feedbackScoresToTSV(feedbackData);
     else if (type === "FB_COMMENTS") text = feedbackCommentsToTSV(feedbackData.commentRows);
     navigator.clipboard.writeText(text);
     setCopiedType(type);
@@ -391,7 +384,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                   <span>เปิดชีต 18-CC</span>
                 </a>
                 <button
-                  onClick={() => handleTriggerSync("FEEDBACK_18CC", true)}
+                  onClick={() => handleTriggerSync("FEEDBACK_18CC", false)}
                   disabled={isSyncing || isBackfilling}
                   className="px-5 py-2.5 rounded-full bg-[#18181B] text-white font-bold text-xs hover:bg-slate-800 disabled:opacity-50 flex items-center gap-2 shadow-xs transition-all cursor-pointer"
                 >
@@ -463,7 +456,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             </div>
             <div className="text-base font-black text-slate-900 mt-1">ทุกสิ้นเดือน 17.00 น.</div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              <strong>{feedbackData.overallAveragePercent}%</strong> (ประเมินแล้ว {feedbackData.totalEvaluatedCount} งาน • เป้าหมาย ≥ 85% • ความเห็น {feedbackData.commentRows.length} รายการ)
+              <strong>{feedbackData.overallAveragePercent}%</strong> (ผู้กรอกจริง {feedbackData.totalEvaluatedCount} คน • ครอบคลุม {feedbackData.totalEvaluatedTasksCount} งาน • ความเห็น {feedbackData.commentRows.length} รายการ)
             </p>
           </div>
 
@@ -496,7 +489,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
               </div>
               <div className="text-[11px] text-slate-500">
                 {activeTab === "FEEDBACK_18CC"
-                  ? `รวมผลประเมินจริงในปีงบฯ ${feedbackData.fiscalYearBE} ถึงสิ้นเดือน ${currentMonth} จำนวน ${feedbackData.totalEvaluatedCount} งาน (แยก Q1–Q4 และแยกหมวดบริการครบ 100%)`
+                  ? `นับตามจำนวนผู้กรอกแบบประเมินจริงในปีงบฯ ${feedbackData.fiscalYearBE} ถึงสิ้นเดือน ${currentMonth} จำนวน ${feedbackData.totalEvaluatedCount} คนตอบจริง (ครอบคลุม ${feedbackData.totalEvaluatedTasksCount} ชิ้นงาน • ตารางคะแนน Q1–Q4 กรอกเมื่อสิ้นไตรมาสเท่านั้น)`
                   : `คำนวณเฉพาะงานที่ส่งมอบสำเร็จในเดือน ${currentMonth} (${monthlyMatrix.completedTaskCount} งาน) แบ่งตามสัปดาห์ W1–W4 แบบไม่ซ้ำซ้อน`}
               </div>
             </div>
@@ -574,7 +567,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             }`}
           >
             <Star size={14} className={activeTab === "FEEDBACK_18CC" ? "text-amber-400" : "text-amber-500"} />
-            <span>3. ผลประเมินความพึงพอใจ (18-CC • {feedbackData.totalEvaluatedCount} งาน)</span>
+            <span>3. ผลประเมินความพึงพอใจ (18-CC • {feedbackData.totalEvaluatedCount} คนตอบจริง)</span>
           </button>
 
           <button
@@ -843,20 +836,11 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                 <button
                   onClick={() => handleTriggerSync("FEEDBACK_18CC", false)}
                   disabled={isSyncing}
-                  className="px-4 py-2 rounded-full border border-slate-300 bg-white text-slate-800 font-bold text-xs hover:bg-slate-50 disabled:opacity-50 flex items-center gap-1.5 transition-all cursor-pointer"
-                  title="ซิงค์ตารางความเห็นลูกค้า (F–S) และเฉพาะไตรมาสที่ถึงวันสิ้นไตรมาสแล้วเท่านั้น"
-                >
-                  {isSyncing ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />}
-                  <span>ซิงค์เฉพาะความเห็นรายเดือน</span>
-                </button>
-                <button
-                  onClick={() => handleTriggerSync("FEEDBACK_18CC", true)}
-                  disabled={isSyncing}
                   className="px-4 py-2 rounded-full bg-[#18181B] text-white font-bold text-xs hover:bg-slate-800 disabled:opacity-50 flex items-center gap-1.5 transition-all cursor-pointer"
-                  title="สั่งกรอกคะแนนปิดไตรมาสปัจจุบันครบทุกช่อง (V–AD) พร้อมความเห็นลูกค้าเข้าแท็บ 18-CC ทันที"
+                  title="ซิงค์ความเห็นลูกค้า (F–S) ทุกเดือน ส่วนตารางคะแนน Q1–Q4 (V–AD) จะกรอกเฉพาะเมื่อสิ้นสุดไตรมาสเท่านั้น"
                 >
                   {isSyncing ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />}
-                  <span>{isSyncing ? "กำลังกรอก..." : "กรอกปิดไตรมาส + ความเห็นเข้า 18-CC ทันที"}</span>
+                  <span>{isSyncing ? "กำลังซิงค์..." : "ซิงค์เข้าแท็บ 18-CC (ความเห็นรายเดือน & ไตรมาสที่ครบแล้ว)"}</span>
                 </button>
               </div>
             </div>
@@ -942,19 +926,19 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                 <p className="text-xs text-slate-500 mt-0.5">
                   ภาพรวมสะสมในระบบปีงบฯ {feedbackData.fiscalYearBE}:{" "}
                   <strong className="text-emerald-700">
-                    {feedbackData.overallAveragePercent}% (ประเมินแล้ว {feedbackData.totalEvaluatedCount} งาน • เป้าหมาย ≥ 85% •{" "}
+                    {feedbackData.overallAveragePercent}% (ผู้กรอกแบบประเมินจริง {feedbackData.totalEvaluatedCount} คน • ครอบคลุม {feedbackData.totalEvaluatedTasksCount} งาน • เป้าหมาย ≥ 85% •{" "}
                     {feedbackData.overallAveragePercent >= 85 ? "บรรลุตามเกณฑ์" : "รอผลประเมิน/ต่ำกว่าเกณฑ์"})
                   </strong>
                   {" "}• ไตรมาสที่ครบกำหนดพร้อมกรอกลงชีตแล้ว:{" "}
                   <strong>
                     {feedbackData.completedQuarters.length > 0
                       ? feedbackData.completedQuarters.join(", ")
-                      : "ยังไม่มี (รอกรอก Q1 เมื่อครบไตรมาส 31 ธ.ค.)"}
+                      : "ยังไม่มี (ยังไม่ครบ Q1 ต.ค.–ธ.ค. • รอกรอกเมื่อสิ้นเดือน 31 ธ.ค.)"}
                   </strong>
                 </p>
               </div>
               <div className="text-[11px] text-slate-500 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200">
-                รวมหมวดย่อย = ภาพรวม 100% (ออกแบบ {Object.values(feedbackData.scoresBySection.design).reduce((s, r) => s + r.respondents, 0)} + ประชาสัมพันธ์ {Object.values(feedbackData.scoresBySection.pr).reduce((s, r) => s + r.respondents, 0)} + คอนเทนต์ {Object.values(feedbackData.scoresBySection.content).reduce((s, r) => s + r.respondents, 0)} = {feedbackData.totalEvaluatedCount} งาน)
+                นับตามจำนวนผู้กรอกจริง (ไม่เบิ้ลตามชิ้นงานใน Bundle): ออกแบบ {Object.values(feedbackData.scoresBySection.design).reduce((s, r) => s + r.respondents, 0)} คน • ประชาสัมพันธ์ {Object.values(feedbackData.scoresBySection.pr).reduce((s, r) => s + r.respondents, 0)} คน • คอนเทนต์ {Object.values(feedbackData.scoresBySection.content).reduce((s, r) => s + r.respondents, 0)} คน
               </div>
             </div>
 

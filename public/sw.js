@@ -1,5 +1,5 @@
 // CC System Service Worker - Fresh Network First & Legacy Cache Cleaner
-const CACHE_NAME = 'cc-system-v21-feedback-18cc-emp-category-20261221';
+const CACHE_NAME = 'cc-system-v22-feedback-18cc-respondent-count-20261221';
 const STATIC_ASSETS = [
   '/favicon.ico',
   '/manifest.webmanifest',

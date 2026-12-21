@@ -52,12 +52,13 @@ export interface FeedbackCommentSheetRow {
 
 export interface CustomerFeedback18CCPayload {
   tabName: "18-CC";
-  fiscalYearBE: number;      // เช่น 2570
-  fiscalYearShort: string;   // เช่น "70"
-  asOfMonthCode: string;     // เช่น "DEC"
+  fiscalYearBE: number;            // เช่น 2570
+  fiscalYearShort: string;         // เช่น "70"
+  asOfMonthCode: string;           // เช่น "DEC"
   asOfIso: string;
   completedQuarters: FeedbackQuarterCode[]; // ไตรมาสที่ครบกำหนดแล้ว ณ วันอ้างอิง (จะถูกกรอกลงตารางคะแนน U–AD)
-  totalEvaluatedCount: number;
+  totalEvaluatedCount: number;     // จำนวนคนกรอกแบบประเมินจริง (Deduplicated Survey Submissions • ไม่นับเบิ้ลตามชิ้นงานใน Bundle)
+  totalEvaluatedTasksCount: number;// จำนวนชิ้นงานทั้งหมดที่ได้รับการประเมิน
   overallAveragePercent: number;
   scoresBySection: {
     overall: Record<FeedbackQuarterCode, FeedbackQuarterScoreRow>;
@@ -562,6 +563,7 @@ export function computeCustomerFeedback18CCData(
 
   interface EnrichedSurveyItem {
     brief: any;
+    submissionKey: string; // รหัสชุดการกดส่งฟอร์มจริง 1 ครั้ง = 1 คนตอบ (ป้องกันการนับเบิ้ลกรณีประเมินแบบรวบยอด Bundle หลายงาน)
     evalTimestampMs: number;
     quarter: FeedbackQuarterCode;
     quarterTag: string;
@@ -618,8 +620,14 @@ export function computeCustomerFeedback18CCData(
     const { unitKey, serviceLabel } = resolveFeedbackServiceUnit(b);
     const commentText = extractMeaningfulComment(b);
 
+    // หากมี sc.evaluatedAt เดียวกันและผู้ประเมินคนเดียวกัน (เกิดจาก Bundle Survey 1 คนประเมินหลายงานในครั้งเดียว) ให้นับเป็น 1 การกรอกจริงเท่านั้น
+    const cleanEvalAt = String(sc.evaluatedAt || d.satisfaction_evaluated_at || "").trim();
+    const cleanEvalBy = String(sc.evaluatedBy || b.coordinator_nickname || "").trim().toLowerCase();
+    const submissionKey = cleanEvalAt ? `sub__${cleanEvalAt}__${cleanEvalBy}` : `brief__${String(b.id || "")}`;
+
     fyItems.push({
       brief: b,
+      submissionKey,
       evalTimestampMs: safeEvalDate.getTime(),
       quarter: qInfo.quarter,
       quarterTag: qInfo.quarterTag,
@@ -648,13 +656,28 @@ export function computeCustomerFeedback18CCData(
     target.empathy += item.empathy;
   };
 
+  const seenOverallSubmissions = new Set<string>();
+  const seenSectionSubmissions = new Set<string>();
+  const seenCommentSubmissions = new Set<string>();
   const commentRows: FeedbackCommentSheetRow[] = [];
 
   for (const item of fyItems) {
-    addScoreToRow(scoresBySection.overall[item.quarter], item);
-    addScoreToRow(scoresBySection[item.unitKey][item.quarter], item);
+    // 1. ภาพรวมทีม CC: นับตามจำนวนครั้งที่คนกดส่งฟอร์มจริง (1 คนกดส่ง Bundle = 1 คนตอบ)
+    if (!seenOverallSubmissions.has(item.submissionKey)) {
+      seenOverallSubmissions.add(item.submissionKey);
+      addScoreToRow(scoresBySection.overall[item.quarter], item);
+    }
 
-    if (item.commentText) {
+    // 2. รายหมวดบริการ (งานออกแบบ / งานประชาสัมพันธ์ / งานคอนเทนต์): นับ 1 คนตอบต่อ 1 การส่งฟอร์มในหมวดบริการนั้น
+    const secKey = `${item.unitKey}__${item.submissionKey}`;
+    if (!seenSectionSubmissions.has(secKey)) {
+      seenSectionSubmissions.add(secKey);
+      addScoreToRow(scoresBySection[item.unitKey][item.quarter], item);
+    }
+
+    // 3. ตารางความคิดเห็นลูกค้า: 1 การส่งฟอร์มที่มีข้อคิดเห็นจริง = 1 แถว (ไม่เบิ้ลซ้ำตามจำนวนงานใน Bundle)
+    if (item.commentText && !seenCommentSubmissions.has(item.submissionKey)) {
+      seenCommentSubmissions.add(item.submissionKey);
       const sc = item.brief.details?.satisfaction_scores || {};
       const level = classifyFeedbackLevel(item.commentText, item.averagePercent);
       const shortRef = String(item.brief.id || "").slice(0, 8);
@@ -714,7 +737,8 @@ export function computeCustomerFeedback18CCData(
     asOfMonthCode,
     asOfIso: asOfDate.toISOString(),
     completedQuarters,
-    totalEvaluatedCount: fyItems.length,
+    totalEvaluatedCount: seenOverallSubmissions.size,
+    totalEvaluatedTasksCount: fyItems.length,
     overallAveragePercent,
     scoresBySection,
     commentRows,

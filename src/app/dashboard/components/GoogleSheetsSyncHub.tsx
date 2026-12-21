@@ -69,6 +69,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
   const [feedbackWebhookUrl, setFeedbackWebhookUrl] = useState("");
   const [isSavingFeedbackUrl, setIsSavingFeedbackUrl] = useState(false);
   const [feedbackLastSyncedAt, setFeedbackLastSyncedAt] = useState<string | null>(null);
+  const [closedQuarterCutoffs, setClosedQuarterCutoffs] = useState<Record<string, string>>({});
   const [showFeedbackScript, setShowFeedbackScript] = useState(false);
 
   // Month selector for monthly reporting
@@ -118,8 +119,11 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
   }, [tasks, assignees, selectedDate]);
 
   const feedbackData = useMemo(() => {
-    return computeCustomerFeedback18CCData(tasks, selectedDate, { assignees });
-  }, [tasks, assignees, selectedDate]);
+    return computeCustomerFeedback18CCData(tasks, selectedDate, {
+      assignees,
+      closedQuarterCutoffs,
+    });
+  }, [tasks, assignees, selectedDate, closedQuarterCutoffs]);
 
   useEffect(() => {
     const saved = localStorage.getItem("cc_google_sheets_webhook_url");
@@ -127,7 +131,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
     const savedFb = localStorage.getItem("cc_customer_feedback_18cc_webhook_url");
     if (savedFb) setFeedbackWebhookUrl(savedFb);
 
-    // โหลดค่า Webhook URL ของแท็บ 18-CC จากฐานข้อมูลกลาง Supabase
+    // โหลดค่า Webhook URL และจุดตัดปิดยอดไตรมาสของแท็บ 18-CC จากฐานข้อมูลกลาง Supabase
     fetch("/api/sheets-sync", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((json) => {
@@ -138,6 +142,9 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
           }
           if (json.feedback18CCConfig.lastSyncedAt) {
             setFeedbackLastSyncedAt(json.feedback18CCConfig.lastSyncedAt);
+          }
+          if (json.feedback18CCConfig.closedQuarterCutoffs) {
+            setClosedQuarterCutoffs(json.feedback18CCConfig.closedQuarterCutoffs);
           }
         }
       })
@@ -231,7 +238,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
 
   const handleTriggerSync = async (
     type: "R" | "KR" | "both" | "FEEDBACK_18CC",
-    includeActiveQuarter: boolean = false
+    closeActiveQuarterNow: boolean = false
   ) => {
     setIsSyncing(true);
     setSyncStatus(null);
@@ -244,7 +251,9 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
           force: true,
           updatedBy: "admin_manual_hub",
           asOfDate: selectedDate.toISOString(),
-          ...(type === "FEEDBACK_18CC" ? { includeActiveQuarter } : {}),
+          ...(type === "FEEDBACK_18CC"
+            ? { closeActiveQuarterNow, includeActiveQuarter: closeActiveQuarterNow }
+            : {}),
           ...(type === "FEEDBACK_18CC" && feedbackWebhookUrl.trim()
             ? { webhookUrlOverride: feedbackWebhookUrl.trim() }
             : {}),
@@ -254,14 +263,24 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
       if (data.status === "success") {
         if (type === "FEEDBACK_18CC") {
           setFeedbackLastSyncedAt(data.syncedAt || new Date().toISOString());
+          if (closeActiveQuarterNow) {
+            fetch("/api/sheets-sync", { cache: "no-store" })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((j) => {
+                if (j?.feedback18CCConfig?.closedQuarterCutoffs) {
+                  setClosedQuarterCutoffs(j.feedback18CCConfig.closedQuarterCutoffs);
+                }
+              })
+              .catch(() => {});
+          }
           const completedQs: string[] = Array.isArray(data.completedQuarters) ? data.completedQuarters : [];
           const scoreSyncNote =
             completedQs.length > 0
-              ? `กรอกตารางคะแนนครบทุกช่อง (V–AD) สำหรับไตรมาสที่ครบแล้ว: ${completedQs.join(", ")}`
-              : `ตารางคะแนน Q1–Q4 เว้นว่างไว้รอกรอกเมื่อครบไตรมาส เพื่อป้องกันความสับสนของผู้นำข้อมูลไปใช้`;
+              ? `กรอกตารางคะแนนครบทุกช่อง (V–AD) สำหรับไตรมาสที่ปิดยอดแล้ว: ${completedQs.join(", ")} (งานที่ตามมาหลังปิดยอดจะถูกยกยอดเข้าไตรมาสถัดไปอัตโนมัติ)`
+              : `ตารางคะแนน Q1–Q4 รอปิดยอดไตรมาส`;
           setSyncStatus({
             success: true,
-            message: `นำส่งผลประเมินเข้าแท็บ "18-CC" สำเร็จ! อัปเดตความเห็นลูกค้า ${data.commentsCount} รายการ • ${scoreSyncNote}`,
+            message: `นำส่งผลประเมินเข้าแท็บ "18-CC" สำเร็จ! บันทึกรายการงานที่ส่งประเมินครบทั้ง ${data.commentsCount} งาน (คอลัมน์ F–S) • ${scoreSyncNote}`,
             syncedAt: new Date().toLocaleTimeString("th-TH"),
           });
         } else {
@@ -456,7 +475,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             </div>
             <div className="text-base font-black text-slate-900 mt-1">ทุกสิ้นเดือน 17.00 น.</div>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              <strong>{feedbackData.overallAveragePercent}%</strong> (ผู้กรอกจริง {feedbackData.totalEvaluatedCount} คน • ครอบคลุม {feedbackData.totalEvaluatedTasksCount} งาน • ความเห็น {feedbackData.commentRows.length} รายการ)
+              <strong>{feedbackData.overallAveragePercent}%</strong> (ประเมินแล้ว {feedbackData.totalEvaluatedCount} งาน • เป้าหมาย ≥ 85% • กรอกครบทุก Task ทั้ง 2 ตาราง)
             </p>
           </div>
 
@@ -489,7 +508,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
               </div>
               <div className="text-[11px] text-slate-500">
                 {activeTab === "FEEDBACK_18CC"
-                  ? `นับตามจำนวนผู้กรอกแบบประเมินจริงในปีงบฯ ${feedbackData.fiscalYearBE} ถึงสิ้นเดือน ${currentMonth} จำนวน ${feedbackData.totalEvaluatedCount} คนตอบจริง (ครอบคลุม ${feedbackData.totalEvaluatedTasksCount} ชิ้นงาน • ตารางคะแนน Q1–Q4 กรอกเมื่อสิ้นไตรมาสเท่านั้น)`
+                  ? `นับครบทุก Task ชิ้นงานย่อยที่แบบประเมินถูกตอบกลับในปีงบฯ ${feedbackData.fiscalYearBE} จำนวน ${feedbackData.totalEvaluatedCount} งาน (ปิดยอด Q1 วันนี้เลย และยกยอดงานที่ส่งตามมาทีหลังเข้าไตรมาสถัดไปอัตโนมัติ)`
                   : `คำนวณเฉพาะงานที่ส่งมอบสำเร็จในเดือน ${currentMonth} (${monthlyMatrix.completedTaskCount} งาน) แบ่งตามสัปดาห์ W1–W4 แบบไม่ซ้ำซ้อน`}
               </div>
             </div>
@@ -567,7 +586,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
             }`}
           >
             <Star size={14} className={activeTab === "FEEDBACK_18CC" ? "text-amber-400" : "text-amber-500"} />
-            <span>3. ผลประเมินความพึงพอใจ (18-CC • {feedbackData.totalEvaluatedCount} คนตอบจริง)</span>
+            <span>3. ผลประเมินความพึงพอใจ (18-CC • {feedbackData.totalEvaluatedCount} งาน)</span>
           </button>
 
           <button
@@ -819,7 +838,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                   การเชื่อมต่อไฟล์ &ldquo;ปี {feedbackData.fiscalYearShort} quarter-1 Customer Feedback&rdquo; (เฉพาะแท็บ 18-CC)
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  ล็อกตายตัวเฉพาะ <code>TARGET_TAB_NAME = &quot;18-CC&quot;</code> • <strong>ตารางความเห็นลูกค้า (F–S)</strong> ซิงค์อัปเดตทุกเดือนโดยไม่ทับคอลัมน์ <code>L–S</code> • <strong>ตารางคะแนน 5 มิติ (V–AD)</strong> กรอกยาวครบทุกช่องทั้ง 4 ตาราง <strong>เฉพาะเมื่อครบไตรมาสเท่านั้น</strong> (31 ธ.ค., 31 มี.ค., 30 มิ.ย., 30 ก.ย.) เพื่อป้องกันความสับสนของผู้นำข้อมูลไปใช้
+                  ล็อกตายตัวเฉพาะ <code>TARGET_TAB_NAME = &quot;18-CC&quot;</code> • นับครบทุก Task ชิ้นงานย่อยที่แบบประเมินถูกตอบกลับทั้ง <strong>ตารางซ้าย (F–S)</strong> และ <strong>ตารางขวา (V–AD)</strong> ตรงกัน 100% • ปิดยอดไตรมาสได้ทันทีโดยไม่ต้องรอสิ้นเดือน และยกยอดงานที่ส่งประเมินตามมาทีหลังเข้าไตรมาสถัดไปอัตโนมัติ
                 </p>
               </div>
 
@@ -836,11 +855,20 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                 <button
                   onClick={() => handleTriggerSync("FEEDBACK_18CC", false)}
                   disabled={isSyncing}
-                  className="px-4 py-2 rounded-full bg-[#18181B] text-white font-bold text-xs hover:bg-slate-800 disabled:opacity-50 flex items-center gap-1.5 transition-all cursor-pointer"
-                  title="ซิงค์ความเห็นลูกค้า (F–S) ทุกเดือน ส่วนตารางคะแนน Q1–Q4 (V–AD) จะกรอกเฉพาะเมื่อสิ้นสุดไตรมาสเท่านั้น"
+                  className="px-4 py-2 rounded-full border border-slate-300 bg-white text-slate-800 font-bold text-xs hover:bg-slate-50 disabled:opacity-50 flex items-center gap-1.5 transition-all cursor-pointer"
+                  title="ซิงค์อัปเดตข้อมูลตามจุดตัดไตรมาสปัจจุบัน"
                 >
                   {isSyncing ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />}
-                  <span>{isSyncing ? "กำลังซิงค์..." : "ซิงค์เข้าแท็บ 18-CC (ความเห็นรายเดือน & ไตรมาสที่ครบแล้ว)"}</span>
+                  <span>ซิงค์ข้อมูลเข้า 18-CC</span>
+                </button>
+                <button
+                  onClick={() => handleTriggerSync("FEEDBACK_18CC", true)}
+                  disabled={isSyncing}
+                  className="px-4 py-2 rounded-full bg-[#18181B] text-white font-bold text-xs hover:bg-slate-800 disabled:opacity-50 flex items-center gap-1.5 transition-all cursor-pointer"
+                  title="ปิดยอดไตรมาสปัจจุบันวันนี้เลยโดยไม่ต้องรอสิ้นเดือน และยกยอดงานที่ประเมินหลังจากวันนี้เข้าไตรมาสถัดไป"
+                >
+                  {isSyncing ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />}
+                  <span>{isSyncing ? "กำลังปิดยอด..." : "ปิดยอดกรอกไตรมาสนี้วันนี้เลย (ไม่ต้องรอสิ้นเดือน)"}</span>
                 </button>
               </div>
             </div>
@@ -926,19 +954,19 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                 <p className="text-xs text-slate-500 mt-0.5">
                   ภาพรวมสะสมในระบบปีงบฯ {feedbackData.fiscalYearBE}:{" "}
                   <strong className="text-emerald-700">
-                    {feedbackData.overallAveragePercent}% (ผู้กรอกแบบประเมินจริง {feedbackData.totalEvaluatedCount} คน • ครอบคลุม {feedbackData.totalEvaluatedTasksCount} งาน • เป้าหมาย ≥ 85% •{" "}
+                    {feedbackData.overallAveragePercent}% (ประเมินแล้ว {feedbackData.totalEvaluatedCount} งาน • เป้าหมาย ≥ 85% •{" "}
                     {feedbackData.overallAveragePercent >= 85 ? "บรรลุตามเกณฑ์" : "รอผลประเมิน/ต่ำกว่าเกณฑ์"})
                   </strong>
-                  {" "}• ไตรมาสที่ครบกำหนดพร้อมกรอกลงชีตแล้ว:{" "}
+                  {" "}• ไตรมาสที่ปิดยอดกรอกลงชีตแล้ว:{" "}
                   <strong>
                     {feedbackData.completedQuarters.length > 0
-                      ? feedbackData.completedQuarters.join(", ")
-                      : "ยังไม่มี (ยังไม่ครบ Q1 ต.ค.–ธ.ค. • รอกรอกเมื่อสิ้นเดือน 31 ธ.ค.)"}
+                      ? `${feedbackData.completedQuarters.join(", ")} (ส่วนที่ส่งประเมินตามมาทีหลังจะยกยอดเข้าไตรมาสถัดไปอัตโนมัติ)`
+                      : "ยังไม่มี"}
                   </strong>
                 </p>
               </div>
               <div className="text-[11px] text-slate-500 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200">
-                นับตามจำนวนผู้กรอกจริง (ไม่เบิ้ลตามชิ้นงานใน Bundle): ออกแบบ {Object.values(feedbackData.scoresBySection.design).reduce((s, r) => s + r.respondents, 0)} คน • ประชาสัมพันธ์ {Object.values(feedbackData.scoresBySection.pr).reduce((s, r) => s + r.respondents, 0)} คน • คอนเทนต์ {Object.values(feedbackData.scoresBySection.content).reduce((s, r) => s + r.respondents, 0)} คน
+                รวมหมวดย่อย = ภาพรวม 100% (ออกแบบ {Object.values(feedbackData.scoresBySection.design).reduce((s, r) => s + r.respondents, 0)} + ประชาสัมพันธ์ {Object.values(feedbackData.scoresBySection.pr).reduce((s, r) => s + r.respondents, 0)} + คอนเทนต์ {Object.values(feedbackData.scoresBySection.content).reduce((s, r) => s + r.respondents, 0)} = {feedbackData.totalEvaluatedCount} งาน)
               </div>
             </div>
 
@@ -1099,11 +1127,11 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                   <span>ตารางที่ 2: การตอบสนองต่อความเห็นของลูกค้าทีม CC (คอลัมน์ F–S • เริ่มแถวที่ 6)</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  คัดกรองเฉพาะความคิดเห็นจริงจากผู้รับบริการ ({feedbackData.commentRows.length} รายการ) ข้ามแถวตัวอย่างที่ 5 (<code>E5=&quot;ตัวอย่าง&quot;</code>) และใช้ระบบ Smart Upsert อ้างอิงรหัสงานโดยไม่เขียนทับคอลัมน์การตอบสนอง (<code>L–S</code>) ที่ทีมงานบันทึกไว้แล้วในชีต
+                  แสดงครบทุกชิ้นงานย่อยที่แบบประเมินถูกตอบกลับ ({feedbackData.commentRows.length} งาน) ข้ามแถวตัวอย่างที่ 5 (<code>E5=&quot;ตัวอย่าง&quot;</code>) และใช้ระบบ Smart Upsert อ้างอิงรหัสงาน (<code>[REF:xxxxxxxx]</code>) โดยไม่เขียนทับคอลัมน์การตอบสนอง (<code>L–S</code>) ที่ทีมงานบันทึกไว้แล้วในชีต
                 </p>
               </div>
               <div className="text-xs font-bold text-slate-600 shrink-0">
-                รวม {feedbackData.commentRows.length} รายการความเห็นจริง
+                รวม {feedbackData.commentRows.length} งานที่ตอบแบบประเมินแล้ว
               </div>
             </div>
 

@@ -408,11 +408,63 @@ function classifyFeedbackLevel(comment: string, averagePercent: number): string 
   return "ข้อคิดเห็นทั่วไป";
 }
 
+export const DEFAULT_CLOSED_QUARTER_CUTOFFS: Record<string, string> = {
+  // ปิดยอดไตรมาส Q1 ปีงบฯ 2570 วันที่ 21 ธ.ค. 2026 ทันทีโดยไม่ต้องรอสิ้นเดือน (งานที่ส่งประเมินหลังจากนี้จะถูกยกยอดเข้า Q2-70 อัตโนมัติ)
+  "2570_Q1": "2026-12-21T23:59:59+07:00",
+};
+
+function applyQuarterRolloverCutoffs(
+  baseInfo: {
+    fyBE: number;
+    fyShort: string;
+    quarter: FeedbackQuarterCode;
+    quarterTag: string;
+    formattedTime: string;
+  },
+  evalTimestampMs: number,
+  cutoffs: Record<string, string>
+): {
+  fyBE: number;
+  fyShort: string;
+  quarter: FeedbackQuarterCode;
+  quarterTag: string;
+  formattedTime: string;
+} {
+  let { fyBE, quarter } = baseInfo;
+  const order: FeedbackQuarterCode[] = ["Q1", "Q2", "Q3", "Q4"];
+
+  for (let step = 0; step < 4; step++) {
+    const key = `${fyBE}_${quarter}`;
+    const cutoffIso = cutoffs[key];
+    if (!cutoffIso) break;
+    const cutoffMs = new Date(cutoffIso).getTime();
+    if (Number.isNaN(cutoffMs) || evalTimestampMs <= cutoffMs) break;
+
+    const idx = order.indexOf(quarter);
+    if (idx < 3) {
+      quarter = order[idx + 1];
+    } else {
+      quarter = "Q1";
+      fyBE += 1;
+    }
+  }
+
+  const fyShort = String(fyBE).slice(-2);
+  return {
+    fyBE,
+    fyShort,
+    quarter,
+    quarterTag: `${quarter}-${fyShort}`,
+    formattedTime: baseInfo.formattedTime,
+  };
+}
+
 function getQuarterCompletionStatus(
   targetFyCE: number,
   refYear: number,
   refMonthIndex: number,
-  refDay: number
+  refDay: number,
+  cutoffs: Record<string, string>
 ): Record<FeedbackQuarterCode, { isCompleted: boolean; endLabel: string }> {
   const fyBE = targetFyCE + 543;
   const isOnOrAfter = (y: number, m: number, d: number) => {
@@ -421,23 +473,29 @@ function getQuarterCompletionStatus(
     return refDay >= d;
   };
 
+  const resolveStatus = (q: FeedbackQuarterCode, defY: number, defM: number, defD: number, defLabel: string) => {
+    const cutoffIso = cutoffs[`${fyBE}_${q}`];
+    if (cutoffIso) {
+      const dt = new Date(cutoffIso);
+      const labelDate = !Number.isNaN(dt.getTime())
+        ? dt.toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", year: "numeric" })
+        : defLabel;
+      return {
+        isCompleted: true,
+        endLabel: `ปิดยอดแล้ว (${labelDate})`,
+      };
+    }
+    return {
+      isCompleted: isOnOrAfter(defY, defM, defD),
+      endLabel: defLabel,
+    };
+  };
+
   return {
-    Q1: {
-      isCompleted: isOnOrAfter(targetFyCE - 1, 11, 31), // 31 ธ.ค.
-      endLabel: `31 ธ.ค. ${fyBE - 1}`,
-    },
-    Q2: {
-      isCompleted: isOnOrAfter(targetFyCE, 2, 31),      // 31 มี.ค.
-      endLabel: `31 มี.ค. ${fyBE}`,
-    },
-    Q3: {
-      isCompleted: isOnOrAfter(targetFyCE, 5, 30),      // 30 มิ.ย.
-      endLabel: `30 มิ.ย. ${fyBE}`,
-    },
-    Q4: {
-      isCompleted: isOnOrAfter(targetFyCE, 8, 30),      // 30 ก.ย.
-      endLabel: `30 ก.ย. ${fyBE}`,
-    },
+    Q1: resolveStatus("Q1", targetFyCE - 1, 11, 31, `31 ธ.ค. ${fyBE - 1}`),
+    Q2: resolveStatus("Q2", targetFyCE, 2, 31, `31 มี.ค. ${fyBE}`),
+    Q3: resolveStatus("Q3", targetFyCE, 5, 30, `30 มิ.ย. ${fyBE}`),
+    Q4: resolveStatus("Q4", targetFyCE, 8, 30, `30 ก.ย. ${fyBE}`),
   };
 }
 
@@ -509,7 +567,8 @@ function finalizeQuarterMap(map: Record<FeedbackQuarterCode, FeedbackQuarterScor
  */
 export interface ComputeFeedback18CCOptions {
   assignees?: any[];
-  includeActiveQuarter?: boolean; // สำหรับกดปุ่ม "กรอกปิดไตรมาสปัจจุบันทันที" โดยไม่ต้องรอถึงวันสิ้นเดือน 31 ธ.ค./31 มี.ค./30 มิ.ย./30 ก.ย.
+  includeActiveQuarter?: boolean;
+  closedQuarterCutoffs?: Record<string, string>; // จุดตัดปิดยอดรายไตรมาส (งานที่ประเมินหลังจุดตัดจะถูกยกยอดเข้าไตรมาสถัดไปอัตโนมัติ)
 }
 
 export function computeCustomerFeedback18CCData(
@@ -522,15 +581,24 @@ export function computeCustomerFeedback18CCData(
   const targetFyBE = targetFyCE + 543;
   const targetFyShort = String(targetFyBE).slice(-2);
 
+  const mergedCutoffs: Record<string, string> = {
+    ...DEFAULT_CLOSED_QUARTER_CUTOFFS,
+    ...(options.closedQuarterCutoffs || {}),
+  };
+
   // วันสิ้นสุดของเดือนที่เลือก (23:59:59 เวลาไทย) เพื่อให้ซิงค์รายเดือนสะสมยอดถึงสิ้นเดือนนั้นอย่างแม่นยำ
   const endOfSelectedMonthUtc = new Date(Date.UTC(refYear, refMonth + 1, 0, 16, 59, 59, 999));
   const monthCodes = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
   const asOfMonthCode = monthCodes[refMonth] || "DEC";
 
-  // ตรวจสอบว่าไตรมาสใดครบกำหนดสิ้นไตรมาสแล้วบ้าง (กรอกคะแนน U–AD เฉพาะเมื่อครบไตรมาส หรือเมื่อสั่งกรอกปิดไตรมาสทันที)
-  const completionMap = getQuarterCompletionStatus(targetFyCE, refYear, refMonth, refDay);
+  // ตรวจสอบว่าไตรมาสใดปิดยอด/ครบกำหนดแล้วบ้าง (ไม่ต้องรอสิ้นเดือนเมื่อมีการปิดยอดไตรมาสแล้ว)
+  const completionMap = getQuarterCompletionStatus(targetFyCE, refYear, refMonth, refDay, mergedCutoffs);
   if (options.includeActiveQuarter) {
-    const activeQ = resolveThaiFiscalQuarter(asOfDate).quarter;
+    const activeQ = applyQuarterRolloverCutoffs(
+      resolveThaiFiscalQuarter(asOfDate),
+      asOfDate.getTime(),
+      mergedCutoffs
+    ).quarter;
     completionMap[activeQ].isCompleted = true;
   }
   const completedQuarters = (["Q1", "Q2", "Q3", "Q4"] as FeedbackQuarterCode[]).filter(
@@ -563,7 +631,6 @@ export function computeCustomerFeedback18CCData(
 
   interface EnrichedSurveyItem {
     brief: any;
-    submissionKey: string; // รหัสชุดการกดส่งฟอร์มจริง 1 ครั้ง = 1 คนตอบ (ป้องกันการนับเบิ้ลกรณีประเมินแบบรวบยอด Bundle หลายงาน)
     evalTimestampMs: number;
     quarter: FeedbackQuarterCode;
     quarterTag: string;
@@ -592,7 +659,8 @@ export function computeCustomerFeedback18CCData(
       continue;
     }
 
-    const qInfo = resolveThaiFiscalQuarter(safeEvalDate);
+    const baseQInfo = resolveThaiFiscalQuarter(safeEvalDate);
+    const qInfo = applyQuarterRolloverCutoffs(baseQInfo, safeEvalDate.getTime(), mergedCutoffs);
     if (qInfo.fyBE !== targetFyBE) {
       continue;
     }
@@ -620,14 +688,8 @@ export function computeCustomerFeedback18CCData(
     const { unitKey, serviceLabel } = resolveFeedbackServiceUnit(b);
     const commentText = extractMeaningfulComment(b);
 
-    // หากมี sc.evaluatedAt เดียวกันและผู้ประเมินคนเดียวกัน (เกิดจาก Bundle Survey 1 คนประเมินหลายงานในครั้งเดียว) ให้นับเป็น 1 การกรอกจริงเท่านั้น
-    const cleanEvalAt = String(sc.evaluatedAt || d.satisfaction_evaluated_at || "").trim();
-    const cleanEvalBy = String(sc.evaluatedBy || b.coordinator_nickname || "").trim().toLowerCase();
-    const submissionKey = cleanEvalAt ? `sub__${cleanEvalAt}__${cleanEvalBy}` : `brief__${String(b.id || "")}`;
-
     fyItems.push({
       brief: b,
-      submissionKey,
       evalTimestampMs: safeEvalDate.getTime(),
       quarter: qInfo.quarter,
       quarterTag: qInfo.quarterTag,
@@ -644,7 +706,7 @@ export function computeCustomerFeedback18CCData(
     });
   }
 
-  // เรียงตามเวลาประเมินจากเก่าไปใหม่เพื่อให้ลำดับความคิดเห็น (ลำดับ 1, 2, 3...) คงที่เสมอ
+  // เรียงตามเวลาประเมินจากเก่าไปใหม่เพื่อให้ลำดับ (1..N) คงที่ตรงตามไทม์ไลน์จริง
   fyItems.sort((a, b) => a.evalTimestampMs - b.evalTimestampMs);
 
   const addScoreToRow = (target: FeedbackQuarterScoreRow, item: EnrichedSurveyItem) => {
@@ -656,63 +718,56 @@ export function computeCustomerFeedback18CCData(
     target.empathy += item.empathy;
   };
 
-  const seenOverallSubmissions = new Set<string>();
-  const seenSectionSubmissions = new Set<string>();
-  const seenCommentSubmissions = new Set<string>();
+  // นับทุก Task ชิ้นงานย่อยที่แบบประเมินถูกตอบกลับครบ 100% (ทั้งตารางขวา V–AD และตารางซ้าย F–S)
+  const seqByQuarter: Record<string, number> = {};
   const commentRows: FeedbackCommentSheetRow[] = [];
 
   for (const item of fyItems) {
-    // 1. ภาพรวมทีม CC: นับตามจำนวนครั้งที่คนกดส่งฟอร์มจริง (1 คนกดส่ง Bundle = 1 คนตอบ)
-    if (!seenOverallSubmissions.has(item.submissionKey)) {
-      seenOverallSubmissions.add(item.submissionKey);
-      addScoreToRow(scoresBySection.overall[item.quarter], item);
-    }
+    addScoreToRow(scoresBySection.overall[item.quarter], item);
+    addScoreToRow(scoresBySection[item.unitKey][item.quarter], item);
 
-    // 2. รายหมวดบริการ (งานออกแบบ / งานประชาสัมพันธ์ / งานคอนเทนต์): นับ 1 คนตอบต่อ 1 การส่งฟอร์มในหมวดบริการนั้น
-    const secKey = `${item.unitKey}__${item.submissionKey}`;
-    if (!seenSectionSubmissions.has(secKey)) {
-      seenSectionSubmissions.add(secKey);
-      addScoreToRow(scoresBySection[item.unitKey][item.quarter], item);
-    }
+    seqByQuarter[item.quarterTag] = (seqByQuarter[item.quarterTag] || 0) + 1;
+    const sc = item.brief.details?.satisfaction_scores || {};
+    const shortRef = String(item.brief.id || "").slice(0, 8);
+    const cleanProj = normalizeThaiTextSpacing(item.brief.project_name || "งานบริการทีม CC").replace(/[\t\r\n]+/g, " ").trim();
+    const evaluator = normalizeThaiTextSpacing(
+      sc.evaluatedBy || item.brief.coordinator_nickname || "ผู้รับบริการ"
+    ).replace(/[\t\r\n]+/g, " ").trim();
+    const hasTextComment = Boolean(item.commentText);
+    const level = hasTextComment ? classifyFeedbackLevel(item.commentText, item.averagePercent) : "-";
 
-    // 3. ตารางความคิดเห็นลูกค้า: 1 การส่งฟอร์มที่มีข้อคิดเห็นจริง = 1 แถว (ไม่เบิ้ลซ้ำตามจำนวนงานใน Bundle)
-    if (item.commentText && !seenCommentSubmissions.has(item.submissionKey)) {
-      seenCommentSubmissions.add(item.submissionKey);
-      const sc = item.brief.details?.satisfaction_scores || {};
-      const level = classifyFeedbackLevel(item.commentText, item.averagePercent);
-      const shortRef = String(item.brief.id || "").slice(0, 8);
-      const cleanProj = normalizeThaiTextSpacing(item.brief.project_name || "งานบริการทีม CC");
-      const evaluator = normalizeThaiTextSpacing(
-        sc.evaluatedBy || item.brief.coordinator_nickname || "ผู้รับบริการ"
-      );
-
-      commentRows.push({
-        briefId: String(item.brief.id || ""),
-        quarterTag: item.quarterTag,
-        seq: commentRows.length + 1,
-        timeStr: item.formattedTime,
-        employeeType: resolveCcEmployeeCategoryForBrief(item.brief, options.assignees || []),
-        serviceType: item.serviceLabel,
-        comment: item.commentText,
-        feedbackLevel: level,
-        responseAction: level === "คำชมเชย" ? "รับทราบและขอบคุณผู้รับบริการ" : "ดำเนินการ",
-        nonActionReason: "-",
-        method:
-          level === "คำชมเชย"
-            ? "แจ้งผลชื่นชมแก่ทีมงานเพื่อรักษามาตรฐานการให้บริการ"
-            : "นำข้อเสนอแนะเข้าที่ประชุมทีม CC เพื่อปรับปรุงกระบวนการให้บริการ",
-        dueDate: "-",
-        status: level === "คำชมเชย" ? "Done" : "กำลังดำเนินการ",
-        result:
-          level === "คำชมเชย"
-            ? "ทีมงานรับทราบและรักษามาตรฐานคุณภาพบริการ"
-            : "อยู่ระหว่างติดตามผลการปรับปรุงตามข้อเสนอแนะ",
-        note: `${cleanProj} (${evaluator}) [REF:${shortRef}]`,
-        projectName: cleanProj,
-        evaluatedBy: evaluator,
-        averagePercent: item.averagePercent,
-      });
-    }
+    commentRows.push({
+      briefId: String(item.brief.id || ""),
+      quarterTag: item.quarterTag,
+      seq: seqByQuarter[item.quarterTag],
+      timeStr: item.formattedTime,
+      employeeType: resolveCcEmployeeCategoryForBrief(item.brief, options.assignees || []),
+      serviceType: item.serviceLabel,
+      comment: hasTextComment ? item.commentText.replace(/[\r\n]+/g, " ").trim() : "-",
+      feedbackLevel: level,
+      responseAction: !hasTextComment
+        ? "-"
+        : level === "คำชมเชย"
+        ? "รับทราบและขอบคุณผู้รับบริการ"
+        : "ดำเนินการ",
+      nonActionReason: !hasTextComment ? "ไม่มีข้อเสนอแนะเพิ่มเติม" : "-",
+      method: !hasTextComment
+        ? "-"
+        : level === "คำชมเชย"
+        ? "แจ้งผลชื่นชมแก่ทีมงานเพื่อรักษามาตรฐานการให้บริการ"
+        : "นำข้อเสนอแนะเข้าที่ประชุมทีม CC เพื่อปรับปรุงกระบวนการให้บริการ",
+      dueDate: "-",
+      status: !hasTextComment || level === "คำชมเชย" ? "Done" : "กำลังดำเนินการ",
+      result: !hasTextComment
+        ? `ส่งมอบงานเรียบร้อย (ผลประเมิน ${item.averagePercent}%)`
+        : level === "คำชมเชย"
+        ? "ทีมงานรับทราบและรักษามาตรฐานคุณภาพบริการ"
+        : "อยู่ระหว่างติดตามผลการปรับปรุงตามข้อเสนอแนะ",
+      note: `${cleanProj} (${evaluator}) [REF:${shortRef}]`,
+      projectName: cleanProj,
+      evaluatedBy: evaluator,
+      averagePercent: item.averagePercent,
+    });
   }
 
   finalizeQuarterMap(scoresBySection.overall);
@@ -737,7 +792,7 @@ export function computeCustomerFeedback18CCData(
     asOfMonthCode,
     asOfIso: asOfDate.toISOString(),
     completedQuarters,
-    totalEvaluatedCount: seenOverallSubmissions.size,
+    totalEvaluatedCount: fyItems.length,
     totalEvaluatedTasksCount: fyItems.length,
     overallAveragePercent,
     scoresBySection,
@@ -1089,8 +1144,7 @@ function upsertCustomerCommentsTable_(sheet, commentRows) {
       var refMatch = sNote.match(/\\[REF:([a-zA-Z0-9-]+)\\]/);
       if (refMatch && refMatch[1]) {
         refRowMap["REF_" + refMatch[1]] = { rowNum: startRow + i, values: row };
-      }
-      if (kComment) {
+      } else if (kComment && kComment !== "-" && kComment.length >= 5) {
         refRowMap["TXT_" + kComment.slice(0, 80)] = { rowNum: startRow + i, values: row };
       }
     }
@@ -1098,16 +1152,18 @@ function upsertCustomerCommentsTable_(sheet, commentRows) {
 
   var appended = 0;
   var upserted = 0;
-  var nextAppendRow = maxUsedRow + 1;
+  var appendBuffer = [];
 
   for (var cIdx = 0; cIdx < commentRows.length; cIdx++) {
     var c = commentRows[cIdx];
     var shortRef = String(c.briefId || "").slice(0, 8);
-    var matchInfo = (shortRef && refRowMap["REF_" + shortRef]) || refRowMap["TXT_" + String(c.comment || "").trim().slice(0, 80)];
+    var cleanCmt = String(c.comment || "").trim();
+    var matchInfo =
+      (shortRef && refRowMap["REF_" + shortRef]) ||
+      (cleanCmt && cleanCmt !== "-" && cleanCmt.length >= 5 ? refRowMap["TXT_" + cleanCmt.slice(0, 80)] : null);
 
     if (matchInfo) {
       var prev = matchInfo.values;
-      // อัปเดต F..K ให้เป็นปัจจุบัน แต่คงค่า L..S ที่ทีมงานอาจพิมพ์ตอบสนองในชีตไว้แล้ว!
       var mergedRow = [
         c.quarterTag,
         c.seq,
@@ -1127,7 +1183,7 @@ function upsertCustomerCommentsTable_(sheet, commentRows) {
       sheet.getRange(matchInfo.rowNum, 6, 1, 14).setValues([mergedRow]);
       upserted++;
     } else {
-      var newRow = [
+      appendBuffer.push([
         c.quarterTag,
         c.seq,
         c.timeStr,
@@ -1142,12 +1198,16 @@ function upsertCustomerCommentsTable_(sheet, commentRows) {
         c.status,
         c.result,
         c.note
-      ];
-      sheet.getRange(nextAppendRow, 6, 1, 14).setValues([newRow]);
-      nextAppendRow++;
+      ]);
       appended++;
       upserted++;
     }
+  }
+
+  if (appendBuffer.length > 0) {
+    var appendRange = sheet.getRange(maxUsedRow + 1, 6, appendBuffer.length, 14);
+    appendRange.setValues(appendBuffer);
+    appendRange.setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
   }
 
   return { upserted: upserted, appended: appended };

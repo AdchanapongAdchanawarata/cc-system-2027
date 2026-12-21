@@ -19,6 +19,8 @@ import {
 } from "@/utils/googleSheetsSync";
 import {
   computeCustomerFeedback18CCData,
+  resolveThaiFiscalQuarter,
+  DEFAULT_CLOSED_QUARTER_CUTOFFS,
   CUSTOMER_FEEDBACK_SHEET_URL,
   CUSTOMER_FEEDBACK_TAB_NAME,
   CustomerFeedback18CCPayload,
@@ -427,6 +429,7 @@ const FEEDBACK_18CC_CONFIG_DESC = "CONFIG_CUSTOMER_FEEDBACK_18CC_WEBHOOK_JSON";
 
 interface Feedback18CCCloudConfig {
   webhookUrl: string;
+  closedQuarterCutoffs?: Record<string, string>;
   lastSyncedAt?: string;
   lastSyncedMonth?: string;
   lastSyncedFY?: number;
@@ -699,7 +702,10 @@ export async function GET(request: Request) {
         if (fbCfg.webhookUrl) {
           activeSyncLocks.add(syncKeyFeedback);
           try {
-            const fbPayload = computeCustomerFeedback18CCData(tasks, now, { assignees });
+            const fbPayload = computeCustomerFeedback18CCData(tasks, now, {
+              assignees,
+              closedQuarterCutoffs: fbCfg.closedQuarterCutoffs,
+            });
             const fbRes = await pushToCustomerFeedback18CCWebhook(fbPayload);
             if (fbRes.pushed) {
               await saveSyncRecord(syncKeyFeedback, {
@@ -732,10 +738,11 @@ export async function GET(request: Request) {
     });
   }
 
-  const [fbCfg, feedback18CC] = await Promise.all([
-    getFeedback18CCCloudConfig(),
-    Promise.resolve(computeCustomerFeedback18CCData(tasks, now, { assignees })),
-  ]);
+  const fbCfg = await getFeedback18CCCloudConfig();
+  const feedback18CC = computeCustomerFeedback18CCData(tasks, now, {
+    assignees,
+    closedQuarterCutoffs: fbCfg.closedQuarterCutoffs,
+  });
 
   return NextResponse.json({
     status: "ok",
@@ -863,9 +870,46 @@ export async function POST(request: Request) {
 
       activeSyncLocks.add(syncKeyFeedback);
       try {
+        const fbCfg = await getFeedback18CCCloudConfig();
+        const nextCutoffs: Record<string, string> = {
+          ...DEFAULT_CLOSED_QUARTER_CUTOFFS,
+          ...(fbCfg.closedQuarterCutoffs || {}),
+        };
+
+        if (Boolean(body.closeActiveQuarterNow)) {
+          const bkkToday = new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Asia/Bangkok",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+          }).format(asOf);
+          const qInfo = resolveThaiFiscalQuarter(asOf);
+          const order = ["Q1", "Q2", "Q3", "Q4"] as const;
+          let targetQ = qInfo.quarter;
+          let targetFy = qInfo.fyBE;
+          for (let step = 0; step < 4; step++) {
+            const k = `${targetFy}_${targetQ}`;
+            if (!nextCutoffs[k]) break;
+            const cMs = new Date(nextCutoffs[k]).getTime();
+            if (asOf.getTime() <= cMs) break;
+            const idx = order.indexOf(targetQ);
+            if (idx < 3) targetQ = order[idx + 1];
+            else {
+              targetQ = "Q1";
+              targetFy += 1;
+            }
+          }
+          nextCutoffs[`${targetFy}_${targetQ}`] = `${bkkToday}T23:59:59+07:00`;
+          await saveFeedback18CCCloudConfig({
+            ...fbCfg,
+            closedQuarterCutoffs: nextCutoffs,
+          });
+        }
+
         const fbPayload = computeCustomerFeedback18CCData(tasks, asOf, {
           assignees,
-          includeActiveQuarter: Boolean(body.includeActiveQuarter),
+          includeActiveQuarter: Boolean(body.includeActiveQuarter) || Boolean(body.closeActiveQuarterNow),
+          closedQuarterCutoffs: nextCutoffs,
         });
         const webhookRes = await pushToCustomerFeedback18CCWebhook(fbPayload, body.webhookUrlOverride);
 

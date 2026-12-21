@@ -76,7 +76,11 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
     const list = [];
     const base = new Date();
     for (let i = 0; i < 12; i++) {
-      const d = new Date(base.getFullYear(), base.getMonth() - i, 15, 12, 0, 0);
+      // เดือนปัจจุบันใช้วันที่จริง ณ ปัจจุบัน ส่วนเดือนย้อนหลังที่จบเดือนแล้วใช้วันสุดท้ายของเดือนนั้น
+      const d =
+        i === 0
+          ? new Date(base.getTime())
+          : new Date(base.getFullYear(), base.getMonth() - i + 1, 0, 18, 0, 0);
       const mCode = getMonthCode(d);
       const yCE = d.getFullYear();
       const yBE = yCE + 543;
@@ -246,9 +250,14 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
       if (data.status === "success") {
         if (type === "FEEDBACK_18CC") {
           setFeedbackLastSyncedAt(data.syncedAt || new Date().toISOString());
+          const completedQs: string[] = Array.isArray(data.completedQuarters) ? data.completedQuarters : [];
+          const scoreSyncNote =
+            completedQs.length > 0
+              ? `กรอกตารางคะแนนครบทุกช่อง (V–AD) สำหรับไตรมาสที่ครบแล้ว: ${completedQs.join(", ")}`
+              : `ตารางคะแนน Q1–Q4 เว้นว่างไว้รอกรอกเมื่อครบไตรมาส เพื่อป้องกันความสับสนของผู้นำข้อมูลไปใช้`;
           setSyncStatus({
             success: true,
-            message: `นำส่งผลประเมินความพึงพอใจเข้าแท็บ "18-CC" สำเร็จ! (ประเมินสะสม ${data.evaluatedCount} งาน • เฉลี่ย ${data.overallAveragePercent}% • ความคิดเห็นลูกค้า ${data.commentsCount} รายการ • ไม่กระทบแท็บทีมอื่น)`,
+            message: `นำส่งผลประเมินเข้าแท็บ "18-CC" สำเร็จ! อัปเดตความเห็นลูกค้า ${data.commentsCount} รายการ • ${scoreSyncNote}`,
             syncedAt: new Date().toLocaleTimeString("th-TH"),
           });
         } else {
@@ -806,7 +815,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                   การเชื่อมต่อไฟล์ &ldquo;ปี {feedbackData.fiscalYearShort} quarter-1 Customer Feedback&rdquo; (เฉพาะแท็บ 18-CC)
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  สคริปต์ถูกล็อกตายตัวที่ <code>TARGET_TAB_NAME = &quot;18-CC&quot;</code> ไม่แตะต้องแท็บทีมอื่น (1-GA ถึง 22.2) ข้ามแถวตัวอย่างที่ 5 (<code>E5=&quot;ตัวอย่าง&quot;</code>) ไม่เขียนทับสูตรในคอลัมน์ <code>AB–AD</code> และไม่ทับข้อมูลการตอบสนองที่ทีมงานกรอกเองในคอลัมน์ <code>L–S</code>
+                  ล็อกตายตัวเฉพาะ <code>TARGET_TAB_NAME = &quot;18-CC&quot;</code> • <strong>ตารางความเห็นลูกค้า (F–S)</strong> ซิงค์อัปเดตทุกเดือนโดยไม่ทับคอลัมน์ <code>L–S</code> • <strong>ตารางคะแนน 5 มิติ (V–AD)</strong> กรอกยาวครบทุกช่องทั้ง 4 ตาราง <strong>เฉพาะเมื่อครบไตรมาสเท่านั้น</strong> (31 ธ.ค., 31 มี.ค., 30 มิ.ย., 30 ก.ย.) เพื่อป้องกันความสับสนของผู้นำข้อมูลไปใช้
                 </p>
               </div>
 
@@ -901,14 +910,25 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
           <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-2xs space-y-5">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-100">
               <div>
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900">
+                    กรอกลง Google Sheet เฉพาะไตรมาสที่ครบกำหนดแล้วเท่านั้น • กรอกยาวครบทุกช่อง (V–AD) ทั้ง 4 ตาราง
+                  </span>
+                </div>
                 <h3 className="text-base font-black text-slate-900">
                   ตารางที่ 1: คะแนนความพึงพอใจทีม CC 5 มิติ SERVQUAL (คอลัมน์ U–AD • แถว 7–35)
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  ภาพรวมปีงบฯ {feedbackData.fiscalYearBE}:{" "}
+                  ภาพรวมสะสมในระบบปีงบฯ {feedbackData.fiscalYearBE}:{" "}
                   <strong className="text-emerald-700">
                     {feedbackData.overallAveragePercent}% (ประเมินแล้ว {feedbackData.totalEvaluatedCount} งาน • เป้าหมาย ≥ 85% •{" "}
                     {feedbackData.overallAveragePercent >= 85 ? "บรรลุตามเกณฑ์" : "รอผลประเมิน/ต่ำกว่าเกณฑ์"})
+                  </strong>
+                  {" "}• ไตรมาสที่ครบกำหนดพร้อมกรอกลงชีตแล้ว:{" "}
+                  <strong>
+                    {feedbackData.completedQuarters.length > 0
+                      ? feedbackData.completedQuarters.join(", ")
+                      : "ยังไม่มี (รอกรอก Q1 เมื่อครบไตรมาส 31 ธ.ค.)"}
                   </strong>
                 </p>
               </div>
@@ -994,8 +1014,34 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                           const row = qMap[q];
                           const hasData = row.respondents > 0;
                           return (
-                            <tr key={q} className={hasData ? "bg-white hover:bg-slate-50/80" : "bg-slate-50/40 text-slate-400"}>
-                              <td className="py-2.5 px-3 font-mono font-black text-slate-900">{row.quarter}</td>
+                            <tr
+                              key={q}
+                              className={
+                                row.isQuarterCompleted
+                                  ? "bg-white hover:bg-emerald-50/40"
+                                  : hasData
+                                  ? "bg-amber-50/20 hover:bg-amber-50/40"
+                                  : "bg-slate-50/40 text-slate-400"
+                              }
+                            >
+                              <td className="py-2.5 px-3 font-mono font-black text-slate-900 whitespace-nowrap">
+                                <div className="flex items-center gap-2">
+                                  <span>{row.quarter}</span>
+                                  {row.isQuarterCompleted ? (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-sans font-bold bg-emerald-100 text-emerald-800">
+                                      ครบไตรมาส • กรอกลงชีตครบ V–AD
+                                    </span>
+                                  ) : hasData ? (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-sans font-bold bg-amber-100 text-amber-800">
+                                      สะสมในระบบ • รอกรอก {row.quarterEndLabel}
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-sans font-medium bg-slate-100 text-slate-500">
+                                      รอครบไตรมาส ({row.quarterEndLabel})
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
                               <td className="py-2.5 px-2 text-right font-mono font-bold">{row.respondents}</td>
                               <td className="py-2.5 px-2 text-right font-mono">
                                 <div className="font-bold">{row.tangibility}</div>

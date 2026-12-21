@@ -10,15 +10,17 @@ export type FeedbackUnitCategory = "design" | "pr" | "content";
 
 export interface FeedbackQuarterScoreRow {
   quarter: FeedbackQuarterCode;
-  respondents: number;       // Col V: จำนวนคนตอบ
-  tangibility: number;       // Col W: Tangibility (ผลรวมคะแนนด้านความถูกต้องสมบูรณ์ตามบรีฟ - accuracy)
-  reliability: number;       // Col X: Reliability (ผลรวมคะแนนด้านความตรงต่อเวลา - timeliness)
-  responsiveness: number;    // Col Y: Responsiveness (ผลรวมคะแนนด้านการตอบสนอง/ประสานงาน - attentiveness)
-  assurance: number;         // Col Z: Assurance (ผลรวมคะแนนด้านความเชี่ยวชาญ/คุณภาพงาน - quality)
-  empathy: number;           // Col AA: Empathy (ผลรวมคะแนนด้านความใส่ใจ/ความเป็นเจ้าของงาน - ownership)
-  totalPoints: number;       // Col AB: รวมคะแนน (= SUM(W:AA))
-  maxPoints: number;         // Col AC: คะแนนเต็ม (= V * 25)
-  percentage: number;        // Col AD: ร้อยละ คะแนนความพึงพอใจ (= AB / AC * 100)
+  isQuarterCompleted: boolean; // กรอกลง Google Sheet เฉพาะไตรมาสที่ครบกำหนดแล้วเท่านั้น เพื่อไม่ให้ผู้ใช้งานสับสน
+  quarterEndLabel: string;     // เช่น "31 ธ.ค. 2569", "31 มี.ค. 2570"
+  respondents: number;         // Col V: จำนวนคนตอบ
+  tangibility: number;         // Col W: Tangibility (ผลรวมคะแนนด้านความถูกต้องสมบูรณ์ตามบรีฟ - accuracy)
+  reliability: number;         // Col X: Reliability (ผลรวมคะแนนด้านความตรงต่อเวลา - timeliness)
+  responsiveness: number;      // Col Y: Responsiveness (ผลรวมคะแนนด้านการตอบสนอง/ประสานงาน - attentiveness)
+  assurance: number;           // Col Z: Assurance (ผลรวมคะแนนด้านความเชี่ยวชาญ/คุณภาพงาน - quality)
+  empathy: number;             // Col AA: Empathy (ผลรวมคะแนนด้านความใส่ใจ/ความเป็นเจ้าของงาน - ownership)
+  totalPoints: number;         // Col AB: รวมคะแนน (= SUM(W:AA))
+  maxPoints: number;           // Col AC: คะแนนเต็ม (= V * 25)
+  percentage: number;          // Col AD: ร้อยละ คะแนนความพึงพอใจ (= AB / AC * 100)
   // ค่าเฉลี่ยเต็ม 5.00 สำหรับแสดงตรวจสอบบนหน้า Dashboard
   avgTangibility: number;
   avgReliability: number;
@@ -54,6 +56,7 @@ export interface CustomerFeedback18CCPayload {
   fiscalYearShort: string;   // เช่น "70"
   asOfMonthCode: string;     // เช่น "DEC"
   asOfIso: string;
+  completedQuarters: FeedbackQuarterCode[]; // ไตรมาสที่ครบกำหนดแล้ว ณ วันอ้างอิง (จะถูกกรอกลงตารางคะแนน U–AD)
   totalEvaluatedCount: number;
   overallAveragePercent: number;
   scoresBySection: {
@@ -265,9 +268,48 @@ function classifyFeedbackLevel(comment: string, averagePercent: number): string 
   return "ข้อคิดเห็นทั่วไป";
 }
 
-function createEmptyQuarterRow(quarter: FeedbackQuarterCode): FeedbackQuarterScoreRow {
+function getQuarterCompletionStatus(
+  targetFyCE: number,
+  refYear: number,
+  refMonthIndex: number,
+  refDay: number
+): Record<FeedbackQuarterCode, { isCompleted: boolean; endLabel: string }> {
+  const fyBE = targetFyCE + 543;
+  const isOnOrAfter = (y: number, m: number, d: number) => {
+    if (refYear !== y) return refYear > y;
+    if (refMonthIndex !== m) return refMonthIndex > m;
+    return refDay >= d;
+  };
+
+  return {
+    Q1: {
+      isCompleted: isOnOrAfter(targetFyCE - 1, 11, 31), // 31 ธ.ค.
+      endLabel: `31 ธ.ค. ${fyBE - 1}`,
+    },
+    Q2: {
+      isCompleted: isOnOrAfter(targetFyCE, 2, 31),      // 31 มี.ค.
+      endLabel: `31 มี.ค. ${fyBE}`,
+    },
+    Q3: {
+      isCompleted: isOnOrAfter(targetFyCE, 5, 30),      // 30 มิ.ย.
+      endLabel: `30 มิ.ย. ${fyBE}`,
+    },
+    Q4: {
+      isCompleted: isOnOrAfter(targetFyCE, 8, 30),      // 30 ก.ย.
+      endLabel: `30 ก.ย. ${fyBE}`,
+    },
+  };
+}
+
+function createEmptyQuarterRow(
+  quarter: FeedbackQuarterCode,
+  isQuarterCompleted: boolean,
+  quarterEndLabel: string
+): FeedbackQuarterScoreRow {
   return {
     quarter,
+    isQuarterCompleted,
+    quarterEndLabel,
     respondents: 0,
     tangibility: 0,
     reliability: 0,
@@ -285,12 +327,14 @@ function createEmptyQuarterRow(quarter: FeedbackQuarterCode): FeedbackQuarterSco
   };
 }
 
-function createEmptyQuarterMap(): Record<FeedbackQuarterCode, FeedbackQuarterScoreRow> {
+function createEmptyQuarterMap(
+  completionMap: Record<FeedbackQuarterCode, { isCompleted: boolean; endLabel: string }>
+): Record<FeedbackQuarterCode, FeedbackQuarterScoreRow> {
   return {
-    Q1: createEmptyQuarterRow("Q1"),
-    Q2: createEmptyQuarterRow("Q2"),
-    Q3: createEmptyQuarterRow("Q3"),
-    Q4: createEmptyQuarterRow("Q4"),
+    Q1: createEmptyQuarterRow("Q1", completionMap.Q1.isCompleted, completionMap.Q1.endLabel),
+    Q2: createEmptyQuarterRow("Q2", completionMap.Q2.isCompleted, completionMap.Q2.endLabel),
+    Q3: createEmptyQuarterRow("Q3", completionMap.Q3.isCompleted, completionMap.Q3.endLabel),
+    Q4: createEmptyQuarterRow("Q4", completionMap.Q4.isCompleted, completionMap.Q4.endLabel),
   };
 }
 
@@ -327,7 +371,7 @@ export function computeCustomerFeedback18CCData(
   briefs: any[],
   asOfDate: Date = new Date()
 ): CustomerFeedback18CCPayload {
-  const { year: refYear, monthIndex: refMonth } = toBangkokParts(asOfDate);
+  const { year: refYear, monthIndex: refMonth, day: refDay } = toBangkokParts(asOfDate);
   const targetFyCE = refMonth >= 9 ? refYear + 1 : refYear;
   const targetFyBE = targetFyCE + 543;
   const targetFyShort = String(targetFyBE).slice(-2);
@@ -337,11 +381,17 @@ export function computeCustomerFeedback18CCData(
   const monthCodes = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
   const asOfMonthCode = monthCodes[refMonth] || "DEC";
 
+  // ตรวจสอบว่าไตรมาสใดครบกำหนดสิ้นไตรมาสแล้วบ้าง (กรอกคะแนน U–AD เฉพาะเมื่อครบไตรมาสเท่านั้น)
+  const completionMap = getQuarterCompletionStatus(targetFyCE, refYear, refMonth, refDay);
+  const completedQuarters = (["Q1", "Q2", "Q3", "Q4"] as FeedbackQuarterCode[]).filter(
+    (q) => completionMap[q].isCompleted
+  );
+
   const scoresBySection = {
-    overall: createEmptyQuarterMap(),
-    design: createEmptyQuarterMap(),
-    pr: createEmptyQuarterMap(),
-    content: createEmptyQuarterMap(),
+    overall: createEmptyQuarterMap(completionMap),
+    design: createEmptyQuarterMap(completionMap),
+    pr: createEmptyQuarterMap(completionMap),
+    content: createEmptyQuarterMap(completionMap),
   };
 
   // กรองตามกฎเหล็ก CC TEAM Rule #1 และ #4 (เฉพาะงานจริงที่ไม่ถูกลบ ไม่ใช่งานทดสอบ และมีผลประเมินจริง)
@@ -514,6 +564,7 @@ export function computeCustomerFeedback18CCData(
     fiscalYearShort: targetFyShort,
     asOfMonthCode,
     asOfIso: asOfDate.toISOString(),
+    completedQuarters,
     totalEvaluatedCount: fyItems.length,
     overallAveragePercent,
     scoresBySection,
@@ -523,6 +574,7 @@ export function computeCustomerFeedback18CCData(
 
 /**
  * แปลงตารางคะแนนความพึงพอใจ 5 มิติ (U–AD) เป็น TSV สำหรับคัดลอกไปวางในแท็บ 18-CC ได้ทันที
+ * กฎ: กรอกยาวครบทุกช่อง (V–AD) เฉพาะไตรมาสที่ครบกำหนดแล้วเท่านั้น เพื่อไม่ให้ผู้นำข้อมูลไปใช้เกิดความสับสน
  */
 export function feedbackScoresToTSV(payload: CustomerFeedback18CCPayload): string {
   const sections: Array<{ label: string; key: keyof CustomerFeedback18CCPayload["scoresBySection"] }> = [
@@ -550,7 +602,7 @@ export function feedbackScoresToTSV(payload: CustomerFeedback18CCPayload): strin
     );
     (["Q1", "Q2", "Q3", "Q4"] as FeedbackQuarterCode[]).forEach((q) => {
       const r = payload.scoresBySection[sec.key][q];
-      if (r.respondents === 0) {
+      if (!r.isQuarterCompleted) {
         lines.push([q, "", "", "", "", "", "", "", "", ""].join("\t"));
       } else {
         lines.push(
@@ -709,11 +761,12 @@ export function feedback18CCToCSV(payload: CustomerFeedback18CCPayload): string 
 export const CUSTOMER_FEEDBACK_18CC_APPS_SCRIPT = `/**
  * CC TEAM Customer Feedback Sync Connector (เฉพาะแท็บ "18-CC" เท่านั้น)
  * ไฟล์เป้าหมาย: ปี 70 quarter-1 Customer Feedback
- * ความปลอดภัยสูงสุด:
+ * ความปลอดภัยและกติกาการกรอกข้อมูล:
  * 1. Hard-Locked Tab Guard: เขียนข้อมูลเฉพาะแท็บที่ชื่อ "18-CC" เท่านั้น ไม่แตะแท็บทีมอื่นเด็ดขาด
- * 2. Formula Preservation: คงสูตรคำนวณเดิมในชีต (หากมี) และใช้สูตรมาตรฐาน =SUM(...) / =ROUND(...)
- * 3. Non-Destructive Feedback Upsert: อัปเดตความเห็นลูกค้าโดยไม่ทับผลการตอบสนอง (คอลัมน์ L–S) ที่ทีมงานกรอกไว้แล้ว
- * 4. Example Row Protection: ข้ามแถวที่ 5 หากคอลัมน์ E มีคำว่า "ตัวอย่าง" และเริ่มกรอกตั้งแต่แถวที่ 6 เป็นต้นไป
+ * 2. Completed-Quarter-Only Scores: ตารางคะแนน Q1–Q4 (คอลัมน์ V–AD) จะกรอกเฉพาะเมื่อครบไตรมาสแล้วเท่านั้น
+ *    (31 ธ.ค. = Q1, 31 มี.ค. = Q2, 30 มิ.ย. = Q3, 30 ก.ย. = Q4) เพื่อป้องกันความสับสนของผู้นำข้อมูลไปใช้
+ * 3. Full-Row Fill (V–AD): เมื่อครบไตรมาส จะกรอกยาวครบทุกช่อง (จำนวนคนตอบ, 5 มิติ, รวมคะแนน, คะแนนเต็ม, ร้อยละ) ทั้ง 4 ตาราง
+ * 4. Non-Destructive Feedback Upsert: อัปเดตความเห็นลูกค้า (คอลัมน์ F–S เริ่มแถว 6 ข้ามแถวตัวอย่างที่ 5) ทุกเดือน โดยไม่ทับคอลัมน์ L–S ที่ทีมกรอกไว้แล้ว
  */
 var TARGET_TAB_NAME = "18-CC";
 
@@ -738,13 +791,14 @@ function doPost(e) {
     }
 
     var data = payload.data || {};
-    var scoresUpdated = updateSatisfactionScoreTables_(sheet, data.scoresBySection || {});
+    var scoreResult = updateSatisfactionScoreTables_(sheet, data.scoresBySection || {});
     var commentsResult = upsertCustomerCommentsTable_(sheet, data.commentRows || []);
 
     return jsonOut({
       status: "success",
       tab: TARGET_TAB_NAME,
-      scoresUpdated: scoresUpdated,
+      scoresUpdated: scoreResult.updatedRows,
+      completedQuartersFilled: scoreResult.filledRows,
       commentsUpserted: commentsResult.upserted,
       commentsAppended: commentsResult.appended
     });
@@ -760,19 +814,20 @@ function doGet() {
   var sheet = ss.getSheetByName(TARGET_TAB_NAME);
   return jsonOut({
     status: "ok",
-    message: "CC Customer Feedback 18-CC Connector Ready",
+    message: "CC Customer Feedback 18-CC Connector Ready (Completed-Quarter Full-Row Mode)",
     foundTargetTab: Boolean(sheet && sheet.getName() === TARGET_TAB_NAME)
   });
 }
 
 /**
- * อัปเดตตารางคะแนนความพึงพอใจ 5 มิติ (คอลัมน์ U–AD) ทั้งภาพรวมและแยก 3 สายงาน
+ * อัปเดตตารางคะแนนความพึงพอใจ 5 มิติ ยาวครบทุกช่อง (คอลัมน์ V–AD) ทั้งภาพรวมและแยก 3 สายงาน
+ * โดยกรอกเฉพาะไตรมาสที่ครบกำหนดแล้ว (qData.isQuarterCompleted === true) เท่านั้น
  */
 function updateSatisfactionScoreTables_(sheet, scoresBySection) {
-  // สแกนคอลัมน์ U (col 21) แถว 1..50 เพื่อหาตำแหน่งแถว Q1..Q4 ของทั้ง 4 บล็อกอย่างแม่นยำ
   var uValues = sheet.getRange(1, 21, 50, 1).getValues();
   var currentSection = "overall";
   var updatedRows = 0;
+  var filledRows = 0;
 
   for (var i = 0; i < uValues.length; i++) {
     var rowNum = i + 1;
@@ -794,33 +849,34 @@ function updateSatisfactionScoreTables_(sheet, scoresBySection) {
       if (!secObj || !secObj[label]) continue;
       var qData = secObj[label];
 
-      // คอลัมน์ V..AA (col 22..27 = 6 ช่อง): จำนวนคนตอบ + คะแนน 5 มิติ
+      // คอลัมน์ V..AA (col 22..27 = 6 ช่อง) และ AB..AD (col 28..30 = 3 ช่อง รวมยาวครบทุกช่อง V..AD)
       var targetRangeVtoAA = sheet.getRange(rowNum, 22, 1, 6);
       var targetRangeABtoAD = sheet.getRange(rowNum, 28, 1, 3);
       var existingFormulas = targetRangeABtoAD.getFormulas()[0];
 
-      if (Number(qData.respondents) > 0) {
+      if (Boolean(qData.isQuarterCompleted)) {
         targetRangeVtoAA.setValues([[
-          qData.respondents,
-          qData.tangibility,
-          qData.reliability,
-          qData.responsiveness,
-          qData.assurance,
-          qData.empathy
+          Number(qData.respondents) || 0,
+          Number(qData.tangibility) || 0,
+          Number(qData.reliability) || 0,
+          Number(qData.responsiveness) || 0,
+          Number(qData.assurance) || 0,
+          Number(qData.empathy) || 0
         ]]);
 
-        // AB = รวมคะแนน, AC = คะแนนเต็ม (N * 25), AD = ร้อยละ
+        // กรอกยาวครบทุกช่องถึง AB (รวมคะแนน), AC (คะแนนเต็ม), AD (ร้อยละความพึงพอใจ) ทั้ง 4 ตาราง
         if (!existingFormulas[0]) {
           sheet.getRange(rowNum, 28).setFormula("=SUM(W" + rowNum + ":AA" + rowNum + ")");
         }
         if (!existingFormulas[1]) {
-          sheet.getRange(rowNum, 29).setValue(qData.maxPoints);
+          sheet.getRange(rowNum, 29).setValue(Number(qData.maxPoints) || 0);
         }
         if (!existingFormulas[2]) {
           sheet.getRange(rowNum, 30).setFormula("=IF(AC" + rowNum + ">0, ROUND(AB" + rowNum + "/AC" + rowNum + "*100, 2), 0)");
         }
+        filledRows++;
       } else {
-        // ไตรมาสที่ยังมาไม่ถึงและยังไม่มีผู้ประเมิน: ล้างเฉพาะค่าตัวเลขโดยไม่ลบสูตรเดิมถ้ามี
+        // ไตรมาสที่ยังอยู่ระหว่างดำเนินการหรือยังมาไม่ถึง: เว้นว่างไว้เพื่อป้องกันความสับสนของผู้นำข้อมูลไปใช้
         targetRangeVtoAA.clearContent();
         if (!existingFormulas[0]) sheet.getRange(rowNum, 28).clearContent();
         if (!existingFormulas[1]) sheet.getRange(rowNum, 29).clearContent();
@@ -829,7 +885,7 @@ function updateSatisfactionScoreTables_(sheet, scoresBySection) {
       updatedRows++;
     }
   }
-  return updatedRows;
+  return { updatedRows: updatedRows, filledRows: filledRows };
 }
 
 /**

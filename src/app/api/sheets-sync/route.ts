@@ -883,6 +883,7 @@ export async function POST(request: Request) {
         await saveSyncRecord(syncKeyFeedback, {
           syncedAt: new Date().toISOString(),
           evaluatedCount: fbPayload.totalEvaluatedCount,
+          completedQuarters: fbPayload.completedQuarters,
           commentsCount: fbPayload.commentRows.length,
           trigger: body.updatedBy || "user_manual",
         });
@@ -893,6 +894,7 @@ export async function POST(request: Request) {
           syncedAt: new Date().toISOString(),
           month,
           fy,
+          completedQuarters: fbPayload.completedQuarters,
           evaluatedCount: fbPayload.totalEvaluatedCount,
           overallAveragePercent: fbPayload.overallAveragePercent,
           commentsCount: fbPayload.commentRows.length,

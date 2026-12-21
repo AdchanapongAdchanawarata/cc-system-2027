@@ -140,7 +140,8 @@ export function resolveThaiFiscalQuarter(rawDate: Date | string): {
   else quarter = "Q4";
 
   const pad2 = (n: number) => String(n).padStart(2, "0");
-  const formattedTime = `${monthIndex + 1}/${day}/${year} ${pad2(hour)}:${pad2(minute)}:${pad2(second)}`;
+  // ใช้ฟอร์แมตมาตรฐานไทย DD/MM/YYYY HH:mm:ss แบบเติม 0 ครบทุกหลัก (19 ตัวอักษรเท่ากันทุกแถว) เพื่อให้ Google Sheet (Thai Locale) แปลเป็น DateTime เดียวกันและจัดแนวตรงกัน 100%
+  const formattedTime = `${pad2(day)}/${pad2(monthIndex + 1)}/${year} ${pad2(hour)}:${pad2(minute)}:${pad2(second)}`;
 
   return {
     fyBE,
@@ -515,7 +516,7 @@ function createEmptyQuarterRow(
     assurance: 0,
     empathy: 0,
     totalPoints: 0,
-    maxPoints: 0,
+    maxPoints: 25,
     percentage: 0,
     avgTangibility: 0,
     avgReliability: 0,
@@ -539,24 +540,31 @@ function createEmptyQuarterMap(
 function finalizeQuarterMap(map: Record<FeedbackQuarterCode, FeedbackQuarterScoreRow>) {
   (["Q1", "Q2", "Q3", "Q4"] as FeedbackQuarterCode[]).forEach((q) => {
     const row = map[q];
+    row.maxPoints = 25;
     if (row.respondents > 0) {
-      row.tangibility = Math.round(row.tangibility * 100) / 100;
-      row.reliability = Math.round(row.reliability * 100) / 100;
-      row.responsiveness = Math.round(row.responsiveness * 100) / 100;
-      row.assurance = Math.round(row.assurance * 100) / 100;
-      row.empathy = Math.round(row.empathy * 100) / 100;
-      row.totalPoints =
-        Math.round(
-          (row.tangibility + row.reliability + row.responsiveness + row.assurance + row.empathy) * 100
-        ) / 100;
-      row.maxPoints = row.respondents * 25;
-      row.percentage = Math.round((row.totalPoints / row.maxPoints) * 10000) / 100;
+      // แปลงผลรวมคะแนนดิบเป็นคะแนนเฉลี่ยเต็ม 5.00 ต่อด้าน (รวมคะแนนเต็ม 25.00 ตามฟอร์แมตมาตรฐานแท็บ 18-CC)
+      const exactW = row.tangibility / row.respondents;
+      const exactX = row.reliability / row.respondents;
+      const exactY = row.responsiveness / row.respondents;
+      const exactZ = row.assurance / row.respondents;
+      const exactAA = row.empathy / row.respondents;
+      const exactTotal25 = exactW + exactX + exactY + exactZ + exactAA;
 
-      row.avgTangibility = Math.round((row.tangibility / row.respondents) * 100) / 100;
-      row.avgReliability = Math.round((row.reliability / row.respondents) * 100) / 100;
-      row.avgResponsiveness = Math.round((row.responsiveness / row.respondents) * 100) / 100;
-      row.avgAssurance = Math.round((row.assurance / row.respondents) * 100) / 100;
-      row.avgEmpathy = Math.round((row.empathy / row.respondents) * 100) / 100;
+      row.avgTangibility = Math.round(exactW * 100) / 100;
+      row.avgReliability = Math.round(exactX * 100) / 100;
+      row.avgResponsiveness = Math.round(exactY * 100) / 100;
+      row.avgAssurance = Math.round(exactZ * 100) / 100;
+      row.avgEmpathy = Math.round(exactAA * 100) / 100;
+
+      // เก็บทศนิยมละเอียด 6 ตำแหน่งสำหรับส่งเข้าชีต (แสดงผล 0.00 ในชีต) เพื่อให้สูตร =SUM(W:AA) และ =ROUND(AB/25*100,2) แม่นยำตรง 100%
+      row.tangibility = Math.round(exactW * 1000000) / 1000000;
+      row.reliability = Math.round(exactX * 1000000) / 1000000;
+      row.responsiveness = Math.round(exactY * 1000000) / 1000000;
+      row.assurance = Math.round(exactZ * 1000000) / 1000000;
+      row.empathy = Math.round(exactAA * 1000000) / 1000000;
+
+      row.totalPoints = Math.round(exactTotal25 * 100) / 100;
+      row.percentage = Math.round((exactTotal25 / 25) * 10000) / 100;
     }
   });
 }
@@ -775,15 +783,13 @@ export function computeCustomerFeedback18CCData(
   finalizeQuarterMap(scoresBySection.pr);
   finalizeQuarterMap(scoresBySection.content);
 
-  const totalEarned = (["Q1", "Q2", "Q3", "Q4"] as FeedbackQuarterCode[]).reduce(
-    (s, q) => s + scoresBySection.overall[q].totalPoints,
+  const totalRawEarned = fyItems.reduce(
+    (s, it) => s + it.tangibility + it.reliability + it.responsiveness + it.assurance + it.empathy,
     0
   );
-  const totalMax = (["Q1", "Q2", "Q3", "Q4"] as FeedbackQuarterCode[]).reduce(
-    (s, q) => s + scoresBySection.overall[q].maxPoints,
-    0
-  );
-  const overallAveragePercent = totalMax > 0 ? Math.round((totalEarned / totalMax) * 10000) / 100 : 0;
+  const totalRawMax = fyItems.length * 25;
+  const overallAveragePercent =
+    totalRawMax > 0 ? Math.round((totalRawEarned / totalRawMax) * 10000) / 100 : 0;
 
   return {
     tabName: "18-CC",
@@ -1082,7 +1088,7 @@ function updateSatisfactionScoreTables_(sheet, scoresBySection) {
       var targetRangeABtoAD = sheet.getRange(rowNum, 28, 1, 3);
       var existingFormulas = targetRangeABtoAD.getFormulas()[0];
 
-      if (Boolean(qData.isQuarterCompleted)) {
+      if (Boolean(qData.isQuarterCompleted) && Number(qData.respondents) > 0) {
         targetRangeVtoAA.setValues([[
           Number(qData.respondents) || 0,
           Number(qData.tangibility) || 0,
@@ -1091,24 +1097,22 @@ function updateSatisfactionScoreTables_(sheet, scoresBySection) {
           Number(qData.assurance) || 0,
           Number(qData.empathy) || 0
         ]]);
+        sheet.getRange(rowNum, 23, 1, 5).setNumberFormat("0.00");
 
-        // กรอกยาวครบทุกช่องถึง AB (รวมคะแนน), AC (คะแนนเต็ม), AD (ร้อยละความพึงพอใจ) ทั้ง 4 ตาราง
+        // คะแนนแต่ละด้านเต็ม 5.00 -> รวมคะแนนเต็ม 25 (AC = 25) และคงสูตรเดิมใน AB / AD ไว้เสมอ
         if (!existingFormulas[0]) {
           sheet.getRange(rowNum, 28).setFormula("=SUM(W" + rowNum + ":AA" + rowNum + ")");
         }
         if (!existingFormulas[1]) {
-          sheet.getRange(rowNum, 29).setValue(Number(qData.maxPoints) || 0);
+          sheet.getRange(rowNum, 29).setValue(25);
         }
         if (!existingFormulas[2]) {
           sheet.getRange(rowNum, 30).setFormula("=IF(AC" + rowNum + ">0, ROUND(AB" + rowNum + "/AC" + rowNum + "*100, 2), 0)");
         }
         filledRows++;
       } else {
-        // ไตรมาสที่ยังอยู่ระหว่างดำเนินการหรือยังมาไม่ถึง: เว้นว่างไว้เพื่อป้องกันความสับสนของผู้นำข้อมูลไปใช้
+        // ไตรมาสที่ยังไม่ถึง/ยังไม่มีข้อมูล: เว้นว่างเฉพาะ V..AA โดยคงสูตรและคะแนนเต็ม 25 ใน AB..AD ไว้ตามเทมเพลตชีต
         targetRangeVtoAA.clearContent();
-        if (!existingFormulas[0]) sheet.getRange(rowNum, 28).clearContent();
-        if (!existingFormulas[1]) sheet.getRange(rowNum, 29).clearContent();
-        if (!existingFormulas[2]) sheet.getRange(rowNum, 30).clearContent();
       }
       updatedRows++;
     }
@@ -1208,6 +1212,15 @@ function upsertCustomerCommentsTable_(sheet, commentRows) {
     var appendRange = sheet.getRange(maxUsedRow + 1, 6, appendBuffer.length, 14);
     appendRange.setValues(appendBuffer);
     appendRange.setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+  }
+
+  var finalLastUsed = Math.max(maxUsedRow, maxUsedRow + appendBuffer.length);
+  if (finalLastUsed >= startRow) {
+    var totalRowsCount = finalLastUsed - startRow + 1;
+    sheet.getRange(startRow, 6, totalRowsCount, 2).setHorizontalAlignment("center");
+    sheet.getRange(startRow, 8, totalRowsCount, 1)
+      .setNumberFormat("dd/mm/yyyy hh:mm:ss")
+      .setHorizontalAlignment("center");
   }
 
   return { upserted: upserted, appended: appended };

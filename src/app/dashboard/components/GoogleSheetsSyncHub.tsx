@@ -998,23 +998,23 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
               [
                 {
                   key: "overall" as const,
-                  title: "1. คะแนนความพึงพอใจทีม CC (ภาพรวมทั้งหมด)",
+                  title: "1. คะแนนความพึงพอใจทีม CC (ภาพรวมทั้งหมด • คะแนนแต่ละด้านเต็ม 5.00)",
                   rangeLabel: "U7:AD10",
                 },
                 {
                   key: "design" as const,
-                  title: "2. งานออกแบบ (บริการงานออกแบบ Creative Designer)",
-                  rangeLabel: "U16:AD19",
+                  title: "2. งานออกแบบ (บริการงานออกแบบ Creative Designer • คะแนนแต่ละด้านเต็ม 5.00)",
+                  rangeLabel: "U15:AD18",
                 },
                 {
                   key: "pr" as const,
-                  title: "3. งานประชาสัมพันธ์ (บริการงานประชาสัมพันธ์ PR & ข่าว RSP)",
-                  rangeLabel: "U24:AD27",
+                  title: "3. งานประชาสัมพันธ์ (บริการงานประชาสัมพันธ์ PR & ข่าว RSP • คะแนนแต่ละด้านเต็ม 5.00)",
+                  rangeLabel: "U23:AD26",
                 },
                 {
                   key: "content" as const,
-                  title: "4. งานคอนเทนต์ (บริการงานคอนเทนต์ Content Creator)",
-                  rangeLabel: "U32:AD35",
+                  title: "4. งานคอนเทนต์ (บริการงานคอนเทนต์ Content Creator • คะแนนแต่ละด้านเต็ม 5.00)",
+                  rangeLabel: "U31:AD34",
                 },
               ]
             ).map((section) => {
@@ -1075,28 +1075,13 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                                   )}
                                 </div>
                               </td>
-                              <td className="py-2.5 px-2 text-right font-mono font-bold">{row.respondents}</td>
-                              <td className="py-2.5 px-2 text-right font-mono">
-                                <div className="font-bold">{row.tangibility}</div>
-                                {hasData && <div className="text-[10px] text-slate-400">({row.avgTangibility.toFixed(2)}/5)</div>}
-                              </td>
-                              <td className="py-2.5 px-2 text-right font-mono">
-                                <div className="font-bold">{row.reliability}</div>
-                                {hasData && <div className="text-[10px] text-slate-400">({row.avgReliability.toFixed(2)}/5)</div>}
-                              </td>
-                              <td className="py-2.5 px-2 text-right font-mono">
-                                <div className="font-bold">{row.responsiveness}</div>
-                                {hasData && <div className="text-[10px] text-slate-400">({row.avgResponsiveness.toFixed(2)}/5)</div>}
-                              </td>
-                              <td className="py-2.5 px-2 text-right font-mono">
-                                <div className="font-bold">{row.assurance}</div>
-                                {hasData && <div className="text-[10px] text-slate-400">({row.avgAssurance.toFixed(2)}/5)</div>}
-                              </td>
-                              <td className="py-2.5 px-2 text-right font-mono">
-                                <div className="font-bold">{row.empathy}</div>
-                                {hasData && <div className="text-[10px] text-slate-400">({row.avgEmpathy.toFixed(2)}/5)</div>}
-                              </td>
-                              <td className="py-2.5 px-2 text-right font-mono font-bold text-slate-800">{row.totalPoints}</td>
+                              <td className="py-2.5 px-2 text-right font-mono font-bold">{hasData ? row.respondents : ""}</td>
+                              <td className="py-2.5 px-2 text-right font-mono font-bold">{hasData ? row.avgTangibility.toFixed(2) : ""}</td>
+                              <td className="py-2.5 px-2 text-right font-mono font-bold">{hasData ? row.avgReliability.toFixed(2) : ""}</td>
+                              <td className="py-2.5 px-2 text-right font-mono font-bold">{hasData ? row.avgResponsiveness.toFixed(2) : ""}</td>
+                              <td className="py-2.5 px-2 text-right font-mono font-bold">{hasData ? row.avgAssurance.toFixed(2) : ""}</td>
+                              <td className="py-2.5 px-2 text-right font-mono font-bold">{hasData ? row.avgEmpathy.toFixed(2) : ""}</td>
+                              <td className="py-2.5 px-2 text-right font-mono font-bold text-slate-800">{hasData ? row.totalPoints.toFixed(2) : "0"}</td>
                               <td className="py-2.5 px-2 text-right font-mono text-slate-600">{row.maxPoints}</td>
                               <td className="py-2.5 px-3 text-right font-mono font-black">
                                 {hasData ? (

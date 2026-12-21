@@ -699,7 +699,7 @@ export async function GET(request: Request) {
         if (fbCfg.webhookUrl) {
           activeSyncLocks.add(syncKeyFeedback);
           try {
-            const fbPayload = computeCustomerFeedback18CCData(tasks, now);
+            const fbPayload = computeCustomerFeedback18CCData(tasks, now, { assignees });
             const fbRes = await pushToCustomerFeedback18CCWebhook(fbPayload);
             if (fbRes.pushed) {
               await saveSyncRecord(syncKeyFeedback, {
@@ -734,7 +734,7 @@ export async function GET(request: Request) {
 
   const [fbCfg, feedback18CC] = await Promise.all([
     getFeedback18CCCloudConfig(),
-    Promise.resolve(computeCustomerFeedback18CCData(tasks, now)),
+    Promise.resolve(computeCustomerFeedback18CCData(tasks, now, { assignees })),
   ]);
 
   return NextResponse.json({
@@ -863,7 +863,10 @@ export async function POST(request: Request) {
 
       activeSyncLocks.add(syncKeyFeedback);
       try {
-        const fbPayload = computeCustomerFeedback18CCData(tasks, asOf);
+        const fbPayload = computeCustomerFeedback18CCData(tasks, asOf, {
+          assignees,
+          includeActiveQuarter: Boolean(body.includeActiveQuarter),
+        });
         const webhookRes = await pushToCustomerFeedback18CCWebhook(fbPayload, body.webhookUrlOverride);
 
         if (!webhookRes.pushed) {

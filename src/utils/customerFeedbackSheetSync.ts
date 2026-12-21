@@ -214,16 +214,155 @@ export function resolveFeedbackServiceUnit(brief: any): {
   };
 }
 
-function mapStakeholderToSheetEmployeeType(rawRole?: string, brief?: any): string {
-  const role = String(rawRole || "").trim();
-  if (role.includes("ผู้บริหาร")) return "ผู้บริหาร";
-  if (role.includes("มหาวิทยาลัยเชียงใหม่") || role.includes("มช")) return "บุคลากร มช.";
-  if (role.includes("ภาคเอกชน") || role.includes("อุตสาหกรรม")) return "ลูกค้าภายนอก (ภาคเอกชน)";
-  if (role.includes("พันธมิตร") || role.includes("ร่วมมือ")) return "ลูกค้าภายนอก (พันธมิตร/เครือข่าย)";
-  if (role.includes("ผู้เข้าร่วม")) return "ผู้เข้าร่วมโครงการ/อบรม";
-  const org = String(brief?.details?.organization || brief?.decision_maker || "").toLowerCase();
-  if (org.includes("private") || org.includes("เอกชน")) return "ลูกค้าภายนอก (ภาคเอกชน)";
-  return "พนักงานโครงการ";
+export type CcEmployeeCategory = "พนักงานประจำ" | "พนักงานโครงการ" | "พนักงาน OJR";
+
+interface CcMemberEmploymentRule {
+  category: CcEmployeeCategory;
+  uuids: string[];
+  emails: string[];
+  tokens: string[]; // ชื่อ-นามสกุล ไทย/อังกฤษ และชื่อเล่น/รหัสย่อ
+}
+
+/**
+ * กฎการระบุ "ประเภทพนักงาน" (คอลัมน์ I ในแท็บ 18-CC) ตามโครงสร้างบุคลากรทีม CC ที่กำหนด:
+ * 1. พนักงานประจำ (9 ท่าน): จ๊อบ AA, วา WK, ก้อง IK, จอย RL, พิม AC, เยียร์ LLP, นิน MTN, โอ๊ต CNB, เอ็นจอย SLR
+ * 2. พนักงานโครงการ: แก้ว KYK (และค่าเริ่มต้นสำหรับพนักงานโครงการอื่น)
+ * 3. พนักงาน OJR: เตนท์ TC (รวมงานที่โอนจาก STK)
+ */
+const CC_EMPLOYEE_CATEGORY_RULES: CcMemberEmploymentRule[] = [
+  {
+    category: "พนักงานประจำ",
+    uuids: [
+      "18c2cc99-e677-43fd-bbaf-fcb83e23210e", // จ๊อบ AA
+      "daca31a4-5efd-475e-80ee-b9f38dd381cb", // วา WK
+      "fa87becd-45b3-4590-b381-ded430ce7975", // ก้อง IK
+      "d99de87a-eb50-4383-a050-1f24a52b4620", // จอย RL
+      "47adfbc2-8d0e-4dc7-87ad-98895be82026", // พิม AC
+      "7800682c-8aed-45cf-ab31-45473fd16e3d", // เยียร์ LLP
+      "82faa669-a2b6-4497-88cf-8556a867176f", // นิน MTN
+      "e2c2672d-81c4-411d-89e9-bcbb6eb374f5", // โอ๊ต CNB
+      "a2cf6e47-fc1c-4c19-b080-fe4b57f4a66a", // เอ็นจอย SLR
+    ],
+    emails: [
+      "adchanapong@step.cmu.ac.th",
+      "wasita@step.cmu.ac.th",
+      "itsara@step.cmu.ac.th",
+      "ratiporn@step.cmu.ac.th",
+      "autcharaporn@step.cmu.ac.th",
+      "lalipat@step.cmu.ac.th",
+      "matanin@step.cmu.ac.th",
+      "chonnikarn@step.cmu.ac.th",
+      "siriluk@step.cmu.ac.th",
+    ],
+    tokens: [
+      "อัจชนะพงษ์ อัจชนะวราทา",
+      "adchanapong adchanawarata",
+      "จ๊อบ aa",
+      "วาสิตา กอบธัญกิจ",
+      "wasita kobtanyakit",
+      "วา wk",
+      "อิศรา แก้วเรือง",
+      "itsara kaewruang",
+      "ก้อง ik",
+      "รติพร กัลปพฤกษ์",
+      "ratiporn kanlapaphuk",
+      "จอย rl",
+      "อัจฉราภรณ์ ศักดาวงศ์เสรี",
+      "autcharaporn sakdawongsaree",
+      "พิม ac",
+      "ลลิต์ภัทร เลิศลักขณาวัฒน์",
+      "lalipat lertlukkanawat",
+      "เยียร์ llp",
+      "เบียร์ llp",
+      "มัทนิน ยงค์ไสว",
+      "matanin yongsawai",
+      "นิน mtn",
+      "ชนนิกานต์ บุญแก้ว",
+      "chonnikarn bunkaew",
+      "โอ๊ต cnb",
+      "ศิริลักษณ์ กันจะนะ",
+      "siriluk kanchana",
+      "เอ็นจอย slr",
+      "เอ็นจอย srl",
+    ],
+  },
+  {
+    category: "พนักงาน OJR",
+    uuids: [
+      "2971fb2a-26b3-41ce-a595-c27cfe4a3f41", // เตนท์ TC
+      "b04669b5-6e86-4629-9e66-57d464881653", // STK (โอนเข้า CC07 TC)
+    ],
+    emails: [
+      "thanchanok@step.cmu.ac.th",
+      "suthiarpa@step.cmu.ac.th",
+    ],
+    tokens: [
+      "ธัญชนก หน่วยเดชา",
+      "thanchanok nuaydecha",
+      "เตนท์ tc",
+      "เต็น tc",
+    ],
+  },
+  {
+    category: "พนักงานโครงการ",
+    uuids: [
+      "3ab19406-29cc-4430-b4bf-2cfe9a1c29b7", // แก้ว KYK
+      "6984154a-2975-4040-a557-aec9d090377f", // ต้า TTY
+    ],
+    emails: [
+      "kanyakorn@step.cmu.ac.th",
+      "thitiya@step.cmu.ac.th",
+    ],
+    tokens: [
+      "กัลยกร อภิวงศ์",
+      "kanyakorn aphiwong",
+      "แก้ว kyk",
+      "ต้า tty",
+    ],
+  },
+];
+
+export function resolveCcEmployeeCategoryForBrief(brief: any, assignees: any[] = []): CcEmployeeCategory {
+  const candidateIds: string[] = [];
+  if (brief?.assignee_id) candidateIds.push(String(brief.assignee_id).trim());
+  const d = brief?.details || {};
+  if (Array.isArray(d.helper_assignee_ids)) {
+    for (const hid of d.helper_assignee_ids) {
+      if (hid) candidateIds.push(String(hid).trim());
+    }
+  }
+  if (Array.isArray(d.co_assignees)) {
+    for (const cid of d.co_assignees) {
+      if (cid) candidateIds.push(String(cid).trim());
+    }
+  }
+
+  for (const id of candidateIds) {
+    for (const rule of CC_EMPLOYEE_CATEGORY_RULES) {
+      if (rule.uuids.includes(id)) return rule.category;
+    }
+    const dbAssignee = (assignees || []).find((a) => a && String(a.id) === id);
+    if (dbAssignee) {
+      const email = String(dbAssignee.email || "").trim().toLowerCase();
+      const nameBlob = `${dbAssignee.name || ""} ${dbAssignee.full_name || ""}`.trim().toLowerCase();
+      for (const rule of CC_EMPLOYEE_CATEGORY_RULES) {
+        if (email && rule.emails.includes(email)) return rule.category;
+        if (nameBlob && rule.tokens.some((tk) => nameBlob.includes(tk))) return rule.category;
+      }
+    }
+  }
+
+  const textHint = `${d.assignee_name || ""} ${d.owner_name || ""} ${d.responsible_person || ""}`
+    .trim()
+    .toLowerCase();
+  if (textHint) {
+    for (const rule of CC_EMPLOYEE_CATEGORY_RULES) {
+      if (rule.emails.some((em) => textHint.includes(em))) return rule.category;
+      if (rule.tokens.some((tk) => textHint.includes(tk))) return rule.category;
+    }
+  }
+
+  return "พนักงานประจำ";
 }
 
 function extractMeaningfulComment(brief: any): string {
@@ -367,9 +506,15 @@ function finalizeQuarterMap(map: Record<FeedbackQuarterCode, FeedbackQuarterScor
  * คำนวณข้อมูลความพึงพอใจและข้อคิดเห็นลูกค้าทั้งหมดของปีงบประมาณนั้น (สะสมถึงสิ้นเดือน asOfDate)
  * สำหรับกรอกลงแท็บ 18-CC ทั้งตารางคะแนน 5 มิติ (U–AD) และตารางการตอบสนองความเห็นลูกค้า (F–S)
  */
+export interface ComputeFeedback18CCOptions {
+  assignees?: any[];
+  includeActiveQuarter?: boolean; // สำหรับกดปุ่ม "กรอกปิดไตรมาสปัจจุบันทันที" โดยไม่ต้องรอถึงวันสิ้นเดือน 31 ธ.ค./31 มี.ค./30 มิ.ย./30 ก.ย.
+}
+
 export function computeCustomerFeedback18CCData(
   briefs: any[],
-  asOfDate: Date = new Date()
+  asOfDate: Date = new Date(),
+  options: ComputeFeedback18CCOptions = {}
 ): CustomerFeedback18CCPayload {
   const { year: refYear, monthIndex: refMonth, day: refDay } = toBangkokParts(asOfDate);
   const targetFyCE = refMonth >= 9 ? refYear + 1 : refYear;
@@ -381,8 +526,12 @@ export function computeCustomerFeedback18CCData(
   const monthCodes = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
   const asOfMonthCode = monthCodes[refMonth] || "DEC";
 
-  // ตรวจสอบว่าไตรมาสใดครบกำหนดสิ้นไตรมาสแล้วบ้าง (กรอกคะแนน U–AD เฉพาะเมื่อครบไตรมาสเท่านั้น)
+  // ตรวจสอบว่าไตรมาสใดครบกำหนดสิ้นไตรมาสแล้วบ้าง (กรอกคะแนน U–AD เฉพาะเมื่อครบไตรมาส หรือเมื่อสั่งกรอกปิดไตรมาสทันที)
   const completionMap = getQuarterCompletionStatus(targetFyCE, refYear, refMonth, refDay);
+  if (options.includeActiveQuarter) {
+    const activeQ = resolveThaiFiscalQuarter(asOfDate).quarter;
+    completionMap[activeQ].isCompleted = true;
+  }
   const completedQuarters = (["Q1", "Q2", "Q3", "Q4"] as FeedbackQuarterCode[]).filter(
     (q) => completionMap[q].isCompleted
   );
@@ -519,7 +668,7 @@ export function computeCustomerFeedback18CCData(
         quarterTag: item.quarterTag,
         seq: commentRows.length + 1,
         timeStr: item.formattedTime,
-        employeeType: mapStakeholderToSheetEmployeeType(sc.stakeholderRole, item.brief),
+        employeeType: resolveCcEmployeeCategoryForBrief(item.brief, options.assignees || []),
         serviceType: item.serviceLabel,
         comment: item.commentText,
         feedbackLevel: level,

@@ -118,8 +118,15 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
   }, [tasks, assignees, selectedDate]);
 
   const feedbackData = useMemo(() => {
-    return computeCustomerFeedback18CCData(tasks, selectedDate);
-  }, [tasks, selectedDate]);
+    return computeCustomerFeedback18CCData(tasks, selectedDate, { assignees });
+  }, [tasks, assignees, selectedDate]);
+
+  const feedbackDataActiveQuarter = useMemo(() => {
+    return computeCustomerFeedback18CCData(tasks, selectedDate, {
+      assignees,
+      includeActiveQuarter: true,
+    });
+  }, [tasks, assignees, selectedDate]);
 
   useEffect(() => {
     const saved = localStorage.getItem("cc_google_sheets_webhook_url");
@@ -200,7 +207,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
     let text = "";
     if (type === "R") text = rRowsToTSV(rRows);
     else if (type === "KR") text = krRowsToTSV(krRows);
-    else if (type === "FB_SCORES") text = feedbackScoresToTSV(feedbackData);
+    else if (type === "FB_SCORES") text = feedbackScoresToTSV(feedbackDataActiveQuarter);
     else if (type === "FB_COMMENTS") text = feedbackCommentsToTSV(feedbackData.commentRows);
     navigator.clipboard.writeText(text);
     setCopiedType(type);
@@ -229,7 +236,10 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
     document.body.removeChild(link);
   };
 
-  const handleTriggerSync = async (type: "R" | "KR" | "both" | "FEEDBACK_18CC") => {
+  const handleTriggerSync = async (
+    type: "R" | "KR" | "both" | "FEEDBACK_18CC",
+    includeActiveQuarter: boolean = false
+  ) => {
     setIsSyncing(true);
     setSyncStatus(null);
     try {
@@ -241,6 +251,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
           force: true,
           updatedBy: "admin_manual_hub",
           asOfDate: selectedDate.toISOString(),
+          ...(type === "FEEDBACK_18CC" ? { includeActiveQuarter } : {}),
           ...(type === "FEEDBACK_18CC" && feedbackWebhookUrl.trim()
             ? { webhookUrlOverride: feedbackWebhookUrl.trim() }
             : {}),
@@ -380,7 +391,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                   <span>เปิดชีต 18-CC</span>
                 </a>
                 <button
-                  onClick={() => handleTriggerSync("FEEDBACK_18CC")}
+                  onClick={() => handleTriggerSync("FEEDBACK_18CC", true)}
                   disabled={isSyncing || isBackfilling}
                   className="px-5 py-2.5 rounded-full bg-[#18181B] text-white font-bold text-xs hover:bg-slate-800 disabled:opacity-50 flex items-center gap-2 shadow-xs transition-all cursor-pointer"
                 >
@@ -830,12 +841,22 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                   <span>เปิดแท็บ 18-CC</span>
                 </a>
                 <button
-                  onClick={() => handleTriggerSync("FEEDBACK_18CC")}
+                  onClick={() => handleTriggerSync("FEEDBACK_18CC", false)}
                   disabled={isSyncing}
-                  className="px-4 py-2 rounded-full bg-[#18181B] text-white font-bold text-xs hover:bg-slate-800 disabled:opacity-50 flex items-center gap-1.5 transition-all cursor-pointer"
+                  className="px-4 py-2 rounded-full border border-slate-300 bg-white text-slate-800 font-bold text-xs hover:bg-slate-50 disabled:opacity-50 flex items-center gap-1.5 transition-all cursor-pointer"
+                  title="ซิงค์ตารางความเห็นลูกค้า (F–S) และเฉพาะไตรมาสที่ถึงวันสิ้นไตรมาสแล้วเท่านั้น"
                 >
                   {isSyncing ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />}
-                  <span>{isSyncing ? "กำลังซิงค์..." : "ซิงค์เข้าแท็บ 18-CC ทันที"}</span>
+                  <span>ซิงค์เฉพาะความเห็นรายเดือน</span>
+                </button>
+                <button
+                  onClick={() => handleTriggerSync("FEEDBACK_18CC", true)}
+                  disabled={isSyncing}
+                  className="px-4 py-2 rounded-full bg-[#18181B] text-white font-bold text-xs hover:bg-slate-800 disabled:opacity-50 flex items-center gap-1.5 transition-all cursor-pointer"
+                  title="สั่งกรอกคะแนนปิดไตรมาสปัจจุบันครบทุกช่อง (V–AD) พร้อมความเห็นลูกค้าเข้าแท็บ 18-CC ทันที"
+                >
+                  {isSyncing ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />}
+                  <span>{isSyncing ? "กำลังกรอก..." : "กรอกปิดไตรมาส + ความเห็นเข้า 18-CC ทันที"}</span>
                 </button>
               </div>
             </div>
@@ -1114,7 +1135,7 @@ export default function GoogleSheetsSyncHub({ tasks = [], assignees = [] }: Goog
                       <th className="py-2.5 px-3 rounded-l-xl">ไตรมาส (F)</th>
                       <th className="py-2.5 px-2 text-center">ลำดับ (G)</th>
                       <th className="py-2.5 px-3">วัน-เวลา (H)</th>
-                      <th className="py-2.5 px-3">ประเภทผู้รับบริการ (I)</th>
+                      <th className="py-2.5 px-3">ประเภทพนักงาน (I)</th>
                       <th className="py-2.5 px-3">ประเภทบริการ (J)</th>
                       <th className="py-2.5 px-3">ความคิดเห็นลูกค้า (K)</th>
                       <th className="py-2.5 px-3">ระดับความเห็น (L)</th>

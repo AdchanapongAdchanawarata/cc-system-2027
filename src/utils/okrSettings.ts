@@ -900,7 +900,10 @@ export function computeTaskSaveCostBaht(brief: any): number {
 
   const details = brief.details || {};
   if (details.save_cost !== undefined && details.save_cost !== null && details.save_cost !== "") {
-    return Math.max(0, Number(details.save_cost) || 0);
+    const stored = Number(details.save_cost);
+    if (!isNaN(stored) && (stored > 0 || details.manual_zero_save_cost === true)) {
+      return Math.max(0, stored);
+    }
   }
   const category = details.category || details.type || details.service;
   const std = getStandardPriceForTask(brief.unit, category, brief.project_name);

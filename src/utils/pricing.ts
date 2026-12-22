@@ -160,8 +160,35 @@ export async function savePricingToCloud(list: ServicePriceItem[]): Promise<bool
   return res.success;
 }
 
+export function normalizeServiceCategoryAlias(rawCategory?: string): string {
+  if (!rawCategory) return "";
+  let cat = rawCategory.trim();
+  // แก้คำสะกดผิด Brackdrop -> Backdrop ถาวร
+  if (/brackdrop/i.test(cat)) {
+    cat = cat.replace(/brackdrop/gi, "Backdrop");
+  }
+  const lower = cat.toLowerCase();
+  if (lower.includes("ฉากหลัง") || lower.includes("backdrop") || lower.includes("แบลคดรอป") || lower.includes("แบ็คดรอป")) {
+    return "Backdrop (ฉากหลัง)";
+  }
+  if (lower === "ออกแบบผลิตภัณฑ์") return "Product Design";
+  if (lower === "ออกแบบบรรจุภัณฑ์") return "Packaging (ครบวงจร)";
+  if (lower === "ออกแบบสื่อสิ่งพิมพ์") return "Brochure / Leaflet";
+  if (lower === "ออกแบบตราสัญลักษณ์" || lower.includes("ออกแบบอัตลักษณ์")) return "Logo Design";
+  if (
+    lower.includes("ข่าวผู้บริหารเข้าร่วม") ||
+    lower.includes("ข่าวผู้บริหารกระทรวง") ||
+    lower.includes("ข่าวประชาสัมพันธ์") ||
+    lower.includes("ข่าว success case")
+  ) {
+    return "ข่าวการจัดกิจกรรม/โครงการ";
+  }
+  return cat;
+}
+
 export function getStandardPriceForTask(unit: string | undefined, category: string | undefined, projectName?: string): number | null {
-  const normalizedCat = (category || '').toLowerCase().trim();
+  const canonicalCat = normalizeServiceCategoryAlias(category);
+  const normalizedCat = canonicalCat.toLowerCase().trim();
   const normalizedProj = (projectName || '').toLowerCase().trim();
 
   // กฎเหล็ก: ทำใบเสนอราคา คิดราคา savecost 100 บาทเสมอ
@@ -174,6 +201,10 @@ export function getStandardPriceForTask(unit: string | undefined, category: stri
     normalizedProj.includes("ใบเสนราคา")
   ) {
     return 100;
+  }
+
+  if (normalizedCat.includes("ให้คำปรึกษาด้านการออกแบบ") || normalizedProj.startsWith("[ศูนย์ออกแบบนวัตกรรม]")) {
+    return 3500;
   }
 
   const list = getActivePricingList();
@@ -200,15 +231,35 @@ export function getStandardPriceForTask(unit: string | undefined, category: stri
     if (crossUnitMatch) return crossUnitMatch.standard_price;
   }
 
-  // 3. Fallback match with project name keywords if category was not specified
+  // 3. Fallback match with project name keywords if category was empty or unmatched
   if (normalizedProj) {
+    if (
+      normalizedProj.includes("backdrop") ||
+      normalizedProj.includes("brackdrop") ||
+      normalizedProj.includes("ฉากหลัง") ||
+      normalizedProj.includes("แบลคดรอป") ||
+      normalizedProj.includes("แบ็คดรอป")
+    ) {
+      const bd = list.find(p => p.service_name.toLowerCase().includes("backdrop"));
+      return bd ? bd.standard_price : 2500;
+    }
+    if (
+      normalizedProj.includes("จัดซื้อ") ||
+      normalizedProj.includes("จัดจ้าง") ||
+      normalizedProj.includes("เอกสารการเงิน")
+    ) {
+      const docItem = list.find(p => p.service_name.includes("งานเอกสาร/การเงินโครงการ"));
+      return docItem ? docItem.standard_price : 1500;
+    }
+
     const projMatch = list.find(p => 
       (normalizedUnit ? p.unit.toLowerCase() === normalizedUnit : true) &&
       (normalizedProj.includes(p.service_name.toLowerCase()) || 
        (p.service_name.toLowerCase().includes('วิดีโอ') && normalizedProj.includes('วิดีโอ')) ||
        (p.service_name.toLowerCase().includes('ถ่ายภาพ') && normalizedProj.includes('ถ่ายภาพ')) ||
        (p.service_name.toLowerCase().includes('ข่าว') && normalizedProj.includes('ข่าว')) ||
-       (p.service_name.toLowerCase().includes('บทความ') && normalizedProj.includes('บทความ')))
+       (p.service_name.toLowerCase().includes('บทความ') && normalizedProj.includes('บทความ')) ||
+       (p.service_name.toLowerCase().includes('poster') && (normalizedProj.includes('โปสเตอร์') || normalizedProj.includes('poster'))))
     );
     if (projMatch) return projMatch.standard_price;
   }
@@ -224,7 +275,7 @@ export function getStandardPriceForTask(unit: string | undefined, category: stri
 export function getLeadTimeForTask(unit: string | undefined, category: string | undefined, projectName?: string): number {
   const list = getActivePricingList();
   const normalizedUnit = (unit || '').toLowerCase().trim();
-  const normalizedCat = (category || '').toLowerCase().trim();
+  const normalizedCat = normalizeServiceCategoryAlias(category).toLowerCase().trim();
   const normalizedProj = (projectName || '').toLowerCase().trim();
 
   // 1. Direct match with category and unit

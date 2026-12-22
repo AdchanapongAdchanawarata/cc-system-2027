@@ -155,6 +155,15 @@ export function enforceCanonicalBriefIntegrity(input: BriefIntegrityInput): Brie
 
   // 4. Enforce strict financial field separation (TR02 Save Cost vs. TR01 Revenue & TR03 Profit)
   const isPM = mapping.isPmProject;
+  if (typeof rawDetails.category === "string" && /brackdrop/i.test(rawDetails.category)) {
+    rawDetails.category = rawDetails.category.replace(/brackdrop/gi, "Backdrop");
+  }
+  if (typeof rawDetails.type === "string" && /brackdrop/i.test(rawDetails.type)) {
+    rawDetails.type = rawDetails.type.replace(/brackdrop/gi, "Backdrop");
+  }
+  if (typeof rawDetails.service === "string" && /brackdrop/i.test(rawDetails.service)) {
+    rawDetails.service = rawDetails.service.replace(/brackdrop/gi, "Backdrop");
+  }
   const category = rawDetails.category || rawDetails.type || rawDetails.service || "";
   if (isPM) {
     rawDetails.is_pm_project = true;
@@ -185,9 +194,9 @@ export function enforceCanonicalBriefIntegrity(input: BriefIntegrityInput): Brie
       saveCost = 100;
     } else if (isNaN(saveCost) || saveCost < 0) {
       saveCost = getStandardPriceForTask(unit, category, projectName) || 0;
-    } else if (saveCost === 0 && category) {
+    } else if (saveCost === 0 && !rawDetails.manual_zero_save_cost) {
       const stdPrice = getStandardPriceForTask(unit, category, projectName);
-      if (stdPrice && stdPrice > 0 && rawDetails.save_cost === undefined) {
+      if (stdPrice && stdPrice > 0) {
         saveCost = stdPrice;
       }
     }
@@ -276,8 +285,15 @@ export async function runAutomatedDatabaseIntegrityHeal(
       const misclassifiedNmco = isNmco && !isPM && (!Array.isArray(b.okr_links) || !b.okr_links.includes("R05"));
 
       const hasQtTaskCode = (d.task_code || "").toString().startsWith("QT");
+      const rawCat = d.category || d.type || d.service || "";
+      const hasBrackdropTypo = /brackdrop/i.test(String(rawCat));
+      const hasUnhealedZeroSaveCost =
+        !isPM &&
+        !d.manual_zero_save_cost &&
+        (Number(d.save_cost) || 0) <= 0 &&
+        (getStandardPriceForTask(b.unit, rawCat, b.project_name) || 0) > 0;
 
-      if (hasGhostAst || hasStrayPmFields || hasLegacyOkrTags || misclassifiedNmco || hasQtTaskCode) {
+      if (hasGhostAst || hasStrayPmFields || hasLegacyOkrTags || misclassifiedNmco || hasQtTaskCode || hasBrackdropTypo || hasUnhealedZeroSaveCost) {
         const cleanedDetails = {
           ...d,
           ...(hasQtTaskCode ? { task_code: d.task_code.replace(/^QT/, "IT") } : {}),

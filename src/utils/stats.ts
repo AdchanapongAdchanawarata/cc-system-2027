@@ -60,7 +60,10 @@ export function getBriefSaveCost(brief: BriefTaskLike): number {
     if (!isNaN(profit) && profit >= 0) return profit;
   }
   if (brief.details?.save_cost !== undefined && brief.details?.save_cost !== null) {
-    return Number(brief.details.save_cost) || 0;
+    const stored = Number(brief.details.save_cost);
+    if (!isNaN(stored) && (stored > 0 || brief.details?.manual_zero_save_cost === true)) {
+      return Math.max(0, stored);
+    }
   }
   const category = brief.details?.category || brief.details?.type || brief.details?.service;
   const std = getStandardPriceForTask(brief.unit, category, brief.project_name);

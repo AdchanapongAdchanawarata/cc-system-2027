@@ -214,14 +214,20 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
   ];
 
   // Save Cost resolution:
-  // 1. If explicitly set in task details (e.g. customized due to task complexity), use that value!
-  // 2. Otherwise default to the back-office standard rate
-  const currentSaveCost = 
-    brief.details?.save_cost !== undefined && brief.details?.save_cost !== null
-      ? Number(brief.details.save_cost)
-      : (standardPrice !== null 
-          ? standardPrice 
-          : (Number(brief.details?.revenue) || Number(brief.details?.project_value) || 0));
+  // 1. If explicitly set > 0 (or manually locked at 0 via manual_zero_save_cost), use stored value
+  // 2. Otherwise resolve from back-office standard rate so accidental 0 from legacy category typos self-heals immediately
+  const rawStoredSaveCost = Number(brief.details?.save_cost);
+  const hasExplicitSaveCost =
+    brief.details?.save_cost !== undefined &&
+    brief.details?.save_cost !== null &&
+    !isNaN(rawStoredSaveCost) &&
+    (rawStoredSaveCost > 0 || brief.details?.manual_zero_save_cost === true);
+
+  const currentSaveCost = hasExplicitSaveCost
+    ? rawStoredSaveCost
+    : (standardPrice !== null
+        ? standardPrice
+        : (Number(brief.details?.revenue) || Number(brief.details?.project_value) || 0));
 
   // Local state for smooth editing without losing focus or cursor position
   const [localSaveCost, setLocalSaveCost] = useState<string>(
@@ -232,19 +238,37 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
     setLocalSaveCost(currentSaveCost !== undefined && currentSaveCost !== null ? currentSaveCost.toString() : "");
   }, [currentSaveCost]);
 
-  // Auto-populate standard price ONLY if save_cost was never set in database
+  // Auto-populate / self-heal standard price if save_cost was unset or accidentally 0
   useEffect(() => {
-    if (standardPrice !== null && (brief.details?.save_cost === undefined || brief.details?.save_cost === null)) {
-      onUpdateField(brief.id, 'details', {
+    const isPM = isCcPmProject(brief) || currentCategory === "PM โครงการของ CC";
+    const storedVal = Number(brief.details?.save_cost);
+    const needsStandardHeal =
+      !isPM &&
+      standardPrice !== null &&
+      standardPrice > 0 &&
+      !brief.details?.manual_zero_save_cost &&
+      (brief.details?.save_cost === undefined || brief.details?.save_cost === null || storedVal <= 0);
+    const hasBrackdropCat = /brackdrop/i.test(String(brief.details?.category || ""));
+
+    if (needsStandardHeal || hasBrackdropCat) {
+      const nextCat = hasBrackdropCat
+        ? String(brief.details?.category || "").replace(/brackdrop/gi, "Backdrop")
+        : brief.details?.category;
+      const nextPrice = needsStandardHeal ? standardPrice! : storedVal;
+      onUpdateField(brief.id, "details", {
         ...brief.details,
-        save_cost: standardPrice,
-        project_value: standardPrice.toString(),
-        revenue: standardPrice,
-        cost: 0,
-        profit: standardPrice
+        ...(nextCat ? { category: nextCat } : {}),
+        ...(typeof brief.details?.type === "string" && /brackdrop/i.test(brief.details.type)
+          ? { type: brief.details.type.replace(/brackdrop/gi, "Backdrop") }
+          : {}),
+        ...(typeof brief.details?.service === "string" && /brackdrop/i.test(brief.details.service)
+          ? { service: brief.details.service.replace(/brackdrop/gi, "Backdrop") }
+          : {}),
+        save_cost: nextPrice,
+        project_value: String(nextPrice),
       });
     }
-  }, [standardPrice]);
+  }, [brief.id, standardPrice]);
 
   // Check if category is "Others"
   const isOthersCategory = 
@@ -516,6 +540,7 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
       ...brief.details,
       save_cost: val,
       project_value: val.toString(),
+      manual_zero_save_cost: val === 0,
     };
     if (isPM) {
       updates.revenue = val;

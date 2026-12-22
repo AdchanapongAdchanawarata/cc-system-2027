@@ -2692,27 +2692,51 @@ export default function AssignmentsView() {
   return (
     <div className="w-full flex flex-col h-[calc(100dvh-70px)] md:h-[calc(100vh-80px)] min-h-[640px] md:min-h-[760px] mb-2 bg-surface rounded-2xl border border-surface-border shadow-xs overflow-hidden p-2 sm:p-3 md:p-3.5 animate-in fade-in duration-200">
       
-      {/* Header Toolbar: Tasks + Unit Selector (Left) & Search + กรองคน + Undo/Redo + Trash (Right) */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between mb-2 sm:mb-2.5 gap-2 pb-2 border-b border-surface-border print:hidden shrink-0 relative z-30">
+      {/* Header Toolbar: Zero-Overflow Universal Responsive Layout (320px Mobile -> 4K Desktop) */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between mb-2 sm:mb-2.5 gap-2 pb-2 border-b border-surface-border print:hidden shrink-0 relative z-30 min-w-0">
         
-        {/* Left Side: Tasks Title + Unit Tabs */}
-        <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap sm:flex-nowrap min-w-0">
-          <div className="flex items-center gap-1.5 shrink-0">
-            <span className="p-1 sm:p-1.5 rounded-lg bg-[#E03131]/10 text-[#E03131]">
-              <LayoutList size={18} className="sm:w-[20px] sm:h-[20px]" />
-            </span>
-            <h2 className="text-base sm:text-lg md:text-xl font-bold tracking-tight text-foreground mr-0.5">
-              Tasks
-            </h2>
+        {/* Left Side: Tasks Title + Unit Tabs + Quick Filters + Batch Button */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-2.5 sm:flex-wrap lg:flex-nowrap min-w-0">
+          {/* Mobile Top Line: Tasks Title on Left + Batch Mode Button on Right */}
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="p-1 sm:p-1.5 rounded-lg bg-[#E03131]/10 text-[#E03131]">
+                <LayoutList size={18} className="sm:w-[20px] sm:h-[20px]" />
+              </span>
+              <h2 className="text-base sm:text-lg md:text-xl font-bold tracking-tight text-foreground mr-0.5">
+                Tasks
+              </h2>
+            </div>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsBatchMode((prev) => {
+                    if (prev) setSelectedBatchIds([]);
+                    return !prev;
+                  });
+                }}
+                className={`sm:hidden h-7 px-2.5 rounded-xl text-[11px] font-bold border transition-colors flex items-center gap-1 cursor-pointer shrink-0 shadow-2xs ${
+                  isBatchMode
+                    ? "bg-indigo-600 text-white border-indigo-700"
+                    : "bg-surface border-surface-border text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200"
+                }`}
+                title="โหมดจัดการหลายงานพร้อมกันสำหรับ Admin"
+              >
+                <KanbanSquare size={12} />
+                <span>{isBatchMode ? `โหมดกลุ่ม (${selectedBatchIds.length})` : "จัดการกลุ่ม"}</span>
+              </button>
+            )}
           </div>
 
-          {/* Unit Selector: All CC, Creative, Content, PR, Internal */}
-          <div className="grid grid-cols-5 w-full sm:w-auto inline-flex bg-surface p-0.5 rounded-xl border border-surface-border shadow-2xs shrink-0">
+          {/* Unit Selector: All CC, Creative, Content, PR, Internal (Balanced 5-col grid on mobile) */}
+          <div className="grid grid-cols-5 w-full sm:w-auto sm:inline-flex bg-surface p-0.5 rounded-xl border border-surface-border shadow-2xs min-w-0">
             {["All CC", "Creative", "Content", "PR", "Internal"].map((f) => (
               <button
                 key={f}
                 onClick={() => setFilter(f)}
-                className={`py-1.5 px-2 sm:px-3 text-center text-xs font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+                className={`py-1.5 px-1 sm:px-3 text-center text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap truncate cursor-pointer ${
                   filter === f
                     ? "bg-[#E03131] text-white shadow-2xs font-bold"
                     : "text-muted-foreground hover:bg-muted/40 hover:text-foreground"
@@ -2728,7 +2752,7 @@ export default function AssignmentsView() {
             <button
               type="button"
               onClick={() => setQuickFilter("all")}
-              className={`px-2 py-1 rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`px-2 py-1 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 quickFilter === "all" ? "bg-zinc-900 text-white shadow-xs font-bold" : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -2737,7 +2761,7 @@ export default function AssignmentsView() {
             <button
               type="button"
               onClick={() => setQuickFilter("my_tasks")}
-              className={`px-2 py-1 rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`px-2 py-1 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 quickFilter === "my_tasks" ? "bg-orange-500 text-white shadow-xs font-bold" : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -2746,7 +2770,7 @@ export default function AssignmentsView() {
             <button
               type="button"
               onClick={() => setQuickFilter("unassigned")}
-              className={`px-2 py-1 rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`px-2 py-1 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 quickFilter === "unassigned" ? "bg-rose-500 text-white shadow-xs font-bold" : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -2755,7 +2779,7 @@ export default function AssignmentsView() {
             <button
               type="button"
               onClick={() => setQuickFilter("overdue")}
-              className={`px-2 py-1 rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`px-2 py-1 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 quickFilter === "overdue" ? "bg-amber-500 text-white shadow-xs font-bold" : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -2772,7 +2796,7 @@ export default function AssignmentsView() {
                   return !prev;
                 });
               }}
-              className={`h-7 px-2.5 rounded-xl text-[11px] font-bold border transition-all flex items-center gap-1 cursor-pointer shrink-0 shadow-2xs ${
+              className={`hidden sm:flex h-7 px-2.5 rounded-xl text-[11px] font-bold border transition-colors items-center gap-1 cursor-pointer shrink-0 shadow-2xs ${
                 isBatchMode
                   ? "bg-indigo-600 text-white border-indigo-700"
                   : "bg-surface border-surface-border text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200"
@@ -2785,24 +2809,26 @@ export default function AssignmentsView() {
           )}
         </div>
 
-        {/* Right Side: Search + กรองคน + History Controls + Trash Bin (Single Unified Row) */}
-        <div className="flex items-center gap-1.5 w-full xl:w-auto justify-start sm:justify-end min-w-0">
+        {/* Right Side: Search + กรองทีม/คน + Action Icons (Wraps into 2 clean balanced rows on mobile, single row on desktop — ZERO icons ever clipped!) */}
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 w-full xl:w-auto justify-between sm:justify-end min-w-0">
           
-          {/* Search Bar */}
-          <div className="relative flex-1 min-w-[110px] sm:w-40 md:w-44 xl:w-40 2xl:w-52">
-            <input 
-              type="text" 
-              placeholder="ค้นหา รหัส, ชื่อ, ข้อความ..." 
-              className="h-8 pl-7.5 sm:pl-8 pr-2.5 sm:pr-3 text-xs rounded-xl border border-surface-border focus:outline-none focus:border-primary w-full shadow-2xs bg-surface text-foreground"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            <Search size={13} className="text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          </div>
+          {/* Search + Assignee Filter Group (Full width on mobile Row 1) */}
+          <div className="flex items-center gap-1.5 w-full sm:w-auto min-w-0">
+            {/* Search Bar */}
+            <div className="relative flex-1 min-w-0 sm:w-40 md:w-44 xl:w-40 2xl:w-52">
+              <input 
+                type="text" 
+                placeholder="ค้นหา รหัส, ชื่อ..." 
+                className="h-8 pl-7.5 sm:pl-8 pr-2.5 sm:pr-3 text-xs rounded-xl border border-surface-border focus:outline-none focus:border-primary w-full shadow-2xs bg-surface text-foreground"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              <Search size={13} className="text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
 
-          {/* Assignee Filter Button & Popover */}
-          <div className="relative shrink-0">
-            <button
+            {/* Assignee Filter Button & Popover */}
+            <div className="relative shrink-0">
+              <button
               type="button"
               onClick={() => setIsAssigneeFilterOpen(!isAssigneeFilterOpen)}
               className={`h-8 px-2.5 sm:px-3 text-xs font-semibold rounded-xl border transition-all flex items-center gap-1.5 cursor-pointer shrink-0 shadow-2xs ${
@@ -2834,7 +2860,7 @@ export default function AssignmentsView() {
                   className="fixed inset-0 z-[9000]" 
                   onClick={() => setIsAssigneeFilterOpen(false)} 
                 />
-                <div className="absolute right-0 top-full mt-1.5 w-64 sm:w-72 bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-2.5 z-[9010] text-xs animate-in fade-in zoom-in-95 duration-150 text-foreground">
+                <div className="fixed left-3 right-3 top-28 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-1.5 sm:w-72 bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-2.5 z-[9010] text-xs animate-in fade-in zoom-in-95 duration-150 text-foreground">
                   <div className="flex items-center justify-between pb-2 mb-2 border-b border-zinc-100 dark:border-zinc-800">
                     <span className="font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
                       <Users size={13} className="text-[#f97316]" />
@@ -3042,8 +3068,11 @@ export default function AssignmentsView() {
                 </div>
               </>
             )}
+            </div>
           </div>
 
+          {/* Utility Action Strip (Fits 100% cleanly on mobile Row 2 without clipping any icon off-screen) */}
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1 sm:gap-1.5 w-full sm:w-auto min-w-0">
           {/* Action Icons: Undo / Redo in a compact h-8 pill */}
           <div className="flex items-center bg-surface border border-surface-border rounded-xl h-8 px-1 shadow-2xs shrink-0">
             <button
@@ -3191,7 +3220,7 @@ export default function AssignmentsView() {
                   className="fixed inset-0 z-[9000]" 
                   onClick={() => setIsNotifHistoryOpen(false)} 
                 />
-                <div className="absolute right-0 top-full mt-1.5 w-80 sm:w-96 bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-3 z-[9010] text-xs animate-in fade-in zoom-in-95 duration-150 text-foreground">
+                <div className="fixed left-3 right-3 top-28 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-1.5 sm:w-96 bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-3 z-[9010] text-xs animate-in fade-in zoom-in-95 duration-150 text-foreground">
                   <div className="flex items-center justify-between pb-2 mb-2 border-b border-zinc-100 dark:border-zinc-800">
                     <div className="flex items-center gap-1.5 font-bold text-zinc-900 dark:text-white">
                       <BellRing size={14} className="text-[#f97316]" />
@@ -3287,6 +3316,7 @@ export default function AssignmentsView() {
                 </div>
               </>
             )}
+          </div>
           </div>
 
         </div>

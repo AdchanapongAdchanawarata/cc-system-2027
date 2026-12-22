@@ -161,6 +161,7 @@ export default function DataReportsView({ onSubReportChange }: DataReportsViewPr
       title: "KM คลังความรู้",
       icon: BrainCircuit,
       delay: "320ms",
+      mobileDesc: "คลังความรู้และนวัตกรรม AI Weekly Creative Trends บทความและไฟล์แบ่งปันในทีม",
       lines: [
         "คลังความรู้และนวัตกรรม",
         "AI Weekly Creative Trends",
@@ -169,9 +170,11 @@ export default function DataReportsView({ onSubReportChange }: DataReportsViewPr
     },
     {
       id: "action-plan" as const,
-      title: "แผนดำเนินงานของทีม",
+      title: "แผนดำเนินงานทีม",
+      desktopTitle: "แผนดำเนินงานของทีม",
       icon: CalendarDays,
       delay: "400ms",
+      mobileDesc: "แผนดำเนินงานประจำปี ติดตาม Timeline\u00A0และผู้รับผิดชอบ แก้ไขและอัปเดตได้ทุกรายการ",
       lines: [
         "แผนการดำเนินงานประจำปี",
         "ติดตาม Timeline และผู้รับผิดชอบ",
@@ -183,6 +186,7 @@ export default function DataReportsView({ onSubReportChange }: DataReportsViewPr
       title: "ลิ้งค์อื่นๆ ที่เกี่ยวข้อง",
       icon: Link2,
       delay: "480ms",
+      mobileDesc: "รวมลิงก์เครื่องมือทำงาน คลาวด์ไดรฟ์และฟอร์มทางการ แก้ไขและเพิ่มลิงก์ได้ตลอด",
       lines: [
         "รวมลิงก์เครื่องมือและไฟล์ทำงาน",
         "คลาวด์ไดรฟ์และแบบฟอร์มทางการ",
@@ -194,6 +198,7 @@ export default function DataReportsView({ onSubReportChange }: DataReportsViewPr
       title: "Activity Log",
       icon: Activity,
       delay: "560ms",
+      mobileDesc: "บันทึกความเคลื่อนไหวทีม ตรวจสอบการมีส่วนร่วม แจ้งเตือนงานค้างและประวัติ",
       lines: [
         "บันทึกกิจกรรมและความแอคทีฟ",
         "ตรวจสอบการมีส่วนร่วมในระบบ",
@@ -205,50 +210,54 @@ export default function DataReportsView({ onSubReportChange }: DataReportsViewPr
   // If no report selected, render the 8 Dieter Rams circular buttons (4x2 Grid)
   if (!selectedReport) {
     return (
-      <div className="w-full flex-1 flex flex-col items-center justify-center py-6 sm:py-10 animate-premium-fade relative">
-
-
+      <div className="w-full flex-1 flex flex-col items-center justify-start sm:justify-center py-4 sm:py-10 animate-premium-fade relative overflow-x-hidden">
         {/* Section Header */}
-        <div className="text-center mb-8 sm:mb-12 max-w-2xl px-4">
-          <h1 className="text-4xl sm:text-5xl md:text-6xl font-black text-slate-900 tracking-tight">
+        <div className="text-center mb-6 sm:mb-12 max-w-2xl px-3 sm:px-4">
+          <h1 className="text-3xl sm:text-5xl md:text-6xl font-black text-slate-900 tracking-tight">
             Back of House
           </h1>
-          <p className="mt-2 text-xs sm:text-sm text-slate-500 font-light">
+          <p className="mt-1.5 sm:mt-2 text-xs sm:text-sm text-slate-500 font-light [text-wrap:balance]">
             ระบบสนับสนุนการทำงานเบื้องหลัง รายงานสถิติ การจัดการความรู้ แผนงาน และเอกสารมาตรฐานทีม CC
           </p>
         </div>
 
-        {/* 8 Rams Circular Buttons Grid (4 Columns on Desktop) */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 gap-3.5 sm:gap-8 md:gap-10 w-full max-w-7xl px-1 sm:px-4">
+        {/* 8 Rams Circular Buttons Grid (2 Symmetrical Columns on Mobile, 4 Columns on Desktop) */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 gap-x-3 gap-y-6 sm:gap-8 md:gap-10 w-full max-w-7xl px-2.5 sm:px-4">
           {reports.map((report) => {
             const Icon = report.icon;
+            const mobileSummary = (report as any).mobileDesc || report.lines.join(" ");
+            const desktopTitle = (report as any).desktopTitle || report.title;
             return (
               <div 
                 key={report.id} 
-                className="flex flex-col items-center text-center animate-premium-fade" 
+                className="flex flex-col items-center text-center animate-premium-fade min-w-0" 
                 style={{ animationDelay: report.delay }}
               >
                 <button
                   type="button"
                   onClick={() => handleSelectReport(report.id)}
-                  className="flex flex-col items-center group cursor-pointer w-full focus:outline-none transition-all"
+                  className="flex flex-col items-center group cursor-pointer w-full min-w-0 focus:outline-none transition-transform"
                 >
                   {/* Dieter Rams Skeuomorphic Circular Button */}
-                  <div className="w-24 h-24 sm:w-32 md:w-36 sm:h-32 md:h-36 rounded-full rams-circle animate-btn-glow flex items-center justify-center transition-all duration-300 mb-2 sm:mb-4 group-hover:scale-105 group-active:scale-95 shadow-md group-hover:shadow-xl relative">
+                  <div className="w-22 h-22 sm:w-32 md:w-36 sm:h-32 md:h-36 rounded-full rams-circle animate-btn-glow flex items-center justify-center transition-transform duration-300 mb-2.5 sm:mb-4 group-hover:scale-105 group-active:scale-95 shadow-md group-hover:shadow-xl relative shrink-0">
                     <Icon 
-                      size={34} 
+                      size={32} 
                       className="text-slate-800 opacity-80 group-hover:opacity-100 group-hover:text-primary transition-colors duration-300 sm:w-10 sm:h-10" 
                       strokeWidth={1.5} 
                     />
                   </div>
 
-                  {/* Title */}
-                  <h3 className="text-base sm:text-lg font-bold mb-1.5 text-foreground tracking-wide group-hover:text-primary transition-colors line-clamp-2 px-1">
-                    {report.title}
+                  {/* Title — Balanced without orphan Thai words */}
+                  <h3 className="text-[14.5px] sm:text-lg font-bold mb-1 sm:mb-1.5 text-foreground tracking-tight sm:tracking-wide group-hover:text-primary transition-colors leading-snug px-1 [text-wrap:balance] w-full">
+                    <span className="sm:hidden">{report.title}</span>
+                    <span className="hidden sm:inline">{desktopTitle}</span>
                   </h3>
 
-                  {/* 3-line Description */}
-                  <p className="text-xs sm:text-sm text-muted-foreground/80 leading-relaxed font-light px-1 max-w-[230px] group-hover:text-foreground/90 transition-colors">
+                  {/* Description — Balanced wrap on mobile (no mid-word syllable breaks), 3-line editorial layout on sm+ */}
+                  <p className="sm:hidden text-[11px] text-muted-foreground/85 leading-relaxed font-light px-1 max-w-[175px] [text-wrap:pretty]">
+                    {mobileSummary}
+                  </p>
+                  <p className="hidden sm:block text-sm text-muted-foreground/80 leading-relaxed font-light px-1 max-w-[230px] group-hover:text-foreground/90 transition-colors">
                     {report.lines[0]}<br/>
                     {report.lines[1]}<br/>
                     {report.lines[2]}

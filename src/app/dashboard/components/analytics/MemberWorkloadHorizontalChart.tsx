@@ -252,13 +252,13 @@ export default function MemberWorkloadHorizontalChart({
         </div>
       </div>
 
-      {/* Unit Sub-filter Tabs & Quick Stats Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-4 pb-4">
+      {/* Unit Sub-filter Tabs & Quick Stats Bar (Zero Mobile Overflow — Wraps Cleanly on All Phones) */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 pt-3.5 pb-4 min-w-0">
         {/* Unit Filters */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0 scrollbar-none">
-          <span className="text-xs text-muted-foreground font-medium flex items-center gap-1 mr-1 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 w-full md:w-auto min-w-0">
+          <span className="text-xs text-muted-foreground font-medium flex items-center gap-1 mr-0.5 shrink-0">
             <Filter size={13} />
-            กรองยูนิต:
+            <span>กรองยูนิต:</span>
           </span>
           {UNIT_TABS.map((tab) => {
             const isActive = selectedUnit === tab.key;
@@ -268,7 +268,7 @@ export default function MemberWorkloadHorizontalChart({
                 key={tab.key}
                 type="button"
                 onClick={() => setSelectedUnit(tab.key)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl text-[11.5px] sm:text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   isActive
                     ? "bg-foreground text-background shadow-xs font-bold"
                     : "bg-surface border border-surface-border text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-foreground"
@@ -291,15 +291,15 @@ export default function MemberWorkloadHorizontalChart({
         </div>
 
         {/* Sort selector */}
-        <div className="flex items-center gap-2 text-xs shrink-0">
-          <span className="text-muted-foreground font-medium flex items-center gap-1">
+        <div className="flex items-center gap-2 text-xs w-full md:w-auto min-w-0 shrink-0">
+          <span className="text-muted-foreground font-medium flex items-center gap-1 shrink-0">
             <ArrowUpDown size={12} />
-            เรียงตาม:
+            <span>เรียงตาม:</span>
           </span>
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as any)}
-            className="text-xs font-semibold bg-surface border border-surface-border rounded-xl px-2.5 py-1.5 text-foreground cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary"
+            className="flex-1 md:flex-initial min-w-0 text-xs font-semibold bg-surface border border-surface-border rounded-xl px-2.5 py-1.5 text-foreground cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary"
           >
             <option value="total">ภาระงานรวม (มาก ➔ น้อย)</option>
             <option value="inProgress">กำลังทำ (มาก ➔ น้อย)</option>
@@ -424,27 +424,27 @@ export default function MemberWorkloadHorizontalChart({
                     </div>
                   </div>
 
-                  {/* Right Side: Total & Breakdown Pills */}
-                  <div className="flex items-center gap-2 self-end sm:self-auto text-xs">
-                    <div className="flex items-center gap-1.5 font-mono text-[11px]">
+                  {/* Right Side: Total & Breakdown Pills (Wraps cleanly on narrow 320px-360px screens) */}
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 w-full sm:w-auto text-xs">
+                    <div className="flex flex-wrap items-center gap-1 font-mono text-[11px]">
                       {member.completed > 0 && (
-                        <span className="text-emerald-700 dark:text-emerald-400 font-semibold bg-emerald-50 dark:bg-emerald-950/30 px-1.5 py-0.5 rounded border border-emerald-200/50">
+                        <span className="whitespace-nowrap shrink-0 text-emerald-700 dark:text-emerald-400 font-semibold bg-emerald-50 dark:bg-emerald-950/30 px-1.5 py-0.5 rounded border border-emerald-200/50">
                           เสร็จ {member.completed}
                         </span>
                       )}
                       {member.inProgress > 0 && (
-                        <span className="text-blue-700 dark:text-blue-400 font-semibold bg-blue-50 dark:bg-blue-950/30 px-1.5 py-0.5 rounded border border-blue-200/50">
+                        <span className="whitespace-nowrap shrink-0 text-blue-700 dark:text-blue-400 font-semibold bg-blue-50 dark:bg-blue-950/30 px-1.5 py-0.5 rounded border border-blue-200/50">
                           ทำ {member.inProgress}
                         </span>
                       )}
                       {member.pending > 0 && (
-                        <span className="text-amber-700 dark:text-amber-400 font-semibold bg-amber-50 dark:bg-amber-950/30 px-1.5 py-0.5 rounded border border-amber-200/50">
+                        <span className="whitespace-nowrap shrink-0 text-amber-700 dark:text-amber-400 font-semibold bg-amber-50 dark:bg-amber-950/30 px-1.5 py-0.5 rounded border border-amber-200/50">
                           รอ {member.pending}
                         </span>
                       )}
                     </div>
 
-                    <div className="font-bold font-mono text-sm px-2.5 py-0.5 rounded-lg bg-foreground text-background">
+                    <div className="whitespace-nowrap shrink-0 font-bold font-mono text-xs sm:text-sm px-2.5 py-0.5 rounded-lg bg-foreground text-background">
                       {member.total} <span className="text-[10px] font-normal opacity-80">งาน</span>
                     </div>
                   </div>

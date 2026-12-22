@@ -673,7 +673,7 @@ export default function SquadAssignmentConfigurator({
         <div
           className={`grid ${
             centralMembers.length > 0 ? "grid-cols-3" : "grid-cols-2"
-          } gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200/90 shadow-2xs ${
+          } gap-1 sm:gap-1.5 bg-white p-1 sm:p-1.5 rounded-2xl border border-slate-200/90 shadow-2xs ${
             wideLayout ? "w-full md:w-[470px] shrink-0" : "w-full"
           }`}
         >
@@ -681,18 +681,18 @@ export default function SquadAssignmentConfigurator({
             type="button"
             disabled={disabled}
             onClick={() => handleSelectSquadTab("alpha")}
-            className={`py-2 px-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer min-w-0 ${
+            className={`py-1.5 sm:py-2 px-1.5 sm:px-2.5 rounded-xl transition-colors flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer min-w-0 ${
               resolvedSquad === "alpha"
                 ? "bg-blue-600 text-white shadow-xs"
                 : "text-slate-700 hover:bg-blue-50 hover:text-blue-700"
             }`}
           >
-            <span className={`w-2 h-2 rounded-full shrink-0 ${resolvedSquad === "alpha" ? "bg-white" : "bg-blue-500"}`} />
-            <span className={`${compact ? "text-xs" : "text-sm sm:text-[15px]"} font-black tracking-tight truncate`}>
+            <span className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${resolvedSquad === "alpha" ? "bg-white" : "bg-blue-500"}`} />
+            <span className={`${compact ? "text-xs" : "text-xs sm:text-[15px]"} font-black tracking-tight truncate`}>
               ทีม Alpha
             </span>
             <span
-              className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
+              className={`text-[9.5px] sm:text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
                 resolvedSquad === "alpha" ? "bg-blue-500/80 text-white" : "bg-slate-100 text-slate-500"
               }`}
             >
@@ -704,18 +704,18 @@ export default function SquadAssignmentConfigurator({
             type="button"
             disabled={disabled}
             onClick={() => handleSelectSquadTab("beta")}
-            className={`py-2 px-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer min-w-0 ${
+            className={`py-1.5 sm:py-2 px-1.5 sm:px-2.5 rounded-xl transition-colors flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer min-w-0 ${
               resolvedSquad === "beta"
                 ? "bg-violet-600 text-white shadow-xs"
                 : "text-slate-700 hover:bg-violet-50 hover:text-violet-700"
             }`}
           >
-            <span className={`w-2 h-2 rounded-full shrink-0 ${resolvedSquad === "beta" ? "bg-white" : "bg-violet-500"}`} />
-            <span className={`${compact ? "text-xs" : "text-sm sm:text-[15px]"} font-black tracking-tight truncate`}>
+            <span className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${resolvedSquad === "beta" ? "bg-white" : "bg-violet-500"}`} />
+            <span className={`${compact ? "text-xs" : "text-xs sm:text-[15px]"} font-black tracking-tight truncate`}>
               ทีม Beta
             </span>
             <span
-              className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
+              className={`text-[9.5px] sm:text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
                 resolvedSquad === "beta" ? "bg-violet-500/80 text-white" : "bg-slate-100 text-slate-500"
               }`}
             >
@@ -728,18 +728,18 @@ export default function SquadAssignmentConfigurator({
               type="button"
               disabled={disabled}
               onClick={() => handleSelectSquadTab("central")}
-              className={`py-2 px-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer min-w-0 ${
+              className={`py-1.5 sm:py-2 px-1.5 sm:px-2.5 rounded-xl transition-colors flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer min-w-0 ${
                 resolvedSquad === "central"
                   ? "bg-amber-600 text-white shadow-xs"
                   : "text-slate-700 hover:bg-amber-50 hover:text-amber-700"
               }`}
             >
-              <span className={`w-2 h-2 rounded-full shrink-0 ${resolvedSquad === "central" ? "bg-white" : "bg-amber-500"}`} />
-              <span className={`${compact ? "text-xs" : "text-sm sm:text-[15px]"} font-black tracking-tight truncate`}>
+              <span className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${resolvedSquad === "central" ? "bg-white" : "bg-amber-500"}`} />
+              <span className={`${compact ? "text-xs" : "text-xs sm:text-[15px]"} font-black tracking-tight truncate`}>
                 ทีม Delta
               </span>
               <span
-                className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
+                className={`text-[9.5px] sm:text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
                   resolvedSquad === "central" ? "bg-amber-500/80 text-white" : "bg-slate-100 text-slate-500"
                 }`}
               >
@@ -849,9 +849,9 @@ export default function SquadAssignmentConfigurator({
                       : "bg-white/75 border-slate-200/80 hover:bg-white"
                   }`}
                 >
-                  {/* Top Row: Avatar + Name (Left) & Aligned 3-Role Switcher (Right) */}
-                  <div className="flex items-center justify-between gap-2 min-w-0">
-                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                  {/* Top Row: Avatar + Name (Left) & Aligned 3-Role Switcher (Right — wraps cleanly on 320px phones) */}
+                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 min-w-0">
+                    <div className="flex items-center gap-2 min-w-[105px] flex-1">
                       <Assignee3DAvatarBadge name={member.name} size={compact ? 22 : isHeader ? 26 : 24} showBorder />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -880,12 +880,12 @@ export default function SquadAssignmentConfigurator({
                     </div>
 
                     {/* Unified Segmented Role Control */}
-                    <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100/90 border border-slate-200/80 shrink-0 gap-0.5">
+                    <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100/90 border border-slate-200/80 shrink-0 gap-0.5 ml-auto">
                       <button
                         type="button"
                         disabled={disabled}
                         onClick={() => handleSetHeader(member.id)}
-                        className={`px-2 py-1 rounded-md text-[10.5px] font-bold transition-all flex items-center gap-1 cursor-pointer ${
+                        className={`px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[10.5px] font-bold transition-colors flex items-center gap-1 cursor-pointer ${
                           isHeader
                             ? "bg-amber-500 text-white shadow-2xs"
                             : "text-slate-500 hover:text-amber-700 hover:bg-white"
@@ -906,7 +906,7 @@ export default function SquadAssignmentConfigurator({
                             resolvedSquad === "alpha" || resolvedSquad === "beta" ? resolvedSquad : "central"
                           )
                         }
-                        className={`px-2 py-1 rounded-md text-[10.5px] font-bold transition-all cursor-pointer ${
+                        className={`px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[10.5px] font-bold transition-colors cursor-pointer ${
                           isSupporter
                             ? "bg-indigo-600 text-white shadow-2xs"
                             : "text-slate-500 hover:text-indigo-700 hover:bg-white"
@@ -926,7 +926,7 @@ export default function SquadAssignmentConfigurator({
                             resolvedSquad === "alpha" || resolvedSquad === "beta" ? resolvedSquad : "central"
                           )
                         }
-                        className={`px-2 py-1 rounded-md text-[10.5px] font-bold transition-all cursor-pointer ${
+                        className={`px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[10.5px] font-bold transition-colors cursor-pointer ${
                           isAdminRole
                             ? "bg-teal-600 text-white shadow-2xs"
                             : isDefaultAdmin

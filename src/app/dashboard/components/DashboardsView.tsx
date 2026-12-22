@@ -2059,14 +2059,14 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                     <Filter size={12} className="text-slate-400" />
                     ยูนิต:
                   </span>
-                  <div className="flex-1 sm:flex-initial flex items-center bg-slate-100 dark:bg-zinc-800 p-0.5 rounded-xl border border-slate-200/80 dark:border-zinc-700 overflow-x-auto no-scrollbar">
+                  <div className="grid grid-cols-5 sm:flex sm:items-center w-full sm:w-auto bg-slate-100 dark:bg-zinc-800 p-0.5 rounded-xl border border-slate-200/80 dark:border-zinc-700 min-w-0">
                     {["All", "Creative", "Content", "PR", "Internal"].map((u) => {
                       const isSelected = unitFilter.toLowerCase() === u.toLowerCase();
                       return (
                         <button
                           key={u}
                           onClick={() => setUnitFilter(u)}
-                          className={`flex-1 sm:flex-initial px-2 sm:px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap text-center ${
+                          className={`px-1 sm:px-3 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer whitespace-nowrap truncate text-center ${
                             isSelected
                               ? "bg-slate-900 text-white dark:bg-zinc-100 dark:text-zinc-900 shadow-2xs"
                               : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
@@ -2080,11 +2080,11 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                 </div>
 
                 {/* Timeframe Segment */}
-                <div className="flex items-center gap-1.5 w-full sm:w-auto">
+                <div className="flex items-center gap-1.5 w-full sm:w-auto min-w-0">
                   <span className="text-xs font-bold text-slate-500 dark:text-zinc-400 shrink-0 hidden sm:inline">
                     เวลา:
                   </span>
-                  <div className="flex-1 sm:flex-initial flex items-center bg-slate-100 dark:bg-zinc-800 p-0.5 rounded-xl border border-slate-200/80 dark:border-zinc-700 overflow-x-auto no-scrollbar">
+                  <div className="grid grid-cols-8 sm:flex sm:items-center w-full sm:w-auto bg-slate-100 dark:bg-zinc-800 p-0.5 rounded-xl border border-slate-200/80 dark:border-zinc-700 min-w-0">
                     {([
                       { id: '1D', title: 'วันนี้ (Today)' },
                       { id: '1W', title: 'สัปดาห์นี้ (This Week)' },
@@ -2099,7 +2099,7 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                         key={tf}
                         onClick={() => handleTimeframeChange(tf)}
                         title={title}
-                        className={`flex-1 sm:flex-initial px-2 sm:px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer whitespace-nowrap text-center shrink-0 ${
+                        className={`px-1 sm:px-2.5 py-1 text-[10.5px] sm:text-[11px] font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap text-center ${
                           timeframe === tf
                             ? "bg-slate-900 text-white dark:bg-zinc-100 dark:text-zinc-900 shadow-2xs"
                             : "text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"

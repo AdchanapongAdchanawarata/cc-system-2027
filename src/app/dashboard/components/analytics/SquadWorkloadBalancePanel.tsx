@@ -412,61 +412,69 @@ export default function SquadWorkloadBalancePanel({
     return (
       <div
         key={sq.squadId}
-        className={`rounded-2xl border p-4 flex flex-col justify-between space-y-3.5 transition-all ${
+        className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col justify-between space-y-3 min-w-0 overflow-hidden transition-colors ${
           isAlpha
             ? "bg-blue-50/35 border-blue-200/90"
             : "bg-violet-50/35 border-violet-200/90"
         } ${isRecommended ? "ring-2 ring-emerald-400/80 shadow-sm" : "shadow-2xs"}`}
       >
-        <div className="space-y-3">
-          {/* Card Header */}
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2">
+        <div className="space-y-3 min-w-0">
+          {/* Card Header — Single-line non-breaking team badge & pills */}
+          <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <span
-                className={`text-base sm:text-lg font-black uppercase tracking-tight leading-none flex items-center gap-2 ${
+                className={`text-base sm:text-lg font-black uppercase tracking-tight leading-none flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   isAlpha ? "text-blue-700" : "text-violet-700"
                 }`}
               >
                 <span className={`w-1.5 h-5 rounded-full shrink-0 ${isAlpha ? "bg-blue-600" : "bg-violet-600"}`} />
                 <span>{sq.label}</span>
               </span>
-              <span className="text-xs font-bold text-slate-600">
+              <span className="text-xs font-bold text-slate-600 whitespace-nowrap shrink-0">
                 สมาชิก {sq.memberCount} คน
               </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
               {isRecommended && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-extrabold bg-emerald-600 text-white shadow-2xs">
-                  <Sparkles size={10} /> แนะนำจ่ายงานถัดไป
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-extrabold bg-emerald-600 text-white shadow-2xs whitespace-nowrap shrink-0">
+                  <Sparkles size={10} className="shrink-0" />
+                  <span>แนะนำจ่ายงานถัดไป</span>
                 </span>
               )}
+              <span className={`text-[10.5px] sm:text-[11px] font-bold px-2.5 py-0.5 rounded-full border whitespace-nowrap shrink-0 ${loadBadge.cls}`}>
+                {loadBadge.label}
+              </span>
             </div>
-            <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${loadBadge.cls}`}>
-              {loadBadge.label}
-            </span>
           </div>
 
-          {/* 4 Fairness KPI Mini-Boxes */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {/* 4 Fairness KPI Mini-Boxes (Zero Text Clipping on Mobile 2x2 Grid) */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 min-w-0">
             {/* 1. Active Open Load */}
-            <div className="bg-white rounded-xl p-2.5 border border-slate-200/80 shadow-2xs">
-              <div className="text-[10.5px] font-bold text-slate-500 flex items-center justify-between">
-                <span>ถือในมือตอนนี้</span>
-                <Clock size={11} className={isAlpha ? "text-blue-500" : "text-violet-500"} />
+            <div className="bg-white rounded-xl p-2.5 border border-slate-200/80 shadow-2xs min-w-0">
+              <div className="text-[10.5px] font-bold text-slate-500 flex items-center justify-between gap-1">
+                <span className="truncate">ถือในมือตอนนี้</span>
+                <Clock size={11} className={`shrink-0 ${isAlpha ? "text-blue-500" : "text-violet-500"}`} />
               </div>
               <div className="text-xl font-black font-mono text-slate-900 mt-0.5">
                 {sq.activeTasksCount}{" "}
                 <span className="text-[10.5px] font-sans font-semibold text-slate-500">งาน</span>
               </div>
-              <div className="text-[10px] text-slate-500 font-medium mt-0.5">
-                ทำ <strong className="text-blue-600">{sq.inProgressCount}</strong> • รอ{" "}
-                <strong className="text-amber-600">{sq.pendingCount}</strong> ({sq.avgActivePerMember}/คน)
+              <div className="text-[10px] text-slate-500 font-medium mt-0.5 leading-snug flex flex-wrap items-center gap-x-1 gap-y-0.5">
+                <span className="whitespace-nowrap">
+                  ทำ <strong className="text-blue-600">{sq.inProgressCount}</strong>
+                </span>
+                <span className="whitespace-nowrap">
+                  • รอ <strong className="text-amber-600">{sq.pendingCount}</strong>
+                </span>
+                <span className="whitespace-nowrap text-slate-400">({sq.avgActivePerMember}/คน)</span>
               </div>
             </div>
 
             {/* 2. Urgency & Overdue */}
-            <div className="bg-white rounded-xl p-2.5 border border-slate-200/80 shadow-2xs">
-              <div className="text-[10.5px] font-bold text-slate-500 flex items-center justify-between">
-                <span>งานด่วน / ค้าง</span>
-                <Flame size={11} className="text-rose-500" />
+            <div className="bg-white rounded-xl p-2.5 border border-slate-200/80 shadow-2xs min-w-0">
+              <div className="text-[10.5px] font-bold text-slate-500 flex items-center justify-between gap-1">
+                <span className="truncate">งานด่วน / ค้าง</span>
+                <Flame size={11} className="text-rose-500 shrink-0" />
               </div>
               <div className="text-xl font-black font-mono text-slate-900 mt-0.5">
                 <span className={sq.overdueCount > 0 ? "text-rose-600" : "text-slate-900"}>
@@ -474,41 +482,50 @@ export default function SquadWorkloadBalancePanel({
                 </span>{" "}
                 <span className="text-[10.5px] font-sans font-semibold text-slate-500">งาน</span>
               </div>
-              <div className="text-[10px] text-slate-500 font-medium mt-0.5">
-                ด่วน 48ชม. <strong className="text-amber-600">{sq.due48hCount}</strong> • เลยกำหนด{" "}
-                <strong className={sq.overdueCount > 0 ? "text-rose-600" : "text-slate-600"}>
-                  {sq.overdueCount}
-                </strong>
+              <div className="text-[10px] text-slate-500 font-medium mt-0.5 leading-snug flex flex-wrap items-center gap-x-1 gap-y-0.5">
+                <span className="whitespace-nowrap">
+                  ด่วน 48ชม. <strong className="text-amber-600">{sq.due48hCount}</strong>
+                </span>
+                <span className="whitespace-nowrap">
+                  • เลยกำหนด{" "}
+                  <strong className={sq.overdueCount > 0 ? "text-rose-600" : "text-slate-600"}>
+                    {sq.overdueCount}
+                  </strong>
+                </span>
               </div>
             </div>
 
             {/* 3. Cumulative Volume & Cross-Support */}
-            <div className="bg-white rounded-xl p-2.5 border border-slate-200/80 shadow-2xs">
-              <div className="text-[10.5px] font-bold text-slate-500 flex items-center justify-between">
-                <span>สะสมทั้งหมด</span>
-                <CheckCircle2 size={11} className="text-emerald-600" />
+            <div className="bg-white rounded-xl p-2.5 border border-slate-200/80 shadow-2xs min-w-0">
+              <div className="text-[10.5px] font-bold text-slate-500 flex items-center justify-between gap-1">
+                <span className="truncate">สะสมทั้งหมด</span>
+                <CheckCircle2 size={11} className="text-emerald-600 shrink-0" />
               </div>
               <div className="text-xl font-black font-mono text-slate-900 mt-0.5">
                 {sq.totalTasksCount}{" "}
                 <span className="text-[10.5px] font-sans font-semibold text-slate-500">งาน</span>
               </div>
-              <div className="text-[10px] text-slate-500 font-medium mt-0.5">
-                เสร็จ <strong className="text-emerald-700">{sq.completedCount}</strong>
-                {sq.crossSupportCount > 0 ? ` • ช่วยข้ามทีม ${sq.crossSupportCount}` : ""}
+              <div className="text-[10px] text-slate-500 font-medium mt-0.5 leading-snug flex flex-wrap items-center gap-x-1 gap-y-0.5">
+                <span className="whitespace-nowrap">
+                  เสร็จ <strong className="text-emerald-700">{sq.completedCount}</strong>
+                </span>
+                {sq.crossSupportCount > 0 && (
+                  <span className="whitespace-nowrap">• ช่วยข้ามทีม {sq.crossSupportCount}</span>
+                )}
               </div>
             </div>
 
             {/* 4. Financial Attribution (Save Cost + PM Profit) */}
-            <div className="bg-white rounded-xl p-2.5 border border-slate-200/80 shadow-2xs">
-              <div className="text-[10.5px] font-bold text-slate-500 flex items-center justify-between">
-                <span>มูลค่าส่งมอบจริง</span>
-                <TrendingUp size={11} className="text-emerald-600" />
+            <div className="bg-white rounded-xl p-2.5 border border-slate-200/80 shadow-2xs min-w-0">
+              <div className="text-[10.5px] font-bold text-slate-500 flex items-center justify-between gap-1">
+                <span className="truncate">มูลค่าส่งมอบจริง</span>
+                <TrendingUp size={11} className="text-emerald-600 shrink-0" />
               </div>
-              <div className="text-base sm:text-lg font-black font-mono text-emerald-700 mt-0.5 truncate" title={`ส่งมอบสำเร็จ: ฿${sq.deliveredValue.toLocaleString()} | รวมในระบบ: ฿${sq.portfolioValue.toLocaleString()}`}>
+              <div className="text-sm sm:text-lg font-black font-mono text-emerald-700 mt-0.5 truncate" title={`ส่งมอบสำเร็จ: ฿${sq.deliveredValue.toLocaleString()} | รวมในระบบ: ฿${sq.portfolioValue.toLocaleString()}`}>
                 ฿{sq.deliveredValue.toLocaleString()}
               </div>
               <div className="text-[10px] text-slate-500 font-medium mt-0.5 truncate">
-                รวมในระบบ: <span className="font-mono font-bold text-slate-700">฿{sq.portfolioValue.toLocaleString()}</span>
+                รวม: <span className="font-mono font-bold text-slate-700">฿{sq.portfolioValue.toLocaleString()}</span>
               </div>
             </div>
           </div>
@@ -628,37 +645,37 @@ export default function SquadWorkloadBalancePanel({
   };
 
   return (
-    <div className="w-full bg-surface border border-surface-border rounded-2xl p-5 md:p-6 shadow-xs transition-all mb-6 space-y-4">
+    <div className="w-full bg-surface border border-surface-border rounded-2xl p-3.5 sm:p-5 md:p-6 shadow-xs mb-6 space-y-4 overflow-hidden">
       {/* Section Header & Controls */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-4 border-b border-surface-border">
-        <div className="flex items-start gap-2.5">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-3.5 border-b border-surface-border min-w-0">
+        <div className="flex items-start gap-2.5 min-w-0">
           <div className="p-2 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-200/80 shrink-0 mt-0.5">
             <Scale size={20} />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-base md:text-lg font-bold text-foreground">
+              <h3 className="text-base md:text-lg font-bold text-foreground leading-snug">
                 สมดุลปริมาณภาระงานรายทีม Alpha & Beta{" "}
                 <span className="hidden sm:inline text-sm font-normal text-muted-foreground">
                   (Squad Workload & Fair Dispatch Balance)
                 </span>
               </h3>
             </div>
-            <p className="text-xs text-muted-foreground mt-0.5">
+            <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
               เปรียบเทียบงานที่ถืออยู่ในมือ ความเร่งด่วน มูลค่า Save Cost / กำไร และความพร้อมของสมาชิกแต่ละทีม เพื่อช่วยกระจายงานใหม่อย่างโปร่งใสและยุติธรรม
             </p>
           </div>
         </div>
 
-        {/* Unit Filter + Basis Switcher */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200 text-[11px]">
+        {/* Unit Filter + Basis Switcher (Wraps cleanly inside container on every smartphone width) */}
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full xl:w-auto min-w-0">
+          <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200 text-[11px] w-full sm:w-auto min-w-0">
             {UNIT_FILTERS.map((u) => (
               <button
                 key={u.key}
                 type="button"
                 onClick={() => setSelectedUnit(u.key)}
-                className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                   selectedUnit === u.key
                     ? "bg-slate-900 text-white shadow-2xs"
                     : "text-slate-600 hover:text-slate-900"
@@ -676,11 +693,11 @@ export default function SquadWorkloadBalancePanel({
             ))}
           </div>
 
-          <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200 text-[11px]">
+          <div className="grid grid-cols-2 sm:inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-[11px] w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setBalanceBasis("active")}
-              className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer text-center whitespace-nowrap ${
                 balanceBasis === "active"
                   ? "bg-indigo-600 text-white shadow-2xs"
                   : "text-slate-600 hover:text-slate-900"
@@ -691,7 +708,7 @@ export default function SquadWorkloadBalancePanel({
             <button
               type="button"
               onClick={() => setBalanceBasis("total")}
-              className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer text-center whitespace-nowrap ${
                 balanceBasis === "total"
                   ? "bg-indigo-600 text-white shadow-2xs"
                   : "text-slate-600 hover:text-slate-900"
@@ -705,7 +722,7 @@ export default function SquadWorkloadBalancePanel({
 
       {/* Fair Dispatch Advisor & Visual Tug-of-War Balance Meter */}
       <div
-        className={`rounded-2xl p-4 border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+        className={`rounded-2xl p-3.5 sm:p-4 border flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 min-w-0 ${
           advisor.recommended === "alpha"
             ? "bg-blue-50/70 border-blue-200"
             : advisor.recommended === "beta"
@@ -713,10 +730,10 @@ export default function SquadWorkloadBalancePanel({
             : "bg-emerald-50/70 border-emerald-200"
         }`}
       >
-        <div className="space-y-1 flex-1 min-w-0">
+        <div className="space-y-1.5 flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span
-              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold text-white ${
+              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] sm:text-[11px] font-extrabold text-white whitespace-nowrap shrink-0 ${
                 advisor.recommended === "alpha"
                   ? "bg-blue-600"
                   : advisor.recommended === "beta"
@@ -724,7 +741,7 @@ export default function SquadWorkloadBalancePanel({
                   : "bg-emerald-600"
               }`}
             >
-              <Sparkles size={11} />
+              <Sparkles size={11} className="shrink-0" />
               <span>ข้อเสนอแนะการจ่ายงาน (Fair Dispatch)</span>
             </span>
             <span className="text-sm font-black text-slate-900">{advisor.headline}</span>
@@ -732,17 +749,19 @@ export default function SquadWorkloadBalancePanel({
           <p className="text-xs text-slate-700 leading-relaxed">{advisor.detail}</p>
         </div>
 
-        {/* Head-to-Head Tug-of-War Meter */}
-        <div className="w-full lg:w-[340px] shrink-0 bg-white/90 p-3 rounded-xl border border-slate-200/80 space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] font-extrabold">
-            <span className="text-blue-700">
-              🔵 Alpha: {alphaCompareVal} งาน ({alphaSharePct}%)
+        {/* Head-to-Head Tug-of-War Meter (Clean Non-Wrapping Labels on Every Phone Width) */}
+        <div className="w-full lg:w-[360px] shrink-0 bg-white/95 p-3 rounded-xl border border-slate-200/80 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
+            <span className="text-blue-700 whitespace-nowrap flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-blue-600 shrink-0" />
+              <span>Alpha: {alphaCompareVal} ({alphaSharePct}%)</span>
             </span>
-            <span className="text-[10px] font-semibold text-slate-400">
+            <span className="hidden sm:inline text-[10px] font-semibold text-slate-400 whitespace-nowrap">
               {balanceBasis === "active" ? "งานในมือ" : "งานสะสม"}
             </span>
-            <span className="text-violet-700">
-              Beta: {betaCompareVal} งาน ({betaSharePct}%) 🟣
+            <span className="text-violet-700 whitespace-nowrap flex items-center gap-1">
+              <span>Beta: {betaCompareVal} ({betaSharePct}%)</span>
+              <span className="w-2.5 h-2.5 rounded-full bg-violet-600 shrink-0" />
             </span>
           </div>
           <div className="relative h-3 w-full rounded-full bg-slate-100 overflow-hidden flex">

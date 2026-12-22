@@ -869,8 +869,8 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
           </div>
         </div>
 
-        {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6 custom-scrollbar bg-white">
+        {/* Modal Body — Compact Padding on Mobile so 3-Box Cards & Role Controls Never Squeeze */}
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6 space-y-4 sm:space-y-6 custom-scrollbar bg-white">
           
           {/* Project Title */}
           <div>

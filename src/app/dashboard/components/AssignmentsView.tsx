@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo, useDeferredValue, useRef, memo } from "react";
 import { createPortal } from "react-dom";
 import CustomSelect from "./CustomSelect";
+import PortalTooltip from "@/components/PortalTooltip";
 import { createClient } from "@/utils/supabase/client";
 import { 
   UserCircle2, CalendarDays, Tags, KanbanSquare, Flame, 
@@ -203,24 +204,788 @@ const getAssigneeColorClass = (unitStr: string, hasAssignee: boolean) => {
   }
 };
 
+const THAI_SHORT_DATE_FMT = new Intl.DateTimeFormat("th-TH", { month: "short", day: "numeric" });
+const formatShortThaiDateFast = (dateString?: string | null): string => {
+  if (!dateString) return "-";
+  const d = new Date(dateString);
+  if (isNaN(d.getTime())) return "-";
+  return THAI_SHORT_DATE_FMT.format(d);
+};
+
+// Module-level SWR RAM cache so switching between Control Center / Insights / Tasks paints in 0ms
+let _ramKanbanBriefsCache: Brief[] | null = null;
+let _ramKanbanAssigneesCache: Assignee[] | null = null;
+
+function computeTaskAgesFast(brief: Brief, nowMs: number) {
+  const created = Date.parse(brief.created_at) || nowMs;
+  const assignedTime = brief.details?.assigned_at ? Date.parse(brief.details.assigned_at) : null;
+  const inProgress = brief.in_progress_at ? Date.parse(brief.in_progress_at) : null;
+  const completed = brief.completed_at ? Date.parse(brief.completed_at) : null;
+  const ONE_DAY = 86400000;
+  const hasAssignee = Boolean(brief.assignee_id && brief.assignee_id.trim() !== "");
+
+  let unassignedDays = 0;
+  let pendingDays = 0;
+  let inProgressDays = 0;
+  let completedDays = 0;
+
+  if (!hasAssignee) {
+    const unassignedEnd = inProgress || (brief.status === "cancelled" && completed ? completed : nowMs);
+    unassignedDays = Math.max(0, Math.floor((unassignedEnd - created) / ONE_DAY));
+  } else if (assignedTime && !isNaN(assignedTime) && assignedTime >= created) {
+    unassignedDays = Math.max(0, Math.floor((assignedTime - created) / ONE_DAY));
+    const pendingEnd = inProgress || (brief.status === "cancelled" && completed ? completed : nowMs);
+    pendingDays = Math.max(0, Math.floor((pendingEnd - assignedTime) / ONE_DAY));
+  } else {
+    const pendingEnd = inProgress || (brief.status === "cancelled" && completed ? completed : nowMs);
+    pendingDays = Math.max(0, Math.floor((pendingEnd - created) / ONE_DAY));
+  }
+
+  if (inProgress && !isNaN(inProgress)) {
+    const ipEnd = completed || (brief.status === "cancelled" && completed ? completed : nowMs);
+    inProgressDays = Math.max(0, Math.floor((ipEnd - inProgress) / ONE_DAY));
+  }
+  if (completed && !isNaN(completed)) {
+    completedDays = Math.max(0, Math.floor((nowMs - completed) / ONE_DAY));
+  }
+
+  return { unassignedDays, pendingDays, inProgressDays, completedDays };
+}
+
+interface KanbanCardItemProps {
+  brief: Brief;
+  colId: string;
+  taskCode: string;
+  assignees: Assignee[];
+  isAdmin: boolean;
+  isBatchMode: boolean;
+  isBatchSelected: boolean;
+  isDraggingThis: boolean;
+  isTargetElsewhere: boolean;
+  isDropBefore: boolean;
+  isDropAfter: boolean;
+  onDragStart: (e: React.DragEvent, id: string) => void;
+  onDragEnd: () => void;
+  onCardDragOver: (e: React.DragEvent, targetBriefId: string, colId: string) => void;
+  onSelectCard: (brief: Brief) => void;
+  onToggleBatchSelect: (id: string) => void;
+  onOpenQuickAssign: (id: string) => void;
+  onOpenCompletedSurvey: (brief: Brief) => void;
+  onDuplicateTask: (e: React.MouseEvent, brief: Brief) => void;
+  onDeleteTask: (e: React.MouseEvent, id: string) => void;
+}
+
+const KanbanCardItem = memo(function KanbanCardItem({
+  brief,
+  colId,
+  taskCode,
+  assignees,
+  isAdmin,
+  isBatchMode,
+  isBatchSelected,
+  isDraggingThis,
+  isTargetElsewhere,
+  isDropBefore,
+  isDropAfter,
+  onDragStart,
+  onDragEnd,
+  onCardDragOver,
+  onSelectCard,
+  onToggleBatchSelect,
+  onOpenQuickAssign,
+  onOpenCompletedSurvey,
+  onDuplicateTask,
+  onDeleteTask,
+}: KanbanCardItemProps) {
+  if (isDraggingThis) {
+    if (isTargetElsewhere) return null;
+    return (
+      <div className="w-full min-h-[105px] rounded-xl border border-slate-200/90 dark:border-zinc-700/80 bg-slate-100/70 dark:bg-zinc-800/40 pointer-events-none" />
+    );
+  }
+
+  const nowMs = Date.now();
+  const ages = computeTaskAgesFast(brief, nowMs);
+  const briefTimeWindow = getBriefTimeWindow(brief);
+
+  let isOverdue = false;
+  let daysUntilDue: number | null = null;
+  if (brief.status !== "completed" && brief.status !== "cancelled") {
+    const dateStr = brief.details?.publish_date || brief.deadline || brief.details?.usage_date;
+    if (dateStr) {
+      const match = String(dateStr).match(/^(\d{4})-(\d{2})-(\d{2})/);
+      let dueYear: number, dueMonth: number, dueDay: number;
+      if (match) {
+        dueYear = parseInt(match[1], 10);
+        dueMonth = parseInt(match[2], 10) - 1;
+        dueDay = parseInt(match[3], 10);
+      } else {
+        const d = new Date(dateStr);
+        dueYear = d.getFullYear();
+        dueMonth = d.getMonth();
+        dueDay = d.getDate();
+      }
+      const dueDate = new Date(dueYear, dueMonth, dueDay);
+      const now = new Date(nowMs);
+      const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const diffDays = Math.round((dueDate.getTime() - todayDate.getTime()) / 86400000);
+      daysUntilDue = diffDays;
+      if (diffDays < 0) isOverdue = true;
+    }
+  }
+
+  const prio = brief.details?.priority?.toLowerCase() || brief.priority?.toLowerCase() || "";
+  const isExplicitUrgent =
+    (prio === "high" || prio === "urgent" || prio === "critical") &&
+    brief.status !== "completed" &&
+    brief.status !== "cancelled";
+  const slaLeadTime = getLeadTimeForTask(
+    brief.unit,
+    brief.details?.category || brief.details?.service_name,
+    brief.project_name
+  );
+  const isSlaUrgent = daysUntilDue !== null && daysUntilDue >= 0 && daysUntilDue < slaLeadTime;
+  const isUrgent =
+    (isExplicitUrgent || isSlaUrgent || (daysUntilDue !== null && daysUntilDue >= 0 && daysUntilDue <= 3)) &&
+    !isOverdue &&
+    brief.status !== "completed" &&
+    brief.status !== "cancelled";
+  const hasTopBadge = isOverdue || isUrgent;
+
+  return (
+    <div className="space-y-2 kanban-card-gpu">
+      {isDropBefore && (
+        <div className="w-full min-h-[105px] rounded-xl border border-slate-200/90 dark:border-zinc-700/80 bg-slate-100/70 dark:bg-zinc-800/40 pointer-events-none" />
+      )}
+
+      <div
+        draggable={!isBatchMode}
+        onDragStart={(e) => !isBatchMode && onDragStart(e, brief.id)}
+        onDragEnd={onDragEnd}
+        onDragOver={(e) => onCardDragOver(e, brief.id, colId)}
+        onClick={() => {
+          if (isBatchMode) {
+            onToggleBatchSelect(brief.id);
+          } else {
+            onSelectCard(brief);
+          }
+        }}
+        className={`bg-surface p-2.5 rounded-xl border shadow-2xs hover:shadow-md transition-[border-color,box-shadow,background-color] duration-150 group flex flex-col justify-between relative min-h-[105px] select-none ${
+          isBatchMode
+            ? isBatchSelected
+              ? "border-indigo-500 ring-2 ring-indigo-400/50 bg-indigo-50/30 cursor-pointer"
+              : "border-surface-border hover:border-indigo-300 cursor-pointer"
+            : "border-surface-border hover:border-slate-300 dark:hover:border-zinc-700 cursor-grab active:cursor-grabbing"
+        }`}
+      >
+        {isBatchMode && (
+          <input
+            type="checkbox"
+            checked={isBatchSelected}
+            onChange={() => onToggleBatchSelect(brief.id)}
+            onClick={(e) => e.stopPropagation()}
+            className="w-3.5 h-3.5 accent-indigo-600 rounded cursor-pointer absolute top-2.5 left-2.5 z-30"
+          />
+        )}
+
+        {/* Corner Status Icons (Zero root-state re-renders via PortalTooltip) */}
+        {isOverdue ? (
+          <div className="absolute top-2.5 right-2.5 z-20 text-[#E03131] dark:text-rose-500 flex items-center justify-center cursor-help">
+            <PortalTooltip
+              align="right"
+              tooltip={
+                <div className="w-[230px] flex flex-col p-2.5 bg-white/95 dark:bg-zinc-950/90 text-slate-900 dark:text-zinc-100 rounded-xl border border-rose-200 dark:border-white/30 backdrop-blur-md shadow-xl font-sans text-left">
+                  <span className="text-[8.5px] font-mono tracking-[0.2em] uppercase font-bold text-rose-600 dark:text-rose-400">
+                    STATUS • OVERDUE
+                  </span>
+                  <span className="text-[11.5px] font-bold text-slate-900 dark:text-zinc-100 mt-0.5 leading-snug">
+                    เลยกำหนดส่งตามแผนงาน {Math.abs(daysUntilDue ?? 0)} วัน
+                  </span>
+                </div>
+              }
+            >
+              <OverdueClockIcon size={19} className="text-[#E03131] dark:text-rose-500" />
+            </PortalTooltip>
+          </div>
+        ) : isUrgent ? (
+          <div className="absolute top-2.5 right-2.5 z-20 text-[#E03131] dark:text-rose-500 flex items-center justify-center cursor-help">
+            <PortalTooltip
+              align="right"
+              tooltip={
+                <div className="w-[230px] flex flex-col p-2.5 bg-white/95 dark:bg-zinc-950/90 text-slate-900 dark:text-zinc-100 rounded-xl border border-amber-200 dark:border-white/30 backdrop-blur-md shadow-xl font-sans text-left">
+                  <span className="text-[8.5px] font-mono tracking-[0.2em] uppercase font-bold text-amber-600 dark:text-amber-400">
+                    {isSlaUrgent ? "LEAD TIME CRITICAL" : "DEADLINE ALERT"}
+                  </span>
+                  <span className="text-[11.5px] font-bold text-slate-900 dark:text-zinc-100 mt-0.5 leading-snug">
+                    {isSlaUrgent
+                      ? `มาตรฐาน ${slaLeadTime} วัน • เหลือ ${daysUntilDue === 0 ? "วันนี้" : `${daysUntilDue} วัน`}`
+                      : `กำหนดส่งภายใน ${daysUntilDue === 0 ? "วันนี้" : `${daysUntilDue} วัน`}`}
+                  </span>
+                </div>
+              }
+            >
+              <Flame size={19} className="fill-[#E03131] dark:fill-rose-500 text-[#E03131] dark:text-rose-500" />
+            </PortalTooltip>
+          </div>
+        ) : null}
+
+        {/* Card Header: Task Code + SLA Warning Badge */}
+        <div className={`flex items-center gap-1.5 min-w-0 mb-1 select-none ${hasTopBadge ? "pr-6" : "pr-0"} ${isBatchMode ? "pl-5" : ""}`}>
+          <span
+            className={`font-bold text-[11px] sm:text-xs shrink-0 ${
+              brief.unit?.toLowerCase() === "creative"
+                ? "text-[#7c3aed] dark:text-[#c4b5fd]"
+                : brief.unit?.toLowerCase() === "content"
+                ? "text-[#db2777] dark:text-[#f472b6]"
+                : brief.unit?.toLowerCase() === "pr"
+                ? "text-[#1d4ed8] dark:text-[#93c5fd]"
+                : brief.unit?.toLowerCase() === "internal"
+                ? "text-slate-800 dark:text-slate-100"
+                : "text-[#047857] dark:text-[#6ee7b7]"
+            }`}
+          >
+            {taskCode}
+          </span>
+
+          {briefTimeWindow && (
+            <span
+              className="text-[9.5px] sm:text-[10px] font-medium text-slate-400 dark:text-zinc-500 tracking-tight shrink min-w-0 truncate"
+              title={briefTimeWindow.tooltip}
+            >
+              {briefTimeWindow.text}
+            </span>
+          )}
+
+          {(() => {
+            const slaWarn = getSlaPreOverdueStatus(brief);
+            if (slaWarn.level === "due_today" || slaWarn.level === "due_tomorrow" || slaWarn.level === "due_48h") {
+              const icon = slaWarn.level === "due_today" ? "⏰" : "⏳";
+              const textLabel =
+                slaWarn.level === "due_tomorrow"
+                  ? "ส่งพรุ่งนี้"
+                  : slaWarn.level === "due_today"
+                  ? "ส่งวันนี้"
+                  : "เหลือ 2 วัน";
+              return (
+                <span
+                  title={slaWarn.label}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold tracking-tight select-none shadow-xs shrink-0 ml-auto leading-none whitespace-nowrap ${
+                    slaWarn.level === "due_today"
+                      ? "bg-rose-600 text-white"
+                      : slaWarn.level === "due_tomorrow"
+                      ? "bg-orange-500 text-white"
+                      : "bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800/60"
+                  }`}
+                >
+                  <span className="text-[12px] sm:text-[13px] leading-none shrink-0 -my-0.5">{icon}</span>
+                  <span className="leading-none">{textLabel}</span>
+                </span>
+              );
+            }
+            return null;
+          })()}
+        </div>
+
+        <h4 className="font-semibold text-foreground text-xs leading-snug break-words line-clamp-2 select-none mb-1">
+          {brief.project_name}
+        </h4>
+
+        <div className="flex flex-col gap-1">
+          {/* Row 1: Team Alpha/Beta/Delta + Header Trigger and Date */}
+          <div className="flex items-center justify-between gap-1 text-xs text-slate-600 dark:text-slate-300 min-h-[22px]">
+            <div className="flex items-center flex-1 min-w-0" onClick={(e) => e.stopPropagation()}>
+              {(() => {
+                const matched = assignees.find((a) => a.id === brief.assignee_id);
+                const resolvedName =
+                  matched?.name ||
+                  getAssigneeFallbackName(brief.assignee_id) ||
+                  (brief.status === "completed"
+                    ? getHistoricalMemberName(brief.assignee_id, brief.details?.historical_owner_name)
+                    : null);
+                const taskSquad = resolveTaskSquad(brief, assignees);
+
+                if (!resolvedName && !taskSquad) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenQuickAssign(brief.id);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-blue-700 bg-slate-100/90 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 px-2 py-0.5 rounded-full transition-colors cursor-pointer truncate active:scale-95"
+                      title="คลิกเพื่อเลือกทีม Alpha, Beta หรือ Delta และกำหนด Header / Supporter / Admin"
+                    >
+                      <Users size={11} className="shrink-0" />
+                      <span className="truncate">เลือกทีมรับผิดชอบ</span>
+                    </button>
+                  );
+                }
+
+                return (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenQuickAssign(brief.id);
+                    }}
+                    className={`inline-flex items-center gap-1.5 text-left text-xs py-0.5 pr-2 pl-1 rounded-full border transition-colors cursor-pointer max-w-[175px] truncate active:scale-95 ${
+                      taskSquad === "alpha"
+                        ? "bg-blue-50/70 hover:bg-blue-100/80 border-blue-200/90 text-blue-950 dark:bg-blue-950/50 dark:border-blue-800 dark:text-blue-200"
+                        : taskSquad === "beta"
+                        ? "bg-violet-50/70 hover:bg-violet-100/80 border-violet-200/90 text-violet-950 dark:bg-violet-950/50 dark:border-violet-800 dark:text-violet-200"
+                        : "bg-amber-50/70 hover:bg-amber-100/80 border-amber-200/90 text-amber-950 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-200"
+                    }`}
+                    title="คลิกเพื่อปรับทีม Alpha / Beta / Delta, Header, Supporter และ Admin (%)"
+                  >
+                    {taskSquad && (
+                      <span
+                        className={`text-[8.5px] font-mono font-extrabold px-1.5 py-0.2 rounded-full uppercase tracking-wider text-white shrink-0 ${
+                          taskSquad === "alpha"
+                            ? "bg-blue-600"
+                            : taskSquad === "beta"
+                            ? "bg-violet-600"
+                            : "bg-amber-600"
+                        }`}
+                      >
+                        {taskSquad === "alpha" ? "ALPHA" : taskSquad === "beta" ? "BETA" : "DELTA"}
+                      </span>
+                    )}
+                    {resolvedName ? (
+                      <span className="inline-flex items-center gap-1 truncate font-bold">
+                        <Assignee3DAvatarBadge name={resolvedName} size={16} showBorder />
+                        <span className="truncate">{resolvedName}</span>
+                      </span>
+                    ) : (
+                      <span className="text-[10.5px] font-bold text-amber-700 truncate">เลือก Header...</span>
+                    )}
+                  </button>
+                );
+              })()}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0 text-[11px]">
+              {brief.status === "completed" && (
+                <span className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400 font-medium" title="Completed Date">
+                  <CheckCircle2 size={11} />
+                  {formatShortThaiDateFast(brief.completed_at)}
+                </span>
+              )}
+              {brief.status === "cancelled" && (
+                <span className="flex items-center gap-0.5 text-rose-600 dark:text-rose-400 font-medium" title="Canceled Date">
+                  <XCircle size={11} />
+                  {formatShortThaiDateFast(brief.completed_at)}
+                </span>
+              )}
+              {(() => {
+                const isUrgentOrOverdue =
+                  (isOverdue || isUrgent) && brief.status !== "completed" && brief.status !== "cancelled";
+                const rawDl = brief.details?.publish_date || brief.deadline || brief.details?.usage_date;
+                const formattedDate = rawDl ? formatShortThaiDateFast(rawDl) : "ไม่มีกำหนด";
+
+                return (
+                  <span
+                    className={`flex items-center gap-1 ${
+                      isUrgentOrOverdue
+                        ? "text-[#E03131] dark:text-rose-400 font-bold text-[13px] tracking-tight"
+                        : "text-slate-500 dark:text-slate-400 text-[11px]"
+                    }`}
+                    title={isOverdue ? "เลยกำหนดส่ง (Overdue)" : isUrgent ? "งานด่วน (Urgent)" : "กำหนดส่ง"}
+                  >
+                    <Clock
+                      size={isUrgentOrOverdue ? 13 : 11}
+                      className={
+                        isUrgentOrOverdue
+                          ? "text-[#E03131] dark:text-rose-400 shrink-0"
+                          : "text-slate-400 dark:text-slate-500 shrink-0"
+                      }
+                    />
+                    <span>{formattedDate}</span>
+                  </span>
+                );
+              })()}
+            </div>
+          </div>
+
+          {/* Row 2: Badges + Task Age in clean flex-wrap flow (Zero Overlap & Portaled Tooltips) */}
+          <div className="flex flex-wrap items-center gap-1 min-h-[22px] pt-1 border-t border-slate-100 dark:border-slate-800/60">
+            <span
+              className={`text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full uppercase shrink-0 ${
+                brief.unit?.toLowerCase() === "creative"
+                  ? "bg-[#8b5cf6]"
+                  : brief.unit?.toLowerCase() === "content"
+                  ? "bg-[#ec4899]"
+                  : brief.unit?.toLowerCase() === "pr"
+                  ? "bg-[#1877F2]"
+                  : brief.unit?.toLowerCase() === "internal"
+                  ? "bg-slate-700 dark:bg-slate-600 text-white"
+                  : "bg-[#00a884]"
+              }`}
+            >
+              {brief.unit}
+            </span>
+            {((brief as any).decision_maker || brief.details?.team) &&
+              (() => {
+                const teamVal = ((brief as any).decision_maker || brief.details?.team || "").toString().trim();
+                if (teamVal.toLowerCase() === (brief.unit || "").toLowerCase()) return null;
+                return (
+                  <span
+                    className="text-slate-600 dark:text-slate-300 text-[9px] font-bold px-1.5 py-0.5 rounded-full border border-slate-200 dark:border-surface-border bg-slate-50 dark:bg-surface-border/50 uppercase shrink-0"
+                    title={teamVal}
+                  >
+                    {teamVal}
+                  </span>
+                );
+              })()}
+
+            {brief.status !== "cancelled" &&
+              (() => {
+                const goal = computeTaskGoalBreakdown(brief);
+                const rLabel = goal.rCodes.join("/");
+                const primaryBaht = goal.rEntries[0]?.amountBaht || 0;
+                const pmMs = goal.isPM ? resolvePmProjectMilestone(brief) : null;
+                return (
+                  <>
+                    <PortalTooltip
+                      align="left"
+                      tooltip={
+                        <div className="flex flex-col p-2.5 bg-neutral-900/95 backdrop-blur-md text-white rounded-xl border border-white/20 text-left font-sans min-w-[210px] max-w-[275px] shadow-2xl space-y-1">
+                          <span className="text-[8.5px] font-mono tracking-[0.15em] text-orange-400 uppercase font-bold border-b border-white/10 pb-1">
+                            {goal.bucket === "completed" ? "KPI • TR • R (สำเร็จจริง)" : "KPI • TR • R (Pipeline)"}
+                          </span>
+                          {goal.rEntries.map((ent) => (
+                            <div key={ent.rCode} className="text-[10.5px] leading-snug">
+                              <div className="flex items-center justify-between gap-2 font-mono font-bold text-emerald-400">
+                                <span>
+                                  {ent.trCode} • {ent.rCode}
+                                </span>
+                                <span>฿{ent.amountBaht.toLocaleString()}</span>
+                              </div>
+                              <div className="text-[9.5px] text-neutral-300">{ent.rName}</div>
+                            </div>
+                          ))}
+                        </div>
+                      }
+                    >
+                      <span
+                        className={`inline-flex items-center gap-0.5 text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-full border shrink-0 cursor-help ${
+                          goal.isPM
+                            ? "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/60"
+                            : goal.rCodes.includes("R05")
+                            ? "bg-orange-50 text-orange-800 border-orange-200 dark:bg-orange-950/60 dark:text-orange-300 dark:border-orange-800/60"
+                            : "bg-blue-50/70 text-blue-800 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800/60"
+                        }`}
+                      >
+                        <span>{rLabel}</span>
+                        {primaryBaht > 0 && <span>• ฿{primaryBaht.toLocaleString()}</span>}
+                      </span>
+                    </PortalTooltip>
+                    {pmMs && (
+                      <span
+                        className="inline-flex items-center gap-0.5 text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 max-w-full truncate shrink-0"
+                        title={`สถานะโครงการ PM: ${pmMs.stageLabel} (${pmMs.progressPct}%)`}
+                      >
+                        🎯 {pmMs.progressPct}% • {pmMs.shortLabel}
+                      </span>
+                    )}
+                  </>
+                );
+              })()}
+
+            {brief.details?.news_url && (
+              <a
+                href={
+                  brief.details.news_url.startsWith("http")
+                    ? brief.details.news_url
+                    : `https://${brief.details.news_url}`
+                }
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="inline-flex items-center gap-1 text-[9px] font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200 dark:border-blue-800/60 px-1.5 py-0.5 rounded-full shrink-0 transition-colors cursor-pointer hover:underline"
+                title={`เปิดดูข่าวที่เผยแพร่แล้ว: ${brief.details.news_url}`}
+              >
+                <Globe size={10} className="shrink-0" />
+                <span>เปิดลิงก์ข่าว</span>
+                <ExternalLink size={9} className="shrink-0 opacity-70" />
+              </a>
+            )}
+
+            {brief.details?.assistants &&
+              brief.details.assistants.some((a: any) => a.assignee_id && Number(a.percentage) > 0) &&
+              (() => {
+                const activeAsts = brief.details.assistants.filter(
+                  (a: any) => a.assignee_id && Number(a.percentage) > 0
+                );
+                const totalPct = activeAsts.reduce(
+                  (sum: number, a: any) => sum + (Number(a.percentage) || 0),
+                  0
+                );
+                const firstAst = assignees.find((as: any) => as.id === activeAsts[0]?.assignee_id);
+                const rawFirstName =
+                  (firstAst as any)?.nickname ||
+                  (firstAst as any)?.nick ||
+                  (firstAst?.name ? firstAst.name.split(" ")[0] : "") ||
+                  getAssigneeFallbackName(activeAsts[0]?.assignee_id) ||
+                  getHistoricalMemberName(activeAsts[0]?.assignee_id, activeAsts[0]?.historical_name);
+                const firstAstName = rawFirstName ? rawFirstName.split(" ")[0] : "ผู้ช่วย";
+                const astLabel =
+                  activeAsts.length === 1 ? `${firstAstName} (${totalPct}%)` : `+${activeAsts.length} (${totalPct}%)`;
+
+                return (
+                  <PortalTooltip
+                    align="left"
+                    tooltip={
+                      <div className="flex flex-col whitespace-nowrap p-2.5 bg-neutral-900/95 backdrop-blur-md text-white rounded-xl border border-white/20 text-left font-sans min-w-[190px] shadow-2xl">
+                        <span className="text-[8.5px] font-mono tracking-[0.2em] text-emerald-400 uppercase font-bold border-b border-white/10 pb-1 mb-1.5">
+                          TEAM • SUPPORTERS & ADMIN
+                        </span>
+                        <div className="space-y-1 text-[10.5px]">
+                          {brief.assignee_id &&
+                            (() => {
+                              const headerM = assignees.find((as) => as.id === brief.assignee_id);
+                              const headerN =
+                                headerM?.name ||
+                                getAssigneeFallbackName(brief.assignee_id) ||
+                                getHistoricalMemberName(
+                                  brief.assignee_id,
+                                  brief.details?.historical_owner_name
+                                ) ||
+                                "Header";
+                              const headerPct = Math.max(0, 100 - totalPct);
+                              return (
+                                <div className="flex items-center justify-between gap-3 text-amber-300 font-bold border-b border-white/10 pb-1 mb-0.5">
+                                  <span>👑 {headerN} (Header)</span>
+                                  <span className="font-mono">{headerPct}%</span>
+                                </div>
+                              );
+                            })()}
+                          {activeAsts.map((a: any, i: number) => {
+                            const m = assignees.find((as) => as.id === a.assignee_id);
+                            const astName =
+                              m?.name ||
+                              getAssigneeFallbackName(a.assignee_id) ||
+                              getHistoricalMemberName(a.assignee_id, a.historical_name) ||
+                              "ผู้ช่วย";
+                            const roleIcon = a.squad_role === "admin" ? "📋" : "🤝";
+                            const roleTag = a.squad_role === "admin" ? "Admin" : "Supporter";
+                            return (
+                              <div key={i} className="flex items-center justify-between gap-3 text-neutral-200">
+                                <span>
+                                  {roleIcon} {astName}{" "}
+                                  <span className="text-[9px] text-neutral-400">({roleTag})</span>
+                                </span>
+                                <span className="font-mono text-emerald-400 font-bold">{a.percentage}%</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    }
+                  >
+                    <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60 px-1.5 py-0.5 rounded-full shrink-0 cursor-help">
+                      <Users size={9} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>{astLabel}</span>
+                    </span>
+                  </PortalTooltip>
+                );
+              })()}
+
+            {(brief.status === "completed" || brief.status === "complete") &&
+              (() => {
+                const scores = brief.details?.satisfaction_scores;
+                const satPercent =
+                  typeof scores?.averagePercent === "number"
+                    ? scores.averagePercent
+                    : typeof brief.details?.satisfaction_rate === "number" &&
+                      (brief.details.satisfaction_rate > 0 || brief.details.survey_status === "completed")
+                    ? Number(brief.details.satisfaction_rate)
+                    : typeof scores?.accuracy === "number"
+                    ? Math.round(
+                        ((scores.accuracy +
+                          (scores.timeliness || scores.accuracy) +
+                          (scores.quality || scores.accuracy) +
+                          (scores.attentiveness || scores.accuracy) +
+                          (scores.ownership || scores.accuracy)) /
+                          25) *
+                          100
+                      )
+                    : null;
+
+                const isEvaluated = satPercent !== null && brief.details?.survey_status !== "declined";
+
+                if (isEvaluated) {
+                  return (
+                    <PortalTooltip
+                      align="left"
+                      tooltip={
+                        <div className="flex flex-col p-2.5 bg-neutral-900/95 backdrop-blur-md text-white rounded-xl border border-white/20 text-left font-sans min-w-[185px] max-w-[250px] shadow-2xl">
+                          <span className="text-[8.5px] font-mono tracking-[0.2em] text-amber-400 uppercase font-bold border-b border-white/10 pb-1 mb-1">
+                            EVALUATION • RATING
+                          </span>
+                          <span className="text-[11px] font-bold text-white">
+                            ผลประเมินความพึงพอใจ: {satPercent}%
+                          </span>
+                          {brief.details?.satisfaction_scores?.comment && (
+                            <p className="text-[10px] text-neutral-300 mt-1 italic leading-relaxed border-t border-white/10 pt-1">
+                              &ldquo;{brief.details.satisfaction_scores.comment}&rdquo;
+                            </p>
+                          )}
+                        </div>
+                      }
+                    >
+                      <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/60 px-1.5 py-0.5 rounded-full shrink-0 cursor-help">
+                        <Star size={9} className="fill-amber-400 text-amber-500" />
+                        <span>{satPercent}%</span>
+                      </span>
+                    </PortalTooltip>
+                  );
+                }
+
+                if (
+                  shouldInternalTaskSkipEmail(brief) ||
+                  brief.details?.skip_survey ||
+                  brief.details?.no_evaluation_needed
+                ) {
+                  return null;
+                }
+
+                return (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenCompletedSurvey(brief);
+                    }}
+                    className="inline-flex items-center gap-0.5 text-[9px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800/60 px-1.5 py-0.5 rounded-full shrink-0 cursor-pointer shadow-2xs transition-colors active:scale-95"
+                  >
+                    <Mail size={9} className="text-blue-600 dark:text-blue-400" />
+                    <span>ประเมิน</span>
+                  </button>
+                );
+              })()}
+
+            {/* Task Age Indicators (Portaled Glass Tooltips — Right Aligned, Never Overlapped) */}
+            <div className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 font-medium tracking-tight shrink-0 ml-auto select-none">
+              <PortalTooltip
+                align="right"
+                tooltip={
+                  <div className="flex flex-col whitespace-nowrap px-2.5 py-1.5 bg-white/95 dark:bg-zinc-950/90 backdrop-blur-md text-slate-900 dark:text-white rounded-xl border border-slate-200/90 dark:border-white/30 shadow-xl text-[10px] font-mono">
+                    <span className="text-[8px] text-slate-600 dark:text-slate-300 tracking-wider font-bold">
+                      UNASSIGNED AGE
+                    </span>
+                    <span className="font-semibold">อยู่ในรอมอบหมาย: {ages.unassignedDays} วัน</span>
+                  </div>
+                }
+              >
+                <span className="flex items-center gap-0.5 cursor-help">
+                  <span className="w-2 h-2 rounded-full bg-slate-400 dark:bg-slate-500" /> {ages.unassignedDays}d
+                </span>
+              </PortalTooltip>
+
+              <PortalTooltip
+                align="right"
+                tooltip={
+                  <div className="flex flex-col whitespace-nowrap px-2.5 py-1.5 bg-white/95 dark:bg-zinc-950/90 backdrop-blur-md text-slate-900 dark:text-white rounded-xl border border-slate-200/90 dark:border-white/30 shadow-xl text-[10px] font-mono">
+                    <span className="text-[8px] text-amber-600 dark:text-amber-400 tracking-wider font-bold">
+                      TO-DO LIST AGE
+                    </span>
+                    <span className="font-semibold">อยู่ในรอทำ: {ages.pendingDays} วัน</span>
+                  </div>
+                }
+              >
+                <span className="flex items-center gap-0.5 cursor-help">
+                  <span className="w-2 h-2 rounded-full bg-[#f59e0b]" /> {ages.pendingDays}d
+                </span>
+              </PortalTooltip>
+
+              <PortalTooltip
+                align="right"
+                tooltip={
+                  <div className="flex flex-col whitespace-nowrap px-2.5 py-1.5 bg-white/95 dark:bg-zinc-950/90 backdrop-blur-md text-slate-900 dark:text-white rounded-xl border border-slate-200/90 dark:border-white/30 shadow-xl text-[10px] font-mono">
+                    <span className="text-[8px] text-blue-600 dark:text-blue-400 tracking-wider font-bold">
+                      IN-PROGRESS AGE
+                    </span>
+                    <span className="font-semibold">อยู่ในกำลังทำ: {ages.inProgressDays} วัน</span>
+                  </div>
+                }
+              >
+                <span className="flex items-center gap-0.5 cursor-help">
+                  <span className="w-2 h-2 rounded-full bg-[#3b82f6]" /> {ages.inProgressDays}d
+                </span>
+              </PortalTooltip>
+            </div>
+          </div>
+        </div>
+
+        {/* Quick Actions (Hover) - Admin Only (Top-Right so bottom pills & age dots are never covered) */}
+        {isAdmin && (
+          <div
+            className={`absolute top-1.5 ${
+              hasTopBadge ? "right-8" : "right-1.5"
+            } flex flex-row items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-100 z-20 bg-white/95 dark:bg-slate-900/95 p-0.5 rounded-md shadow-sm border border-slate-200 dark:border-slate-700`}
+          >
+            <button
+              onClick={(e) => onDuplicateTask(e, brief)}
+              className="p-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors shadow-2xs cursor-pointer"
+              title="คัดลอกงาน (Duplicate Task - เฉพาะ Admin)"
+            >
+              <Copy size={11} />
+            </button>
+            <button
+              onClick={(e) => onDeleteTask(e, brief.id)}
+              className="p-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors shadow-2xs cursor-pointer"
+              title="ย้ายงานลงถังขยะ (Delete Task - เฉพาะ Admin)"
+            >
+              <Trash2 size={11} />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {isDropAfter && (
+        <div className="w-full min-h-[105px] rounded-xl border border-slate-200/90 dark:border-zinc-700/80 bg-slate-100/70 dark:bg-zinc-800/40 pointer-events-none" />
+      )}
+    </div>
+  );
+}, (prev, next) =>
+  prev.brief === next.brief &&
+  prev.colId === next.colId &&
+  prev.taskCode === next.taskCode &&
+  prev.assignees === next.assignees &&
+  prev.isAdmin === next.isAdmin &&
+  prev.isBatchMode === next.isBatchMode &&
+  prev.isBatchSelected === next.isBatchSelected &&
+  prev.isDraggingThis === next.isDraggingThis &&
+  prev.isTargetElsewhere === next.isTargetElsewhere &&
+  prev.isDropBefore === next.isDropBefore &&
+  prev.isDropAfter === next.isDropAfter
+);
+
 export default function AssignmentsView() {
   // ทุกคนที่ login หรือเปิดหน้า task จะต้องเห็นมุมมอง All CC เสมอ เพื่อให้ตระหนักถึงภาพรวมงานของทีมก่อนที่จะเลือกยูนิตย่อย
   const [filter, setFilter] = useState<string>("All CC");
   const [selectedAssigneeIds, setSelectedAssigneeIds] = useState<string[]>([]);
   const [isAssigneeFilterOpen, setIsAssigneeFilterOpen] = useState(false);
-  const [briefs, setBriefs] = useState<Brief[]>([]);
-  const [assignees, setAssignees] = useState<Assignee[]>(() => ensureCoreOperationalAssignees([]));
+  const [briefs, setBriefs] = useState<Brief[]>(() => _ramKanbanBriefsCache || []);
+  const [assignees, setAssignees] = useState<Assignee[]>(() => _ramKanbanAssigneesCache || ensureCoreOperationalAssignees([]));
   const [okrs, setOkrs] = useState<OKR[]>([]);
   const [selectedBrief, setSelectedBrief] = useState<Brief | null>(null);
   const [quickAssignBriefId, setQuickAssignBriefId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [quickFilter, setQuickFilter] = useState<"all" | "my_tasks" | "unassigned" | "overdue" | "due_48h">("all");
   
-  // Drag and Drop state
+  // Drag and Drop state + ref guard to suppress redundant dragOver state updates
   const [draggedBriefId, setDraggedBriefId] = useState<string | null>(null);
+  const draggedBriefIdRef = useRef<string | null>(null);
   const [dragOverColId, setDragOverColId] = useState<string | null>(null);
   const [dragOverBriefId, setDragOverBriefId] = useState<string | null>(null);
   const [dropPosition, setDropPosition] = useState<"before" | "after" | null>(null);
+  const lastDragStateRef = useRef<{ colId: string | null; briefId: string | null; pos: "before" | "after" | null }>({
+    colId: null,
+    briefId: null,
+    pos: null,
+  });
 
   // Undo / Redo & Trash state
   const [canUndo, setCanUndo] = useState(false);
@@ -392,9 +1157,10 @@ export default function AssignmentsView() {
     }
   }, []);
 
-  // Sync tasks when updated remotely (e.g. from Team Action Plan & Annual Roadmap)
+  // Sync tasks when updated remotely (skip self-dispatched events to prevent double re-renders)
   useEffect(() => {
     const handleRemoteBriefUpdate = (e: any) => {
+      if (e.detail?.source === "assignments_view") return;
       const { id, updates } = e.detail || {};
       if (!id || !updates) return;
       setBriefs(prev => prev.map(b => b.id === id ? { 
@@ -563,27 +1329,40 @@ export default function AssignmentsView() {
     }
   }, [briefs]);
 
-  const fetchData = async () => {
-    const { data: briefsData } = await supabase
-      .from('briefs')
-      .select('*')
-      .neq('status', 'purged')
-      .order('created_at', { ascending: true }); // Ascending for sequence ID calculation
+  // Keep module-level SWR RAM cache warm whenever briefs or assignees update
+  useEffect(() => {
+    if (briefs.length > 0) _ramKanbanBriefsCache = briefs;
+  }, [briefs]);
+  useEffect(() => {
+    if (assignees.length > 0) _ramKanbanAssigneesCache = assignees;
+  }, [assignees]);
 
+  const fetchData = async () => {
+    const [briefsRes, assigneesRes, okrRes] = await Promise.all([
+      supabase
+        .from('briefs')
+        .select('*')
+        .neq('status', 'purged')
+        .order('created_at', { ascending: true }),
+      supabase.from('assignees').select('id, name, email, unit').eq('is_active', true),
+      supabase.from('okr_settings').select('id, type, description').eq('is_active', true).not('description', 'like', 'CONFIG_%'),
+    ]);
+
+    const briefsData = briefsRes.data;
     if (briefsData) {
       const filtered = briefsData.filter(b => b.status !== 'purged' && !b.details?.is_permanently_deleted);
+      _ramKanbanBriefsCache = filtered;
       setBriefs(filtered);
     }
 
-    const { data: assigneesData } = await supabase.from('assignees').select('id, name, email, unit').eq('is_active', true);
-    const operationalOnly = ensureCoreOperationalAssignees(assigneesData || []);
+    const operationalOnly = ensureCoreOperationalAssignees(assigneesRes.data || []);
+    _ramKanbanAssigneesCache = operationalOnly;
     setAssignees(operationalOnly);
     if (briefsData) {
       updateGlobalBriefsStatsCache(briefsData, operationalOnly);
     }
 
-    const { data: okrData } = await supabase.from('okr_settings').select('id, type, description').eq('is_active', true).not('description', 'like', 'CONFIG_%');
-    if (okrData) setOkrs(okrData);
+    if (okrRes.data) setOkrs(okrRes.data);
 
     // Run non-destructive background integrity guard & RSP / IDC -> UNASSIGNED auto-reconciliation
     Promise.all([
@@ -610,11 +1389,16 @@ export default function AssignmentsView() {
   const isNamedJobOrAdmin = currentActor.email.toLowerCase().includes("adchanapong") || currentActor.name.includes("จ๊อบ");
   const isAdmin = effectiveRole === "admin" || (isNamedJobOrAdmin && effectiveRole !== "assignee" && effectiveRole !== "viewer");
 
-  const toggleBatchSelectBrief = (briefId: string) => {
+  const toggleBatchSelectBrief = useCallback((briefId: string) => {
     setSelectedBatchIds((prev) =>
       prev.includes(briefId) ? prev.filter((id) => id !== briefId) : [...prev, briefId]
     );
-  };
+  }, []);
+
+  const selectedBatchSet = useMemo(() => new Set(selectedBatchIds), [selectedBatchIds]);
+  const handleSelectCardStable = useCallback((b: Brief) => setSelectedBrief(b), []);
+  const handleOpenQuickAssignStable = useCallback((id: string) => setQuickAssignBriefId(id), []);
+  const handleOpenCompletedSurveyStable = useCallback((b: Brief) => setPendingCompletedBrief(b), []);
 
   const handleExecuteBatchUpdate = async () => {
     if (!isAdmin) {
@@ -731,76 +1515,87 @@ export default function AssignmentsView() {
       }
     }
 
+    // Instant 0ms Optimistic UI commit — never block clicks or drags on network RTT
     setBriefs(prev => prev.map(b => b.id === id ? { ...b, ...updates } : b));
     if (selectedBrief && selectedBrief.id === id) {
       setSelectedBrief(prev => prev ? { ...prev, ...updates } : null);
     }
 
-    await supabase.from('briefs').update(updates).eq('id', id);
-
-    // Sync action plan cache in localStorage immediately
     if (typeof window !== "undefined") {
-      try {
-        const savedPlans = localStorage.getItem("cc_team_action_plan_v2_fy70");
-        if (savedPlans) {
-          const parsed = JSON.parse(savedPlans);
-          if (Array.isArray(parsed)) {
-            let planChanged = false;
-            const updatedPlans = parsed.map((p: any) => {
-              if (p.briefId === id || p.id === `cc-pm-${id}` || p.id === id) {
-                planChanged = true;
-                return {
-                  ...p,
-                  endDate: updates.deadline ? String(updates.deadline).split("T")[0].split(" ")[0] : p.endDate,
-                  status: updates.status || p.status,
-                  title: updates.project_name || p.title,
-                };
-              }
-              return p;
-            });
-            if (planChanged) {
-              localStorage.setItem("cc_team_action_plan_v2_fy70", JSON.stringify(updatedPlans));
-              localStorage.setItem("cc_team_action_plan_v1", JSON.stringify(updatedPlans));
-            }
-          }
-        }
-      } catch {}
-
-      // Broadcast brief update to entire dashboard & Action Plan / Roadmap
-      window.dispatchEvent(new CustomEvent("cc_briefs_updated", { detail: { id, updates } }));
+      window.dispatchEvent(new CustomEvent("cc_briefs_updated", { detail: { id, updates, source: "assignments_view" } }));
       window.dispatchEvent(new CustomEvent("cc_tasks_updated"));
     }
 
-    // Audit Log for Activity Trail (ISO 9001:2015)
-    try {
-      const actor = getCurrentActor();
-      const taskCode = brief?.details?.task_code || getTaskCode(brief?.unit || 'internal', id);
-      let action: any = "TASK_EDIT";
-      if (updates.status && updates.status !== brief?.status) {
-        action = "STATUS_CHANGE";
-      } else if (updates.assignee_id && updates.assignee_id !== brief?.assignee_id) {
-        action = "ASSIGNEE_CHANGE";
-      } else if (updates.deadline && updates.deadline !== brief?.deadline) {
-        action = "DEADLINE_CHANGE";
+    // Persist to Supabase & localStorage action-plan cache asynchronously in background
+    void (async () => {
+      try {
+        const { error } = await supabase.from('briefs').update(updates).eq('id', id);
+        if (error) {
+          console.error("Failed to save brief update to Supabase:", error);
+        }
+      } catch (err) {
+        console.error("Network error saving brief update:", err);
       }
-      logActivity({
-        action,
-        task_id: id,
-        task_code: taskCode,
-        project_name: brief?.project_name,
-        actor_name: actor.name,
-        actor_email: actor.email,
-        actor_role: actor.role,
-        details: {
-          updates,
-          previous: {
-            status: brief?.status,
-            assignee_id: brief?.assignee_id,
-            deadline: brief?.deadline,
+
+      if (typeof window !== "undefined" && (updates.deadline || updates.status || updates.project_name)) {
+        try {
+          const savedPlans = localStorage.getItem("cc_team_action_plan_v2_fy70");
+          if (savedPlans) {
+            const parsed = JSON.parse(savedPlans);
+            if (Array.isArray(parsed)) {
+              let planChanged = false;
+              const updatedPlans = parsed.map((p: any) => {
+                if (p.briefId === id || p.id === `cc-pm-${id}` || p.id === id) {
+                  planChanged = true;
+                  return {
+                    ...p,
+                    endDate: updates.deadline ? String(updates.deadline).split("T")[0].split(" ")[0] : p.endDate,
+                    status: updates.status || p.status,
+                    title: updates.project_name || p.title,
+                  };
+                }
+                return p;
+              });
+              if (planChanged) {
+                localStorage.setItem("cc_team_action_plan_v2_fy70", JSON.stringify(updatedPlans));
+                localStorage.setItem("cc_team_action_plan_v1", JSON.stringify(updatedPlans));
+              }
+            }
+          }
+        } catch {}
+      }
+
+      // Audit Log for Activity Trail (ISO 9001:2015)
+      try {
+        const actor = getCurrentActor();
+        const taskCode = brief?.details?.task_code || getTaskCode(brief?.unit || 'internal', id);
+        let action: any = "TASK_EDIT";
+        if (updates.status && updates.status !== brief?.status) {
+          action = "STATUS_CHANGE";
+        } else if (updates.assignee_id && updates.assignee_id !== brief?.assignee_id) {
+          action = "ASSIGNEE_CHANGE";
+        } else if (updates.deadline && updates.deadline !== brief?.deadline) {
+          action = "DEADLINE_CHANGE";
+        }
+        logActivity({
+          action,
+          task_id: id,
+          task_code: taskCode,
+          project_name: brief?.project_name,
+          actor_name: actor.name,
+          actor_email: actor.email,
+          actor_role: actor.role,
+          details: {
+            updates,
+            previous: {
+              status: brief?.status,
+              assignee_id: brief?.assignee_id,
+              deadline: brief?.deadline,
+            },
           },
-        },
-      });
-    } catch {}
+        });
+      } catch {}
+    })();
   };
 
   const updateField = async (
@@ -1216,63 +2011,71 @@ export default function AssignmentsView() {
     );
   };
 
-  const formatDate = (dateString: string) => {
+  const formatDate = useCallback((dateString: string) => {
     if (!dateString) return "No deadline";
-    const date = new Date(dateString);
-    return date.toLocaleDateString('th-TH', { month: 'short', day: 'numeric' });
-  };
+    return formatShortThaiDateFast(dateString);
+  }, []);
 
-  // --- DRAG AND DROP HANDLERS ---
-  const handleDragStart = (e: React.DragEvent, id: string) => {
+  // --- DRAG AND DROP HANDLERS (60-120fps Zero-Thrash Ref-Gated) ---
+  const handleDragStart = useCallback((e: React.DragEvent, id: string) => {
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("text/plain", id);
+    draggedBriefIdRef.current = id;
     requestAnimationFrame(() => {
       setDraggedBriefId(id);
     });
-  };
+  }, []);
 
-  const handleDragEnd = () => {
+  const handleDragEnd = useCallback(() => {
+    draggedBriefIdRef.current = null;
+    lastDragStateRef.current = { colId: null, briefId: null, pos: null };
     setDraggedBriefId(null);
     setDragOverColId(null);
     setDragOverBriefId(null);
     setDropPosition(null);
-  };
+  }, []);
 
-  const handleColumnDragOver = (e: React.DragEvent, colId: string) => {
+  const handleColumnDragOver = useCallback((e: React.DragEvent, colId: string) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
-    if (dragOverColId !== colId) {
+    if (lastDragStateRef.current.colId !== colId) {
+      lastDragStateRef.current.colId = colId;
       setDragOverColId(colId);
     }
-  };
+  }, []);
 
-  const handleColumnDragLeave = (e: React.DragEvent, colId: string) => {
+  const handleColumnDragLeave = useCallback((e: React.DragEvent, colId: string) => {
     const related = e.relatedTarget as HTMLElement | null;
     if (!related || !e.currentTarget.contains(related)) {
-      if (dragOverColId === colId) {
+      if (lastDragStateRef.current.colId === colId) {
+        lastDragStateRef.current = { colId: null, briefId: null, pos: null };
         setDragOverColId(null);
         setDragOverBriefId(null);
         setDropPosition(null);
       }
     }
-  };
+  }, []);
 
-  const handleCardDragOver = (e: React.DragEvent, targetBriefId: string, colId: string) => {
+  const handleCardDragOver = useCallback((e: React.DragEvent, targetBriefId: string, colId: string) => {
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = "move";
-    if (draggedBriefId === targetBriefId) return;
+    if (draggedBriefIdRef.current === targetBriefId) return;
 
     const rect = e.currentTarget.getBoundingClientRect();
     const midY = rect.top + rect.height / 2;
-    const pos = e.clientY < midY ? "before" : "after";
+    const pos: "before" | "after" = e.clientY < midY ? "before" : "after";
 
-    if (dragOverColId !== colId) setDragOverColId(colId);
-    if (dragOverBriefId !== targetBriefId || dropPosition !== pos) {
-      setDragOverBriefId(targetBriefId);
-      setDropPosition(pos);
+    const last = lastDragStateRef.current;
+    if (last.colId === colId && last.briefId === targetBriefId && last.pos === pos) {
+      return;
     }
-  };
+
+    lastDragStateRef.current = { colId, briefId: targetBriefId, pos };
+    setDragOverColId((prev) => (prev === colId ? prev : colId));
+    setDragOverBriefId((prev) => (prev === targetBriefId ? prev : targetBriefId));
+    setDropPosition((prev) => (prev === pos ? prev : pos));
+  }, []);
 
   const handleDrop = async (
     e: React.DragEvent,
@@ -1283,7 +2086,9 @@ export default function AssignmentsView() {
     e.preventDefault();
     e.stopPropagation();
 
-    const activeDraggedId = draggedBriefId;
+    const activeDraggedId = draggedBriefId || draggedBriefIdRef.current;
+    draggedBriefIdRef.current = null;
+    lastDragStateRef.current = { colId: null, briefId: null, pos: null };
     setDraggedBriefId(null);
     setDragOverColId(null);
     setDragOverBriefId(null);
@@ -1420,7 +2225,7 @@ export default function AssignmentsView() {
       }
     });
 
-    await updateFieldInternal(activeDraggedId, updates);
+    void updateFieldInternal(activeDraggedId, updates);
 
     // Provide user feedback for tasks that skip email or move to pending
     if (newStatus === 'in_progress' && currentStatus !== 'in_progress') {
@@ -1431,21 +2236,17 @@ export default function AssignmentsView() {
       showToast(`⏳ ย้าย "${brief.project_name}" ไป TO-DO LIST (รอทำ)`, "info");
     }
 
-    // Save siblings rank updates to Supabase in background
-    try {
-      const supabase = createClient();
-      for (const b of updatedColBriefs) {
-        if (b.id !== activeDraggedId) {
-          const rank = rankMap.get(b.id)!;
-          if (b.details?.kanban_order !== rank) {
-            const siblingDetails = { ...(b.details || {}), kanban_order: rank };
-            supabase.from('briefs').update({ details: siblingDetails }).eq('id', b.id);
-          }
-        }
-      }
-    } catch (err) {
+    // Save siblings rank updates to Supabase asynchronously in parallel without blocking main thread
+    void Promise.all(
+      updatedColBriefs
+        .filter((b) => b.id !== activeDraggedId && b.details?.kanban_order !== rankMap.get(b.id))
+        .map((b) => {
+          const siblingDetails = { ...(b.details || {}), kanban_order: rankMap.get(b.id)! };
+          return supabase.from('briefs').update({ details: siblingDetails }).eq('id', b.id);
+        })
+    ).catch((err) => {
       console.error("Failed to persist sibling ranks:", err);
-    }
+    });
   };
 
   // --- SOFT DELETE TO TRASH (WITH CONFIRMATION & 50-STEP UNDO) ---
@@ -1652,13 +2453,28 @@ export default function AssignmentsView() {
     }
   };
 
-  const getTaskCode = (unit: string, id: string) => {
-    const b = briefs.find(item => item.id === id);
-    if (b?.details?.task_code) {
-      return b.details.task_code;
+  // O(1) Memoized Task Code Map — eliminates O(N^2 log N) linear scan + sort on every render frame!
+  const taskCodeMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (let i = 0; i < briefs.length; i++) {
+      const b = briefs[i];
+      if (b.details?.task_code) {
+        map.set(b.id, b.details.task_code);
+      } else {
+        map.set(b.id, resolveTaskCode(b, briefs));
+      }
     }
-    return resolveTaskCode(b || { unit, id }, briefs);
-  };
+    return map;
+  }, [briefs]);
+
+  const getTaskCode = useCallback(
+    (unit: string, id: string) => {
+      const hit = taskCodeMap.get(id);
+      if (hit) return hit;
+      return resolveTaskCode({ unit, id }, briefs);
+    },
+    [taskCodeMap, briefs]
+  );
 
   const getTaskAges = (brief: Brief) => {
     const now = new Date().getTime();
@@ -1714,14 +2530,20 @@ export default function AssignmentsView() {
     return { unassignedDays, pendingDays, inProgressDays, completedDays };
   };
 
-  // Trashed briefs (exclude purged/permanently deleted)
-  const trashedBriefs = briefs.filter(b => b.details?.is_deleted && !b.details?.is_permanently_deleted && b.status !== 'purged');
+  // Trashed briefs (memoized)
+  const trashedBriefs = useMemo(
+    () => briefs.filter(b => b.details?.is_deleted && !b.details?.is_permanently_deleted && b.status !== 'purged'),
+    [briefs]
+  );
 
-  // Active briefs (Filter out trashed & purged briefs)
-  const activeBriefs = briefs.filter(b => !b.details?.is_deleted && !b.details?.is_permanently_deleted && b.status !== 'purged');
+  // Active briefs (memoized)
+  const activeBriefs = useMemo(
+    () => briefs.filter(b => !b.details?.is_deleted && !b.details?.is_permanently_deleted && b.status !== 'purged'),
+    [briefs]
+  );
 
   // Helper to accurately match task to unit tab (PR+Internal include RSP tasks; Creative+Internal include IDC tasks)
-  const isBriefInUnitTab = (b: Brief, tab: string) => {
+  const isBriefInUnitTab = useCallback((b: Brief, tab: string) => {
     if (tab === "All CC") return true;
     const targetUnit = tab.toLowerCase();
     const briefUnit = (b.unit || "").toLowerCase();
@@ -1737,99 +2559,135 @@ export default function AssignmentsView() {
     if (targetUnit === "pr") return briefUnit === "pr" || isRspTask;
     if (targetUnit === "creative") return briefUnit === "creative" || isIdcTask;
     return briefUnit === targetUnit;
-  };
+  }, []);
 
-  // Sort active briefs descending for display so newest is on top
-  const displayBriefs = activeBriefs
-    .filter(b => {
-      // 1. Strict filter by Unit Tab (All CC, Creative, Content, PR, Internal)
-      if (!isBriefInUnitTab(b, filter)) {
-        return false;
-      }
+  // Memoized filter + O(N) timestamp pre-parse sort (never re-runs during dragOver or tooltip hover!)
+  const displayBriefs = useMemo(() => {
+    const startOfToday = new Date().setHours(0, 0, 0, 0);
+    const currentName = (typeof window !== "undefined" ? localStorage.getItem("cc_user_name") : "") || "";
+    const currentEmail = (typeof window !== "undefined" ? localStorage.getItem("cc_user_email") : "") || "";
+    const myAssignee =
+      quickFilter === "my_tasks"
+        ? assignees.find(
+            (a) =>
+              (currentName && a.name.toLowerCase().includes(currentName.toLowerCase())) ||
+              (currentEmail && a.email && a.email.toLowerCase() === currentEmail.toLowerCase())
+          )
+        : null;
+    const q = deferredSearchQuery.trim().toLowerCase();
 
-      // 2. Filter by Team Squad (squad:alpha / squad:beta / squad:delta) or Assignee (supports multi-select comparison and unassigned)
+    const filtered = activeBriefs.filter((b) => {
+      if (!isBriefInUnitTab(b, filter)) return false;
+
       if (selectedAssigneeIds.length > 0) {
         const bSquad = resolveTaskSquad(b, assignees);
         const matchesSquadAlpha = selectedAssigneeIds.includes('squad:alpha') && bSquad === 'alpha';
         const matchesSquadBeta = selectedAssigneeIds.includes('squad:beta') && bSquad === 'beta';
         const matchesSquadDelta = selectedAssigneeIds.includes('squad:delta') && bSquad === 'central';
         const matchesPrimary = b.assignee_id && selectedAssigneeIds.includes(b.assignee_id);
-        const matchesAssistant = b.details?.assistants && Array.isArray(b.details.assistants) &&
-          b.details.assistants.some((ast: any) => selectedAssigneeIds.includes(ast.assignee_id) && Number(ast.percentage) > 0);
+        const matchesAssistant =
+          b.details?.assistants &&
+          Array.isArray(b.details.assistants) &&
+          b.details.assistants.some(
+            (ast: any) => selectedAssigneeIds.includes(ast.assignee_id) && Number(ast.percentage) > 0
+          );
         const matchesUnassigned = selectedAssigneeIds.includes('unassigned') && !b.assignee_id;
-        if (!matchesSquadAlpha && !matchesSquadBeta && !matchesSquadDelta && !matchesPrimary && !matchesAssistant && !matchesUnassigned) return false;
+        if (
+          !matchesSquadAlpha &&
+          !matchesSquadBeta &&
+          !matchesSquadDelta &&
+          !matchesPrimary &&
+          !matchesAssistant &&
+          !matchesUnassigned
+        ) {
+          return false;
+        }
       }
 
-      // 3. Quick Filter (my_tasks, unassigned, overdue, due_48h)
       if (quickFilter === "unassigned") {
         if (b.assignee_id || b.status !== "pending") return false;
       } else if (quickFilter === "overdue") {
         const isNotDone = b.status === "pending" || b.status === "in_progress";
         const deadline = b.details?.publish_date || b.deadline || b.details?.target_deadline;
-        const isOverdue = isNotDone && deadline && new Date(deadline).getTime() < new Date().setHours(0, 0, 0, 0);
+        const isOverdue = isNotDone && deadline && new Date(deadline).getTime() < startOfToday;
         if (!isOverdue) return false;
       } else if (quickFilter === "due_48h") {
         const sla = getSlaPreOverdueStatus(b);
         if (sla.level !== "due_today" && sla.level !== "due_tomorrow" && sla.level !== "due_48h") return false;
-      } else if (quickFilter === "my_tasks") {
-        const currentName = (typeof window !== "undefined" ? localStorage.getItem("cc_user_name") : "") || "";
-        const currentEmail = (typeof window !== "undefined" ? localStorage.getItem("cc_user_email") : "") || "";
-        const myAssignee = assignees.find(a => 
-          (currentName && a.name.toLowerCase().includes(currentName.toLowerCase())) ||
-          (currentEmail && a.email && a.email.toLowerCase() === currentEmail.toLowerCase())
-        );
-        if (myAssignee) {
-          const isMine = b.assignee_id === myAssignee.id;
-          const isMyAssist = b.details?.assistants && Array.isArray(b.details.assistants) &&
-            b.details.assistants.some((ast: any) => ast.assignee_id === myAssignee.id && Number(ast.percentage) > 0);
-          if (!isMine && !isMyAssist) return false;
-        }
+      } else if (quickFilter === "my_tasks" && myAssignee) {
+        const isMine = b.assignee_id === myAssignee.id;
+        const isMyAssist =
+          b.details?.assistants &&
+          Array.isArray(b.details.assistants) &&
+          b.details.assistants.some(
+            (ast: any) => ast.assignee_id === myAssignee.id && Number(ast.percentage) > 0
+          );
+        if (!isMine && !isMyAssist) return false;
       }
 
-      if (!searchQuery) return true;
-      const q = searchQuery.toLowerCase();
-      const code = getTaskCode(b.unit, b.id).toLowerCase();
+      if (!q) return true;
+      const code = (taskCodeMap.get(b.id) || "").toLowerCase();
+      if (
+        code.includes(q) ||
+        b.project_name.toLowerCase().includes(q) ||
+        b.details?.description?.toLowerCase().includes(q) ||
+        b.details?.notes?.toLowerCase().includes(q)
+      ) {
+        return true;
+      }
       const goalInfo = computeTaskGoalBreakdown(b);
-      const matchesGoal = goalInfo.okrLinks.some((k) => k.toLowerCase().includes(q));
-      return code.includes(q) || 
-             b.project_name.toLowerCase().includes(q) || 
-             b.details?.description?.toLowerCase().includes(q) ||
-             b.details?.notes?.toLowerCase().includes(q) ||
-             matchesGoal;
-    })
-    .sort((a, b) => {
+      return goalInfo.okrLinks.some((k) => k.toLowerCase().includes(q));
+    });
+
+    // Pre-parse timestamps once in O(N) instead of O(N log N) inside comparator
+    const timeCache = new Map<string, number>();
+    for (let i = 0; i < filtered.length; i++) {
+      const item = filtered[i];
+      const ts =
+        item.status === "completed" && item.completed_at
+          ? Date.parse(item.completed_at)
+          : Date.parse(item.created_at);
+      timeCache.set(item.id, isNaN(ts) ? 0 : ts);
+    }
+
+    return filtered.sort((a, b) => {
       const orderA = a.details?.kanban_order;
       const orderB = b.details?.kanban_order;
-      // Newly created or newly transitioned cards (without kanban_order) MUST ALWAYS appear on TOP above older dragged cards!
       if (typeof orderA !== "number" && typeof orderB === "number") return -1;
       if (typeof orderA === "number" && typeof orderB !== "number") return 1;
       if (typeof orderA === "number" && typeof orderB === "number" && orderA !== orderB) {
         return orderA - orderB;
       }
-      // Within unranked (or equal-ranked) cards: sort newest first (completed tasks by completed_at, others by created_at)
-      const timeA =
-        a.status === "completed" && a.completed_at
-          ? new Date(a.completed_at).getTime()
-          : new Date(a.created_at).getTime();
-      const timeB =
-        b.status === "completed" && b.completed_at
-          ? new Date(b.completed_at).getTime()
-          : new Date(b.created_at).getTime();
-      return timeB - timeA;
+      return (timeCache.get(b.id) || 0) - (timeCache.get(a.id) || 0);
     });
+  }, [activeBriefs, isBriefInUnitTab, filter, selectedAssigneeIds, assignees, quickFilter, deferredSearchQuery, taskCodeMap]);
 
-  // Categorize tasks cleanly into 5 distinct columns: UNASSIGNED, TO-DO LIST (Pending), IN PROGRESS, COMPLETED, CANCELLED
-  const getColumnBriefs = (colId: string) => {
-    return displayBriefs.filter((b) => {
-      if (colId === "unassigned") {
-        return (!b.assignee_id || b.assignee_id === '') && b.status === 'pending';
+  // Single-pass memoized column dictionary (replaces 10 separate .filter() scans per render)
+  const columnsByStatus = useMemo(() => {
+    const grouped: Record<string, Brief[]> = {
+      unassigned: [],
+      pending: [],
+      in_progress: [],
+      completed: [],
+      cancelled: [],
+    };
+    for (let i = 0; i < displayBriefs.length; i++) {
+      const b = displayBriefs[i];
+      if ((!b.assignee_id || b.assignee_id === "") && b.status === "pending") {
+        grouped.unassigned.push(b);
+      } else if (b.assignee_id && b.status === "pending") {
+        grouped.pending.push(b);
+      } else if (grouped[b.status]) {
+        grouped[b.status].push(b);
       }
-      if (colId === "pending") {
-        return Boolean(b.assignee_id && b.assignee_id !== '') && b.status === 'pending';
-      }
-      return b.status === colId;
-    });
-  };
+    }
+    return grouped;
+  }, [displayBriefs]);
+
+  const getColumnBriefs = useCallback(
+    (colId: string) => columnsByStatus[colId] || [],
+    [columnsByStatus]
+  );
 
   return (
     <div className="w-full flex flex-col h-[calc(100dvh-70px)] md:h-[calc(100vh-80px)] min-h-[640px] md:min-h-[760px] mb-2 bg-surface rounded-2xl border border-surface-border shadow-xs overflow-hidden p-2 sm:p-3 md:p-3.5 animate-in fade-in duration-200">
@@ -1973,10 +2831,10 @@ export default function AssignmentsView() {
             {isAssigneeFilterOpen && (
               <>
                 <div 
-                  className="fixed inset-0 z-40" 
+                  className="fixed inset-0 z-[9000]" 
                   onClick={() => setIsAssigneeFilterOpen(false)} 
                 />
-                <div className="absolute right-0 top-full mt-1.5 w-64 sm:w-72 bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-2.5 z-50 text-xs animate-in fade-in zoom-in-95 duration-150 text-foreground">
+                <div className="absolute right-0 top-full mt-1.5 w-64 sm:w-72 bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-2.5 z-[9010] text-xs animate-in fade-in zoom-in-95 duration-150 text-foreground">
                   <div className="flex items-center justify-between pb-2 mb-2 border-b border-zinc-100 dark:border-zinc-800">
                     <span className="font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
                       <Users size={13} className="text-[#f97316]" />
@@ -2330,10 +3188,10 @@ export default function AssignmentsView() {
             {isNotifHistoryOpen && (
               <>
                 <div 
-                  className="fixed inset-0 z-40" 
+                  className="fixed inset-0 z-[9000]" 
                   onClick={() => setIsNotifHistoryOpen(false)} 
                 />
-                <div className="absolute right-0 top-full mt-1.5 w-80 sm:w-96 bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-3 z-50 text-xs animate-in fade-in zoom-in-95 duration-150 text-foreground">
+                <div className="absolute right-0 top-full mt-1.5 w-80 sm:w-96 bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-3 z-[9010] text-xs animate-in fade-in zoom-in-95 duration-150 text-foreground">
                   <div className="flex items-center justify-between pb-2 mb-2 border-b border-zinc-100 dark:border-zinc-800">
                     <div className="flex items-center gap-1.5 font-bold text-zinc-900 dark:text-white">
                       <BellRing size={14} className="text-[#f97316]" />
@@ -2606,560 +3464,34 @@ export default function AssignmentsView() {
                   <div className="w-full min-h-[105px] rounded-xl border border-slate-200/90 dark:border-zinc-700/80 bg-slate-100/70 dark:bg-zinc-800/40 transition-all duration-150 pointer-events-none" />
                 )}
 
-                {columnBriefs.map(brief => {
-                const ages = getTaskAges(brief);
-                const briefTimeWindow = getBriefTimeWindow(brief);
-                
-                let isOverdue = false;
-                let daysUntilDue: number | null = null;
-                if (brief.status !== 'completed' && brief.status !== 'cancelled') {
-                  const dateStr = brief.details?.publish_date || brief.deadline || brief.details?.usage_date;
-                  if (dateStr) {
-                    const match = String(dateStr).match(/^(\d{4})-(\d{2})-(\d{2})/);
-                    let dueYear: number, dueMonth: number, dueDay: number;
-                    if (match) {
-                      dueYear = parseInt(match[1], 10);
-                      dueMonth = parseInt(match[2], 10) - 1;
-                      dueDay = parseInt(match[3], 10);
-                    } else {
-                      const d = new Date(dateStr);
-                      dueYear = d.getFullYear();
-                      dueMonth = d.getMonth();
-                      dueDay = d.getDate();
-                    }
-                    const dueDate = new Date(dueYear, dueMonth, dueDay);
-                    const now = new Date();
-                    const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-                    const msPerDay = 1000 * 60 * 60 * 24;
-                    const diffDays = Math.round((dueDate.getTime() - todayDate.getTime()) / msPerDay);
-                    daysUntilDue = diffDays;
-                    if (diffDays < 0) {
-                      isOverdue = true;
-                    }
-                  }
-                }
-                
-                const prio = brief.details?.priority?.toLowerCase() || brief.priority?.toLowerCase() || '';
-                const isExplicitUrgent = (prio === 'high' || prio === 'urgent' || prio === 'critical') && brief.status !== 'completed' && brief.status !== 'cancelled';
-                const slaLeadTime = getLeadTimeForTask(brief.unit, brief.details?.category || brief.details?.service_name, brief.project_name);
-                const isSlaUrgent = daysUntilDue !== null && daysUntilDue >= 0 && daysUntilDue < slaLeadTime;
-                // ไอคอนงานด่วนจะขึ้นเมื่อ: กำหนดสถานะด่วนพิเศษ, เข้าข่ายสั่งกระชั้นชิดกว่าระยะเวลามาตรฐาน, หรือเหลือน้อยกว่า 3 วัน
-                const isUrgent = (isExplicitUrgent || isSlaUrgent || (daysUntilDue !== null && daysUntilDue >= 0 && daysUntilDue <= 3)) && !isOverdue && brief.status !== 'completed' && brief.status !== 'cancelled';
-                const hasTopBadge = isOverdue || isUrgent;
-
-                const isDraggingThis = draggedBriefId === brief.id;
-                const isTargetElsewhere = Boolean(dragOverColId && (dragOverColId !== col.id || (dragOverBriefId && dragOverBriefId !== brief.id)));
-
-                if (isDraggingThis) {
-                  if (isTargetElsewhere) {
-                    return null;
-                  }
-                  return (
-                    <div 
-                      key={brief.id}
-                      className="w-full min-h-[105px] rounded-xl border border-slate-200/90 dark:border-zinc-700/80 bg-slate-100/70 dark:bg-zinc-800/40 transition-all duration-150 pointer-events-none"
-                    />
-                  );
-                }
-
-                const isDropBefore = isColDragOver && dragOverBriefId === brief.id && dropPosition === 'before';
-                const isDropAfter = isColDragOver && dragOverBriefId === brief.id && dropPosition === 'after';
-
-                return (
-                  <div key={brief.id} className="space-y-2">
-                    {/* ClickUp Blank Insertion Placeholder BEFORE */}
-                    {isDropBefore && (
-                      <div className="w-full min-h-[105px] rounded-xl border border-slate-200/90 dark:border-zinc-700/80 bg-slate-100/70 dark:bg-zinc-800/40 transition-all duration-150 pointer-events-none" />
+                {columnBriefs.map((brief) => (
+                  <KanbanCardItem
+                    key={brief.id}
+                    brief={brief}
+                    colId={col.id}
+                    taskCode={taskCodeMap.get(brief.id) || brief.details?.task_code || ""}
+                    assignees={assignees}
+                    isAdmin={isAdmin}
+                    isBatchMode={isBatchMode}
+                    isBatchSelected={isBatchMode && selectedBatchSet.has(brief.id)}
+                    isDraggingThis={draggedBriefId === brief.id}
+                    isTargetElsewhere={Boolean(
+                      dragOverColId &&
+                        (dragOverColId !== col.id || (dragOverBriefId && dragOverBriefId !== brief.id))
                     )}
-
-                    <div 
-                      draggable={!isBatchMode}
-                      onDragStart={(e) => !isBatchMode && handleDragStart(e, brief.id)}
-                      onDragEnd={handleDragEnd}
-                      onDragOver={(e) => handleCardDragOver(e, brief.id, col.id)}
-                      onClick={() => {
-                        if (isBatchMode) {
-                          toggleBatchSelectBrief(brief.id);
-                        } else {
-                          setSelectedBrief(brief);
-                        }
-                      }}
-                      className={`bg-surface p-2.5 rounded-xl border shadow-2xs hover:shadow-md transition-all group flex flex-col justify-between relative min-h-[105px] select-none ${
-                        isBatchMode
-                          ? selectedBatchIds.includes(brief.id)
-                            ? "border-indigo-500 ring-2 ring-indigo-400/50 bg-indigo-50/30 cursor-pointer"
-                            : "border-surface-border hover:border-indigo-300 cursor-pointer"
-                          : "border-surface-border hover:border-slate-300 dark:hover:border-zinc-700 cursor-grab active:cursor-grabbing"
-                      }`}
-                    >
-                    {isBatchMode && (
-                      <input
-                        type="checkbox"
-                        checked={selectedBatchIds.includes(brief.id)}
-                        onChange={() => toggleBatchSelectBrief(brief.id)}
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-3.5 h-3.5 accent-indigo-600 rounded cursor-pointer absolute top-2.5 left-2.5 z-30"
-                      />
-                    )}
-                    {/* Corner Status Icons: Overdue Clock (นาฬิกา) or Urgent Flame (ไฟ) */}
-                    {isOverdue ? (
-                      <div 
-                        onMouseEnter={(e) => handleCornerMouseEnter(
-                          e,
-                          "overdue",
-                          "STATUS • OVERDUE",
-                          "text-rose-600 dark:text-rose-400",
-                          `เลยกำหนดส่งตามแผนงาน ${Math.abs(daysUntilDue ?? 0)} วัน`
-                        )}
-                        onMouseLeave={handleCardTooltipMouseLeave}
-                        className="absolute top-2.5 right-2.5 z-20 text-[#E03131] dark:text-rose-500 flex items-center justify-center animate-in zoom-in-75 duration-200 cursor-help"
-                      >
-                        <OverdueClockIcon size={19} className="text-[#E03131] dark:text-rose-500" />
-                      </div>
-                    ) : isUrgent ? (
-                      <div 
-                        onMouseEnter={(e) => handleCornerMouseEnter(
-                          e,
-                          "urgent",
-                          isSlaUrgent ? "LEAD TIME CRITICAL" : "DEADLINE ALERT",
-                          "text-amber-600 dark:text-amber-400",
-                          isSlaUrgent 
-                            ? `มาตรฐาน ${slaLeadTime} วัน • เหลือ ${daysUntilDue === 0 ? "วันนี้" : `${daysUntilDue} วัน`}` 
-                            : `กำหนดส่งภายใน ${daysUntilDue === 0 ? "วันนี้" : `${daysUntilDue} วัน`}`
-                        )}
-                        onMouseLeave={handleCardTooltipMouseLeave}
-                        className="absolute top-2.5 right-2.5 z-20 text-[#E03131] dark:text-rose-500 flex items-center justify-center animate-in zoom-in-75 duration-200 cursor-help"
-                      >
-                        <Flame size={19} className="fill-[#E03131] dark:fill-rose-500 text-[#E03131] dark:text-rose-500" />
-                      </div>
-                    ) : null}
-
-                    {/* Card Header: Task Code + SLA Warning Badge */}
-                    <div className={`flex items-center gap-1.5 min-w-0 mb-1 select-none ${hasTopBadge ? 'pr-6' : 'pr-0'} ${isBatchMode ? 'pl-5' : ''}`}>
-                      <span className={`font-bold text-[11px] sm:text-xs shrink-0 ${
-                        brief.unit?.toLowerCase() === "creative" ? "text-[#7c3aed] dark:text-[#c4b5fd]" : 
-                        brief.unit?.toLowerCase() === "content" ? "text-[#db2777] dark:text-[#f472b6]" : 
-                        brief.unit?.toLowerCase() === "pr" ? "text-[#1d4ed8] dark:text-[#93c5fd]" : 
-                        brief.unit?.toLowerCase() === "internal" ? "text-slate-800 dark:text-slate-100" : 
-                        "text-[#047857] dark:text-[#6ee7b7]"
-                      }`}>
-                        {getTaskCode(brief.unit, brief.id)}
-                      </span>
-
-                      {/* Brief Date & Available Working Days to Deadline (วันสั่งงานและระยะเวลาทำงานจางๆ) */}
-                      {briefTimeWindow && (
-                        <span 
-                          className="text-[9.5px] sm:text-[10px] font-medium text-slate-400 dark:text-zinc-500 tracking-tight shrink min-w-0 truncate"
-                          title={briefTimeWindow.tooltip}
-                        >
-                          {briefTimeWindow.text}
-                        </span>
-                      )}
-
-                      {/* Feature 4: SLA Pre-Overdue Shield (24-48h Early Warning Pill) */}
-                      {(() => {
-                        const slaWarn = getSlaPreOverdueStatus(brief);
-                        if (slaWarn.level === "due_today" || slaWarn.level === "due_tomorrow" || slaWarn.level === "due_48h") {
-                          const icon = slaWarn.level === "due_today" ? "⏰" : "⏳";
-                          const textLabel = slaWarn.level === "due_tomorrow" ? "ส่งพรุ่งนี้" : (slaWarn.level === "due_today" ? "ส่งวันนี้" : "เหลือ 2 วัน");
-                          return (
-                            <span
-                              title={slaWarn.label}
-                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold tracking-tight select-none shadow-xs shrink-0 ml-auto leading-none whitespace-nowrap ${
-                                slaWarn.level === "due_today"
-                                  ? "bg-rose-600 text-white animate-pulse"
-                                  : slaWarn.level === "due_tomorrow"
-                                  ? "bg-orange-500 text-white"
-                                  : "bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800/60"
-                              }`}
-                            >
-                              <span className="text-[12px] sm:text-[13px] leading-none shrink-0 -my-0.5">{icon}</span>
-                              <span className="leading-none">{textLabel}</span>
-                            </span>
-                          );
-                        }
-                        return null;
-                      })()}
-                    </div>
-
-                    {/* Task Name - Clamped to max 2 lines */}
-                    <h4 
-                      className={`font-semibold text-foreground text-xs leading-snug break-words line-clamp-2 select-none mb-1`}
-                    >
-                      {brief.project_name}
-                    </h4>
-                    
-                    <div className="flex flex-col gap-1">
-                      {/* Row 1: Team Alpha/Beta + Header Trigger and Date */}
-                      <div className="flex items-center justify-between gap-1 text-xs text-slate-600 dark:text-slate-300 min-h-[22px]">
-                        <div className="flex items-center flex-1 min-w-0" onClick={(e) => e.stopPropagation()}>
-                          {(() => {
-                            const matched = assignees.find(a => a.id === brief.assignee_id);
-                            const resolvedName =
-                              matched?.name ||
-                              getAssigneeFallbackName(brief.assignee_id) ||
-                              (brief.status === "completed"
-                                ? getHistoricalMemberName(brief.assignee_id, brief.details?.historical_owner_name)
-                                : null);
-                            const taskSquad = resolveTaskSquad(brief, assignees);
-
-                            if (!resolvedName && !taskSquad) {
-                              return (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setQuickAssignBriefId(brief.id);
-                                  }}
-                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-blue-700 bg-slate-100/90 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 px-2 py-0.5 rounded-full transition-all cursor-pointer truncate"
-                                  title="คลิกเพื่อเลือกทีม Alpha, Beta หรือ Delta และกำหนด Header / Supporter / Admin"
-                                >
-                                  <Users size={11} className="shrink-0" />
-                                  <span className="truncate">เลือกทีมรับผิดชอบ</span>
-                                </button>
-                              );
-                            }
-
-                            return (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setQuickAssignBriefId(brief.id);
-                                }}
-                                className={`inline-flex items-center gap-1.5 text-left text-xs py-0.5 pr-2 pl-1 rounded-full border transition-all cursor-pointer max-w-[175px] truncate ${
-                                  taskSquad === "alpha"
-                                    ? "bg-blue-50/70 hover:bg-blue-100/80 border-blue-200/90 text-blue-950 dark:bg-blue-950/50 dark:border-blue-800 dark:text-blue-200"
-                                    : taskSquad === "beta"
-                                    ? "bg-violet-50/70 hover:bg-violet-100/80 border-violet-200/90 text-violet-950 dark:bg-violet-950/50 dark:border-violet-800 dark:text-violet-200"
-                                    : "bg-amber-50/70 hover:bg-amber-100/80 border-amber-200/90 text-amber-950 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-200"
-                                }`}
-                                title="คลิกเพื่อปรับทีม Alpha / Beta / Delta, Header, Supporter และ Admin (%)"
-                              >
-                                {taskSquad && (
-                                  <span
-                                    className={`text-[8.5px] font-mono font-extrabold px-1.5 py-0.2 rounded-full uppercase tracking-wider text-white shrink-0 ${
-                                      taskSquad === "alpha"
-                                        ? "bg-blue-600"
-                                        : taskSquad === "beta"
-                                        ? "bg-violet-600"
-                                        : "bg-amber-600"
-                                    }`}
-                                  >
-                                    {taskSquad === "alpha" ? "ALPHA" : taskSquad === "beta" ? "BETA" : "DELTA"}
-                                  </span>
-                                )}
-                                {resolvedName ? (
-                                  <span className="inline-flex items-center gap-1 truncate font-bold">
-                                    <Assignee3DAvatarBadge name={resolvedName} size={16} showBorder />
-                                    <span className="truncate">{resolvedName}</span>
-                                  </span>
-                                ) : (
-                                  <span className="text-[10.5px] font-bold text-amber-700 truncate">
-                                    เลือก Header...
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })()}
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0 text-[11px]">
-                          {brief.status === 'completed' && (
-                            <span className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400 font-medium" title="Completed Date">
-                              <CheckCircle2 size={11} />
-                              {brief.completed_at ? new Date(brief.completed_at).toLocaleDateString('th-TH', { month: 'short', day: 'numeric' }) : '-'}
-                            </span>
-                          )}
-                          {brief.status === 'cancelled' && (
-                            <span className="flex items-center gap-0.5 text-rose-600 dark:text-rose-400 font-medium" title="Canceled Date">
-                              <XCircle size={11} />
-                              {brief.completed_at ? new Date(brief.completed_at).toLocaleDateString('th-TH', { month: 'short', day: 'numeric' }) : '-'}
-                            </span>
-                          )}
-                          {(() => {
-                            const isUrgentOrOverdue = (isOverdue || isUrgent) && brief.status !== 'completed' && brief.status !== 'cancelled';
-                            const hasDeadline = Boolean(brief.details?.publish_date || brief.deadline || brief.details?.usage_date);
-                            const formattedDate = hasDeadline 
-                              ? formatDate(brief.details?.publish_date || brief.deadline || brief.details?.usage_date) 
-                              : "ไม่มีกำหนด";
-
-                            return (
-                              <span 
-                                className={`flex items-center gap-1 transition-all ${
-                                  isUrgentOrOverdue
-                                    ? "text-[#E03131] dark:text-rose-400 font-bold text-[13px] tracking-tight"
-                                    : "text-slate-500 dark:text-slate-400 text-[11px]"
-                                }`} 
-                                title={isOverdue ? "เลยกำหนดส่ง (Overdue)" : isUrgent ? "งานด่วน (Urgent)" : "กำหนดส่ง"}
-                              >
-                                <Clock 
-                                  size={isUrgentOrOverdue ? 13 : 11} 
-                                  className={isUrgentOrOverdue ? "text-[#E03131] dark:text-rose-400 shrink-0" : "text-slate-400 dark:text-slate-500 shrink-0"} 
-                                />
-                                <span>{formattedDate}</span>
-                              </span>
-                            );
-                          })()}
-                        </div>
-                      </div>
-
-                      {/* Row 2: Badges + Task Age in single unified line */}
-                      <div className="flex items-center justify-between gap-1 min-h-[22px] pt-1 border-t border-slate-100 dark:border-slate-800/60">
-                        <div className="flex gap-1 items-center min-w-0 flex-wrap">
-                          <span className={`text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full uppercase shrink-0 ${
-                            brief.unit?.toLowerCase() === "creative" ? "bg-[#8b5cf6]" : 
-                            brief.unit?.toLowerCase() === "content" ? "bg-[#ec4899]" : 
-                            brief.unit?.toLowerCase() === "pr" ? "bg-[#1877F2]" : 
-                            brief.unit?.toLowerCase() === "internal" ? "bg-slate-700 dark:bg-slate-600 text-white" : 
-                            "bg-[#00a884]"
-                          }`}>
-                            {brief.unit}
-                          </span>
-                          {((brief as any).decision_maker || brief.details?.team) && (() => {
-                            const teamVal = ((brief as any).decision_maker || brief.details?.team || "").toString().trim();
-                            if (teamVal.toLowerCase() === (brief.unit || "").toLowerCase()) return null;
-                            return (
-                              <span 
-                                className="text-slate-600 dark:text-slate-300 text-[9px] font-bold px-1.5 py-0.5 rounded-full border border-slate-200 dark:border-surface-border bg-slate-50 dark:bg-surface-border/50 uppercase shrink-0"
-                                title={teamVal}
-                              >
-                                {teamVal}
-                              </span>
-                            );
-                          })()}
-                          {/* Live KPI • TR • R Goal Linkage Pill per Task */}
-                          {brief.status !== 'cancelled' && (() => {
-                            const goal = computeTaskGoalBreakdown(brief);
-                            const rLabel = goal.rCodes.join("/");
-                            const primaryBaht = goal.rEntries[0]?.amountBaht || 0;
-                            return (
-                              <div className="group/goal relative inline-flex shrink-0">
-                                <span
-                                  className={`inline-flex items-center gap-0.5 text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-full border shrink-0 cursor-help ${
-                                    goal.isPM
-                                      ? "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/60"
-                                      : goal.rCodes.includes("R05")
-                                      ? "bg-orange-50 text-orange-800 border-orange-200 dark:bg-orange-950/60 dark:text-orange-300 dark:border-orange-800/60"
-                                      : "bg-blue-50/70 text-blue-800 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800/60"
-                                  }`}
-                                >
-                                  <span>{rLabel}</span>
-                                  {primaryBaht > 0 && <span>• ฿{primaryBaht.toLocaleString()}</span>}
-                                </span>
-                                {goal.isPM && (() => {
-                                  const pmMs = resolvePmProjectMilestone(brief);
-                                  return (
-                                    <span
-                                      className="ml-1 inline-flex items-center gap-0.5 text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 shrink-0"
-                                      title={`สถานะโครงการ PM: ${pmMs.stageLabel} (${pmMs.progressPct}%)`}
-                                    >
-                                      🎯 {pmMs.progressPct}% • {pmMs.shortLabel}
-                                    </span>
-                                  );
-                                })()}
-                                <div className="hidden group-hover/goal:flex flex-col absolute left-0 bottom-full mb-1.5 z-50 p-2.5 bg-neutral-900/95 backdrop-blur-md text-white rounded-xl border border-white/20 text-left pointer-events-none font-sans min-w-[210px] max-w-[270px] shadow-none space-y-1">
-                                  <span className="text-[8.5px] font-mono tracking-[0.15em] text-orange-400 uppercase font-bold border-b border-white/10 pb-1">
-                                    {goal.bucket === "completed" ? "KPI • TR • R (สำเร็จจริง)" : "KPI • TR • R (Pipeline)"}
-                                  </span>
-                                  {goal.rEntries.map((ent) => (
-                                    <div key={ent.rCode} className="text-[10.5px] leading-snug">
-                                      <div className="flex items-center justify-between gap-2 font-mono font-bold text-emerald-400">
-                                        <span>{ent.trCode} • {ent.rCode}</span>
-                                        <span>฿{ent.amountBaht.toLocaleString()}</span>
-                                      </div>
-                                      <div className="text-[9.5px] text-neutral-300">{ent.rName}</div>
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          {/* Published News Link Pill for RSP Press Releases */}
-                          {brief.details?.news_url && (
-                            <a
-                              href={brief.details.news_url.startsWith("http") ? brief.details.news_url : `https://${brief.details.news_url}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center gap-1 text-[9px] font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200 dark:border-blue-800/60 px-1.5 py-0.5 rounded-full shrink-0 transition-all cursor-pointer hover:underline"
-                              title={`เปิดดูข่าวที่เผยแพร่แล้ว: ${brief.details.news_url}`}
-                            >
-                              <Globe size={10} className="shrink-0" />
-                              <span>เปิดลิงก์ข่าว</span>
-                              <ExternalLink size={9} className="shrink-0 opacity-70" />
-                            </a>
-                          )}
-                          {/* Assistant Pill (compact nickname + percentage) */}
-                          {brief.details?.assistants && brief.details.assistants.some((a: any) => a.assignee_id && Number(a.percentage) > 0) && (() => {
-                            const activeAsts = brief.details.assistants.filter((a: any) => a.assignee_id && Number(a.percentage) > 0);
-                            const totalPct = activeAsts.reduce((sum: number, a: any) => sum + (Number(a.percentage) || 0), 0);
-                            const firstAst = assignees.find((as: any) => as.id === activeAsts[0]?.assignee_id);
-                            const rawFirstName =
-                              (firstAst as any)?.nickname ||
-                              (firstAst as any)?.nick ||
-                              (firstAst?.name ? firstAst.name.split(" ")[0] : "") ||
-                              getAssigneeFallbackName(activeAsts[0]?.assignee_id) ||
-                              getHistoricalMemberName(activeAsts[0]?.assignee_id, activeAsts[0]?.historical_name);
-                            const firstAstName = rawFirstName ? rawFirstName.split(" ")[0] : "ผู้ช่วย";
-                            const astLabel = activeAsts.length === 1 
-                              ? `${firstAstName} (${totalPct}%)` 
-                              : `+${activeAsts.length} (${totalPct}%)`;
-
-                            return (
-                              <div className="group/ast relative inline-flex shrink-0">
-                                <span 
-                                  className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60 px-1.5 py-0.5 rounded-full shrink-0 cursor-help"
-                                >
-                                  <Users size={9} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                  <span>{astLabel}</span>
-                                </span>
-                                {/* Dieter Rams Squad Card - Semi-transparent Zero Shadow */}
-                                <div className="hidden group-hover/ast:flex flex-col absolute left-0 bottom-full mb-1.5 z-50 whitespace-nowrap p-2.5 bg-neutral-900/90 backdrop-blur-md text-white rounded-xl border border-white/20 text-left pointer-events-none font-sans min-w-[185px] shadow-none">
-                                  <span className="text-[8.5px] font-mono tracking-[0.2em] text-emerald-400 uppercase font-bold border-b border-white/10 pb-1 mb-1.5">TEAM • SUPPORTERS & ADMIN</span>
-                                  <div className="space-y-1 text-[10.5px]">
-                                    {brief.assignee_id && (() => {
-                                      const headerM = assignees.find(as => as.id === brief.assignee_id);
-                                      const headerN = headerM?.name || getAssigneeFallbackName(brief.assignee_id) || getHistoricalMemberName(brief.assignee_id, brief.details?.historical_owner_name) || 'Header';
-                                      const headerPct = Math.max(0, 100 - totalPct);
-                                      return (
-                                        <div className="flex items-center justify-between gap-3 text-amber-300 font-bold border-b border-white/10 pb-1 mb-0.5">
-                                          <span>👑 {headerN} (Header)</span>
-                                          <span className="font-mono">{headerPct}%</span>
-                                        </div>
-                                      );
-                                    })()}
-                                    {activeAsts.map((a: any, i: number) => {
-                                      const m = assignees.find(as => as.id === a.assignee_id);
-                                      const astName =
-                                        m?.name ||
-                                        getAssigneeFallbackName(a.assignee_id) ||
-                                        getHistoricalMemberName(a.assignee_id, a.historical_name) ||
-                                        'ผู้ช่วย';
-                                      const roleIcon = a.squad_role === 'admin' ? '📋' : '🤝';
-                                      const roleTag = a.squad_role === 'admin' ? 'Admin' : 'Supporter';
-                                      return (
-                                        <div key={i} className="flex items-center justify-between gap-3 text-neutral-200">
-                                          <span>{roleIcon} {astName} <span className="text-[9px] text-neutral-400">({roleTag})</span></span>
-                                          <span className="font-mono text-emerald-400 font-bold">{a.percentage}%</span>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          {/* Satisfaction Rating / Survey Pill */}
-                          {(brief.status === 'completed' || brief.status === 'complete') && (() => {
-                            const scores = brief.details?.satisfaction_scores;
-                            const satPercent = typeof scores?.averagePercent === "number"
-                              ? scores.averagePercent
-                              : typeof brief.details?.satisfaction_rate === "number" && (brief.details.satisfaction_rate > 0 || brief.details.survey_status === 'completed')
-                              ? Number(brief.details.satisfaction_rate)
-                              : typeof scores?.accuracy === "number"
-                              ? Math.round(((scores.accuracy + (scores.timeliness || scores.accuracy) + (scores.quality || scores.accuracy) + (scores.attentiveness || scores.accuracy) + (scores.ownership || scores.accuracy)) / 25) * 100)
-                              : null;
-
-                            const isEvaluated = satPercent !== null && brief.details?.survey_status !== 'declined';
-
-                            if (isEvaluated) {
-                              return (
-                                <div className="group/sat relative inline-flex shrink-0">
-                                  <span 
-                                    className="inline-flex items-center gap-0.5 text-[9px] font-bold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/60 px-1.5 py-0.5 rounded-full shrink-0 cursor-help"
-                                  >
-                                    <Star size={9} className="fill-amber-400 text-amber-500" />
-                                    <span>{satPercent}%</span>
-                                  </span>
-                                  {/* Dieter Rams Satisfaction Guide Card - Semi-transparent Zero Shadow */}
-                                  <div className="hidden group-hover/sat:flex flex-col absolute left-0 bottom-full mb-1.5 z-50 p-2.5 bg-neutral-900/90 backdrop-blur-md text-white rounded-xl border border-white/20 text-left pointer-events-none font-sans min-w-[180px] max-w-[240px] shadow-none">
-                                    <span className="text-[8.5px] font-mono tracking-[0.2em] text-amber-400 uppercase font-bold border-b border-white/10 pb-1 mb-1">EVALUATION • RATING</span>
-                                    <span className="text-[11px] font-bold text-white">ผลประเมินความพึงพอใจ: {satPercent}%</span>
-                                    {brief.details?.satisfaction_scores?.comment && (
-                                      <p className="text-[10px] text-neutral-300 mt-1 italic leading-relaxed border-t border-white/10 pt-1">
-                                        &ldquo;{brief.details.satisfaction_scores.comment}&rdquo;
-                                      </p>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            }
-
-                            if (shouldInternalTaskSkipEmail(brief) || brief.details?.skip_survey || brief.details?.no_evaluation_needed) {
-                              return null;
-                            }
-
-                            return (
-                              <button 
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setPendingCompletedBrief(brief);
-                                }}
-                                className="inline-flex items-center gap-0.5 text-[9px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800/60 px-1.5 py-0.5 rounded-full shrink-0 cursor-pointer shadow-2xs transition-colors"
-                              >
-                                <Mail size={9} className="text-blue-600 dark:text-blue-400" />
-                                <span>ประเมิน</span>
-                              </button>
-                            );
-                          })()}
-                        </div>
-                        
-                        {/* Task Age Indicators (Luminous Glowing Border + Translucent Glass Guide) */}
-                        <div className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 font-medium tracking-tight shrink-0 ml-auto select-none">
-                          <div className="group/age relative flex items-center gap-0.5 cursor-help">
-                            <span className="w-2 h-2 rounded-full bg-slate-400 dark:bg-slate-500"></span> {ages.unassignedDays}d
-                            <div className="hidden group-hover/age:flex flex-col absolute right-0 bottom-full mb-1.5 z-50 whitespace-nowrap px-2.5 py-1.5 bg-white/50 dark:bg-zinc-950/50 backdrop-blur-md text-slate-900 dark:text-white rounded-xl border border-white/90 dark:border-white/30 shadow-[0_0_15px_rgba(255,255,255,0.9),0_6px_20px_rgba(0,0,0,0.1)] ring-1 ring-white/90 dark:ring-white/20 text-[10px] font-mono pointer-events-none">
-                              <span className="text-[8px] text-slate-600 dark:text-slate-300 tracking-wider font-bold">UNASSIGNED AGE</span>
-                              <span className="font-semibold">อยู่ในรอมอบหมาย: {ages.unassignedDays} วัน</span>
-                            </div>
-                          </div>
-                          <div className="group/age relative flex items-center gap-0.5 cursor-help">
-                            <span className="w-2 h-2 rounded-full bg-[#f59e0b]"></span> {ages.pendingDays}d
-                            <div className="hidden group-hover/age:flex flex-col absolute right-0 bottom-full mb-1.5 z-50 whitespace-nowrap px-2.5 py-1.5 bg-white/50 dark:bg-zinc-950/50 backdrop-blur-md text-slate-900 dark:text-white rounded-xl border border-white/90 dark:border-white/30 shadow-[0_0_15px_rgba(255,255,255,0.9),0_6px_20px_rgba(0,0,0,0.1)] ring-1 ring-white/90 dark:ring-white/20 text-[10px] font-mono pointer-events-none">
-                              <span className="text-[8px] text-amber-600 dark:text-amber-400 tracking-wider font-bold">TO-DO LIST AGE</span>
-                              <span className="font-semibold">อยู่ในรอทำ: {ages.pendingDays} วัน</span>
-                            </div>
-                          </div>
-                          <div className="group/age relative flex items-center gap-0.5 cursor-help">
-                            <span className="w-2 h-2 rounded-full bg-[#3b82f6]"></span> {ages.inProgressDays}d
-                            <div className="hidden group-hover/age:flex flex-col absolute right-0 bottom-full mb-1.5 z-50 whitespace-nowrap px-2.5 py-1.5 bg-white/50 dark:bg-zinc-950/50 backdrop-blur-md text-slate-900 dark:text-white rounded-xl border border-white/90 dark:border-white/30 shadow-[0_0_15px_rgba(255,255,255,0.9),0_6px_20px_rgba(0,0,0,0.1)] ring-1 ring-white/90 dark:ring-white/20 text-[10px] font-mono pointer-events-none">
-                              <span className="text-[8px] text-blue-600 dark:text-blue-400 tracking-wider font-bold">IN-PROGRESS AGE</span>
-                              <span className="font-semibold">อยู่ในกำลังทำ: {ages.inProgressDays} วัน</span>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                      
-                    {/* Quick Actions (Hover) - Admin Only */}
-                    {isAdmin && (
-                      <div className="absolute bottom-1.5 right-1.5 flex flex-row items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity z-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm p-0.5 rounded-md shadow-sm border border-slate-200 dark:border-slate-700">
-                        <button 
-                          onClick={(e) => handleDuplicateTask(e, brief)}
-                          className="p-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors shadow-2xs cursor-pointer"
-                          title="คัดลอกงาน (Duplicate Task - เฉพาะ Admin)"
-                        >
-                          <Copy size={11} />
-                        </button>
-                        <button 
-                          onClick={(e) => handleDeleteTask(e, brief.id)}
-                          className="p-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors shadow-2xs cursor-pointer"
-                          title="ย้ายงานลงถังขยะ (Delete Task - เฉพาะ Admin)"
-                        >
-                          <Trash2 size={11} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                    {/* ClickUp Blank Insertion Placeholder AFTER */}
-                    {isDropAfter && (
-                      <div className="w-full min-h-[105px] rounded-xl border border-slate-200/90 dark:border-zinc-700/80 bg-slate-100/70 dark:bg-zinc-800/40 transition-all duration-150 pointer-events-none" />
-                    )}
-                  </div>
-                );
-              })}
+                    isDropBefore={isColDragOver && dragOverBriefId === brief.id && dropPosition === "before"}
+                    isDropAfter={isColDragOver && dragOverBriefId === brief.id && dropPosition === "after"}
+                    onDragStart={handleDragStart}
+                    onDragEnd={handleDragEnd}
+                    onCardDragOver={handleCardDragOver}
+                    onSelectCard={handleSelectCardStable}
+                    onToggleBatchSelect={toggleBatchSelectBrief}
+                    onOpenQuickAssign={handleOpenQuickAssignStable}
+                    onOpenCompletedSurvey={handleOpenCompletedSurveyStable}
+                    onDuplicateTask={handleDuplicateTask}
+                    onDeleteTask={handleDeleteTask}
+                  />
+                ))}
 
               {/* ClickUp Blank Placeholder at bottom of column when dragging over column space */}
               {isColDragOver && !dragOverBriefId && draggedBriefId && columnBriefs.filter(b => b.id !== draggedBriefId).length > 0 && (
@@ -3181,7 +3513,7 @@ export default function AssignmentsView() {
 
         return (
           <div
-            className="fixed inset-0 z-[95] flex items-center justify-center p-3 sm:p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-150"
+            className="fixed inset-0 z-[9998] flex items-center justify-center p-3 sm:p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-150"
             onClick={() => setQuickAssignBriefId(null)}
           >
             <div
@@ -3318,7 +3650,7 @@ export default function AssignmentsView() {
 
       {/* Status Revert Confirmation Modal (Request 2) */}
       {revertConfirmData && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150">
+        <div className="fixed inset-0 z-[10020] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150">
           <div className="bg-surface border border-surface-border rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-200">
             <div className="flex items-start gap-3.5">
               <div className="p-2.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 shrink-0">
@@ -3409,7 +3741,7 @@ export default function AssignmentsView() {
             left: `${activeCardTooltip.left}px`,
             width: "230px",
           }}
-          className="fixed z-[99999] pointer-events-none flex flex-col p-2.5 bg-white/50 dark:bg-zinc-950/50 text-slate-900 dark:text-zinc-100 rounded-xl border border-white/90 dark:border-white/30 backdrop-blur-md shadow-[0_0_18px_rgba(255,255,255,0.95),0_0_30px_rgba(239,68,68,0.22),0_10px_30px_rgba(0,0,0,0.12)] ring-1 ring-white/90 dark:ring-white/20 animate-in fade-in zoom-in-95 duration-100 font-sans select-none text-left"
+          className="fixed z-[100150] pointer-events-none flex flex-col p-2.5 bg-white/50 dark:bg-zinc-950/50 text-slate-900 dark:text-zinc-100 rounded-xl border border-white/90 dark:border-white/30 backdrop-blur-md shadow-[0_0_18px_rgba(255,255,255,0.95),0_0_30px_rgba(239,68,68,0.22),0_10px_30px_rgba(0,0,0,0.12)] ring-1 ring-white/90 dark:ring-white/20 animate-in fade-in zoom-in-95 duration-100 font-sans select-none text-left"
         >
           <span className={`text-[8.5px] font-mono tracking-[0.2em] uppercase font-bold ${activeCardTooltip.badgeColorClass || "text-slate-700"}`}>
             {activeCardTooltip.badgeHeader}

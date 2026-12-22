@@ -804,7 +804,7 @@ export default function StepQuotationModal({
   return (
     <div 
       id="step-quotation-modal-overlay" 
-      className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[10020] bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
     >
       <div 
         id="step-quotation-modal-container" 
@@ -1012,7 +1012,7 @@ export default function StepQuotationModal({
 
         {/* Requirement 4: Save Success & Warning Alert Modal Popup */}
         {showSaveSuccessModal && (
-          <div className="fixed inset-0 z-[250] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="fixed inset-0 z-[10030] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
             <div className="bg-white rounded-3xl p-6 sm:p-7 max-w-md w-full shadow-2xl border border-slate-200 text-center space-y-4 animate-in zoom-in-95 duration-200">
               
               {/* Success Badge */}
@@ -1981,7 +1981,7 @@ export default function StepQuotationModal({
 
             {/* Custom Job Adder Modal */}
             {showAddCustomModal && (
-              <div className="fixed inset-0 z-[260] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="fixed inset-0 z-[10040] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
                 <div className="bg-white rounded-3xl p-5 max-w-md w-full shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                     <h3 className="text-sm font-bold text-slate-800 flex items-center gap-1.5">

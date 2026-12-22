@@ -734,12 +734,14 @@ export default function DashboardPage() {
         />
       )}
       {isInternalTaskOpen && <InternalTaskModal onClose={() => setIsInternalTaskOpen(false)} />}
-      <Avatar3DStudioModal
-        isOpen={isAvatarStudioOpen}
-        onClose={() => setIsAvatarStudioOpen(false)}
-        currentMemberName={userDisplayName || "จ๊อบ AA"}
-        assignees={assigneesList}
-      />
+      {isAvatarStudioOpen && (
+        <Avatar3DStudioModal
+          isOpen={isAvatarStudioOpen}
+          onClose={() => setIsAvatarStudioOpen(false)}
+          currentMemberName={userDisplayName || "จ๊อบ AA"}
+          assignees={assigneesList}
+        />
+      )}
       {dailyMission && (
         <DailyMissionModal
           mission={dailyMission}

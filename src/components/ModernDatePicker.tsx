@@ -103,7 +103,8 @@ export default function ModernDatePicker({
         minDate={minDate}
         disabled={disabled}
         isClearable={Boolean(value)}
-        popperClassName="z-[9999]"
+        portalId="cc-datepicker-portal"
+        popperClassName="z-[100090]"
         wrapperClassName="w-full block"
         className={`w-full block transition-all cursor-pointer ${
           align === "center" ? "text-center" : "text-left"

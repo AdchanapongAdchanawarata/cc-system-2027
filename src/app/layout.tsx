@@ -66,7 +66,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
 
                 // Purge legacy OKR & SW caches once when upgrading schema
                 try {
-                  var SCHEMA_TAG = 'cc_goal_ui_v31_20261222';
+                  var SCHEMA_TAG = 'cc_goal_ui_v32_20261222';
                   if (localStorage.getItem('cc_goal_ui_schema') !== SCHEMA_TAG) {
                     localStorage.setItem('cc_goal_ui_schema', SCHEMA_TAG);
                     localStorage.removeItem('cc_okr_settings_v1');
@@ -76,7 +76,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                     if ('caches' in window) {
                       caches.keys().then(function(keys) {
                         keys.forEach(function(k) {
-                          if (k !== 'cc-system-v31-header-apex-layout-and-bold-team-title-20261222') caches.delete(k);
+                          if (k !== 'cc-system-v32-portal-layer-architecture-20261222') caches.delete(k);
                         });
                       });
                     }
@@ -107,6 +107,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full flex flex-col">
         {children}
         <GoogleSheetsAutoSyncWorker />
+        <div id="cc-datepicker-portal" className="relative z-[100090]" />
       </body>
     </html>
   );

@@ -6,11 +6,20 @@ import { resolveCanonicalMemberKey } from "@/utils/avatar3dPresets";
 
 const LOCAL_STORAGE_KEY = "cc_member_custom_quotes";
 
+let _ramRawQuotesJson: string | null = null;
+let _ramParsedQuotesMap: Record<string, string> | null = null;
+
 export function getLocalCustomQuotes(): Record<string, string> {
   if (typeof window === "undefined") return {};
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
+    if (raw === _ramRawQuotesJson && _ramParsedQuotesMap) {
+      return _ramParsedQuotesMap;
+    }
+    const parsed = raw ? JSON.parse(raw) : {};
+    _ramRawQuotesJson = raw;
+    _ramParsedQuotesMap = parsed;
+    return parsed;
   } catch {
     return {};
   }

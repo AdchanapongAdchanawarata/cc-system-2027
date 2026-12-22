@@ -1061,6 +1061,30 @@ textarea[class*="bg-white"], textarea[class*="bg-[#f9f9fb]"],
 /* ========================================================================= */
 /* PRINT & PDF EXPORT STYLES (A4 Executive Printable Report) */
 /* ========================================================================= */
+/* Global Floating Layer Guarantee: DatePicker Poppers & Portaled Menus always float above modals & cards */
+.react-datepicker-popper,
+#cc-datepicker-portal .react-datepicker-popper {
+  z-index: 100090 !important;
+}
+
+/* Pro-App Tactile Interaction & Hardware Scroll Acceleration */
+button,
+[role="button"],
+a,
+select,
+summary {
+  touch-action: manipulation;
+}
+
+.custom-scrollbar {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.kanban-card-gpu {
+  contain: layout style;
+}
+
 @media print {
   body {
     background: #ffffff !important;

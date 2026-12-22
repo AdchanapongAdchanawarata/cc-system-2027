@@ -86,15 +86,38 @@ export const DEFAULT_STEP_PRICING: ServicePriceItem[] = [
 
 import { getCloudJson, setCloudJson, CLOUD_KEYS } from "./cloudSyncService";
 
+// In-memory O(1) RAM caches to avoid repeated localStorage IPC + JSON.parse + O(N^2) scans during render loops
+let _ramCachedRawPricingJson: string | null = null;
+let _ramCachedPricingList: ServicePriceItem[] | null = null;
+const _ramStandardLeadTimeCache = new Map<string, number>();
+
+export function invalidatePricingRamCache(): void {
+  _ramCachedRawPricingJson = null;
+  _ramCachedPricingList = null;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (!e.key || e.key === 'cc_service_pricing') {
+      invalidatePricingRamCache();
+    }
+  });
+}
+
 export function getStandardLeadTimeForService(serviceName?: string): number {
   if (!serviceName) return 3;
   const normalized = serviceName.toLowerCase().trim();
+  const hit = _ramStandardLeadTimeCache.get(normalized);
+  if (hit !== undefined) return hit;
+
   const matched = DEFAULT_STEP_PRICING.find(d => 
     d.service_name.toLowerCase() === normalized ||
     normalized.includes(d.service_name.toLowerCase()) ||
     d.service_name.toLowerCase().includes(normalized)
   );
-  return matched?.lead_time_days || 3;
+  const val = matched?.lead_time_days || 3;
+  _ramStandardLeadTimeCache.set(normalized, val);
+  return val;
 }
 
 export function mergeWithStandardLeadTimes(list: ServicePriceItem[]): ServicePriceItem[] {
@@ -115,17 +138,31 @@ export function getActivePricingList(): ServicePriceItem[] {
   if (typeof window !== 'undefined') {
     try {
       const cached = localStorage.getItem('cc_service_pricing');
+      if (cached && cached === _ramCachedRawPricingJson && _ramCachedPricingList) {
+        return _ramCachedPricingList;
+      }
+      if (!cached && _ramCachedRawPricingJson === '__DEFAULT__' && _ramCachedPricingList) {
+        return _ramCachedPricingList;
+      }
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed) && parsed.length > 0) {
           const merged = mergeWithStandardLeadTimes(parsed);
           const wasLegacy = parsed.filter((item: any) => typeof item.lead_time_days === 'number' && item.lead_time_days !== 3).length === 0;
           if (wasLegacy) {
-            localStorage.setItem('cc_service_pricing', JSON.stringify(merged));
+            const nextRaw = JSON.stringify(merged);
+            localStorage.setItem('cc_service_pricing', nextRaw);
+            _ramCachedRawPricingJson = nextRaw;
+          } else {
+            _ramCachedRawPricingJson = cached;
           }
+          _ramCachedPricingList = merged;
           return merged;
         }
       }
+      _ramCachedRawPricingJson = '__DEFAULT__';
+      _ramCachedPricingList = DEFAULT_STEP_PRICING;
+      return DEFAULT_STEP_PRICING;
     } catch {}
   }
   return DEFAULT_STEP_PRICING;
@@ -146,17 +183,23 @@ export async function fetchPricingFromCloud(): Promise<ServicePriceItem[]> {
         localStorage.setItem('cc_service_pricing', JSON.stringify(merged));
       }
     }
+    _ramCachedPricingList = merged;
+    if (typeof window !== 'undefined') {
+      _ramCachedRawPricingJson = localStorage.getItem('cc_service_pricing') || JSON.stringify(merged);
+    }
     return merged;
   }
   return DEFAULT_STEP_PRICING;
 }
 
 export async function savePricingToCloud(list: ServicePriceItem[]): Promise<boolean> {
+  invalidatePricingRamCache();
   const res = await setCloudJson(
     CLOUD_KEYS.SERVICE_PRICING,
     list,
     'cc_service_pricing'
   );
+  invalidatePricingRamCache();
   return res.success;
 }
 

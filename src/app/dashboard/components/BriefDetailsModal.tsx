@@ -743,7 +743,8 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
               timeIntervals={15}
               isClearable
               placeholderText={placeholder === "-" ? "คลิกเพื่อเลือกวันที่..." : placeholder}
-              popperClassName="z-[80] shadow-2xl"
+              portalId="cc-datepicker-portal"
+              popperClassName="z-[100090] shadow-2xl"
               className="w-full text-sm font-medium text-slate-800 bg-transparent hover:bg-slate-100/80 focus:bg-white border border-transparent hover:border-slate-200 focus:border-primary rounded px-2.5 py-1.5 focus:outline-none cursor-pointer transition-colors"
             />
           </div>
@@ -1203,6 +1204,8 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                         }}
                         dateFormat="yyyy-MM-dd"
                         placeholderText="Select date"
+                        portalId="cc-datepicker-portal"
+                        popperClassName="z-[100090] shadow-2xl"
                       />
                     </div>
                   </div>
@@ -2197,7 +2200,8 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                               timeIntervals={15}
                               isClearable
                               placeholderText="วันและเวลาเริ่มต้น..."
-                              popperClassName="z-[80] shadow-2xl"
+                              portalId="cc-datepicker-portal"
+                              popperClassName="z-[100090] shadow-2xl"
                               className="w-full text-xs font-semibold text-slate-800 bg-transparent hover:bg-slate-100/80 focus:bg-white border border-transparent hover:border-slate-200 focus:border-primary rounded px-2.5 py-1.5 focus:outline-none cursor-pointer transition-colors"
                             />
                           </div>
@@ -2223,7 +2227,8 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                               timeIntervals={15}
                               isClearable
                               placeholderText="วันและเวลาสิ้นสุด..."
-                              popperClassName="z-[80] shadow-2xl"
+                              portalId="cc-datepicker-portal"
+                              popperClassName="z-[100090] shadow-2xl"
                               className="w-full text-xs font-semibold text-slate-800 bg-transparent hover:bg-slate-100/80 focus:bg-white border border-transparent hover:border-slate-200 focus:border-primary rounded px-2.5 py-1.5 focus:outline-none cursor-pointer transition-colors"
                             />
                           </div>
@@ -3297,7 +3302,7 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
 
       {/* POPUP: Prompt Financials for "อื่นๆ" (Others) Category */}
       {isPromptPriceOpen && (
-        <div className="fixed inset-0 bg-[#181a1c]/90 z-[70] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-150">
+        <div className="fixed inset-0 bg-[#181a1c]/90 z-[10020] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-amber-200 animate-in zoom-in-95 duration-150">
             <div className="flex items-center gap-3 mb-4">
               <div className="p-3 bg-amber-100 rounded-full text-amber-600 shrink-0">

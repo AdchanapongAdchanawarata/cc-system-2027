@@ -2406,7 +2406,8 @@ export default function IsoReportDetail() {
                   dateFormat="dd/MM/yyyy"
                   placeholderText="วว/ดด/ปปปป"
                   isClearable
-                  popperClassName="z-[9999]"
+                  portalId="cc-datepicker-portal"
+                  popperClassName="z-[100090]"
                   className="w-[98px] bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold border border-slate-200 hover:border-slate-300 focus:border-orange-500 focus:outline-none rounded-md px-1.5 py-0.5 text-center cursor-pointer shadow-2xs text-xs font-mono transition-colors"
                 />
                 <span className="text-slate-400 font-sans px-0.5">ถึง</span>
@@ -2425,7 +2426,8 @@ export default function IsoReportDetail() {
                   dateFormat="dd/MM/yyyy"
                   placeholderText="วว/ดด/ปปปป"
                   isClearable
-                  popperClassName="z-[9999]"
+                  portalId="cc-datepicker-portal"
+                  popperClassName="z-[100090]"
                   className="w-[98px] bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold border border-slate-200 hover:border-slate-300 focus:border-orange-500 focus:outline-none rounded-md px-1.5 py-0.5 text-center cursor-pointer shadow-2xs text-xs font-mono transition-colors"
                 />
               </div>

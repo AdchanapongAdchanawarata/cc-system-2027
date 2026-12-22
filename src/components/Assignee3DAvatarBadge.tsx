@@ -31,7 +31,7 @@ interface Assignee3DAvatarBadgeProps {
 // Backward-compatible empty export (no random mock quotes)
 export const CHEEKY_QUOTES: Record<string, string[]> = {};
 
-export const Assignee3DAvatarBadge: React.FC<Assignee3DAvatarBadgeProps> = ({
+const Assignee3DAvatarBadgeInner: React.FC<Assignee3DAvatarBadgeProps> = ({
   name,
   id,
   size = 22,
@@ -52,20 +52,22 @@ export const Assignee3DAvatarBadge: React.FC<Assignee3DAvatarBadgeProps> = ({
     left: 0,
     placement: "top",
   });
-  const [memberStats, setMemberStats] = useState<CompactMemberStats>(() => getCachedMemberStats(identifier));
-  const [customQuote, setCustomQuote] = useState<string>(() => getMemberCustomQuote(identifier) || "");
+  const [memberStats, setMemberStats] = useState<CompactMemberStats | null>(null);
+  const [customQuote, setCustomQuote] = useState<string>("");
   const [isEditingQuote, setIsEditingQuote] = useState(false);
   const [quoteInput, setQuoteInput] = useState("");
   const [isSavingQuote, setIsSavingQuote] = useState(false);
   const hoverTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const prevIdentifierRef = useRef(identifier);
 
-  // Sync avatar updates & member stats updates & custom quotes
+  if (prevIdentifierRef.current !== identifier) {
+    prevIdentifierRef.current = identifier;
+    const nextCfg = getMemberAvatarConfig(identifier);
+    if (nextCfg !== config) setConfig(nextCfg);
+  }
+
+  // Listen ONLY for avatar config updates while idle (lightweight); stats & quotes load lazily on hover
   useEffect(() => {
-    setConfig(getMemberAvatarConfig(identifier));
-    setMemberStats(getCachedMemberStats(identifier));
-    const savedQ = getMemberCustomQuote(identifier);
-    setCustomQuote(savedQ || "");
-
     const handleAvatarUpdate = (e: any) => {
       const detail = e.detail;
       const canonical = resolveCanonicalMemberKey(identifier);
@@ -82,33 +84,34 @@ export const Assignee3DAvatarBadge: React.FC<Assignee3DAvatarBadgeProps> = ({
       }
     };
 
-    const handleStatsUpdate = (e: any) => {
-      setMemberStats(getCachedMemberStats(identifier));
-    };
-
-    const handleQuoteUpdate = (e: any) => {
-      const saved = getMemberCustomQuote(identifier);
-      setCustomQuote(saved || "");
-    };
-
     window.addEventListener("cc_avatar_updated", handleAvatarUpdate);
-    window.addEventListener("cc_member_stats_updated", handleStatsUpdate);
-    window.addEventListener("cc_quote_updated", handleQuoteUpdate);
     return () => {
       window.removeEventListener("cc_avatar_updated", handleAvatarUpdate);
-      window.removeEventListener("cc_member_stats_updated", handleStatsUpdate);
-      window.removeEventListener("cc_quote_updated", handleQuoteUpdate);
     };
   }, [identifier, name, id]);
 
-  // If popover opens and stats are empty, fetch directly in background
+  // Lazy-load stats, quote, and live listeners ONLY while the hover preview popover is open
   useEffect(() => {
-    if (isOpen && (memberStats.total === 0 || memberStats.satisfactionScore === undefined)) {
+    if (!isOpen) return;
+    const cached = getCachedMemberStats(identifier);
+    setMemberStats(cached);
+    setCustomQuote(getMemberCustomQuote(identifier) || "");
+
+    if (cached.total === 0 || cached.satisfactionScore === undefined) {
       fetchMemberStatsDirectly().then(() => {
         setMemberStats(getCachedMemberStats(identifier));
       });
     }
-  }, [isOpen, identifier, memberStats.total, memberStats.satisfactionScore]);
+
+    const handleStatsUpdate = () => setMemberStats(getCachedMemberStats(identifier));
+    const handleQuoteUpdate = () => setCustomQuote(getMemberCustomQuote(identifier) || "");
+    window.addEventListener("cc_member_stats_updated", handleStatsUpdate);
+    window.addEventListener("cc_quote_updated", handleQuoteUpdate);
+    return () => {
+      window.removeEventListener("cc_member_stats_updated", handleStatsUpdate);
+      window.removeEventListener("cc_quote_updated", handleQuoteUpdate);
+    };
+  }, [isOpen, identifier]);
 
   // Close popup on scroll
   useEffect(() => {
@@ -169,17 +172,20 @@ export const Assignee3DAvatarBadge: React.FC<Assignee3DAvatarBadgeProps> = ({
     setIsOpen((prev) => !prev);
   };
 
-  const canonical = resolveCanonicalMemberKey(identifier);
-  const meta = DEFAULT_MEMBER_METADATA[identifier] || (canonical ? DEFAULT_MEMBER_METADATA[canonical] : undefined) || {};
-  const persona = calculatePersona(memberStats, identifier);
+  const resolvedStats = isOpen ? (memberStats || getCachedMemberStats(identifier)) : null;
+  const canonical = isOpen ? resolveCanonicalMemberKey(identifier) : "";
+  const meta: { fullName?: string; position?: string } = isOpen
+    ? (DEFAULT_MEMBER_METADATA[identifier] || (canonical ? DEFAULT_MEMBER_METADATA[canonical] : undefined) || {})
+    : {};
+  const persona = resolvedStats ? calculatePersona(resolvedStats, identifier) : { title: "", badgeColor: "", tagline: "" };
 
-  // Strictly check if current logged-in user is the owner of this avatar card
+  // Strictly check if current logged-in user is the owner of this avatar card (computed lazily only when open)
   const canEdit = (() => {
-    if (typeof window === "undefined") return false;
+    if (!isOpen || typeof window === "undefined") return false;
     const currentName = (localStorage.getItem("cc_user_name") || "").trim();
     if (!currentName) return false;
     const curCanonical = resolveCanonicalMemberKey(currentName) || currentName.toLowerCase();
-    const targetCanonical = resolveCanonicalMemberKey(identifier) || identifier.toLowerCase();
+    const targetCanonical = canonical || identifier.toLowerCase();
     if (curCanonical && targetCanonical && curCanonical === targetCanonical) return true;
     const curLower = currentName.toLowerCase();
     const targetLower = identifier.trim().toLowerCase();
@@ -201,17 +207,17 @@ export const Assignee3DAvatarBadge: React.FC<Assignee3DAvatarBadgeProps> = ({
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onClick={handleClick}
-        className={`group/avatar inline-flex items-center gap-1.5 shrink-0 select-none transition-transform duration-200 ${interactiveClasses} ${className}`}
+        className={`group/avatar inline-flex items-center gap-1.5 shrink-0 select-none transition-transform duration-150 ${interactiveClasses} ${className}`}
         title={effectiveTitle}
       >
-        <Avatar3DRenderer config={config} size={size} showBorder={showBorder} />
+        <Avatar3DRenderer config={config} size={size} showBorder={showBorder} animate={isOpen || size > 32} />
         {showName && name && (
           <span className="truncate">{name}</span>
         )}
       </div>
 
       {/* CLEAN MINIMAL WHITE FLOATING CARD */}
-      {isOpen && typeof document !== "undefined" && createPortal(
+      {isOpen && resolvedStats && typeof document !== "undefined" && createPortal(
         <div
           onMouseEnter={() => {
             if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
@@ -223,7 +229,7 @@ export const Assignee3DAvatarBadge: React.FC<Assignee3DAvatarBadgeProps> = ({
           {/* Top Header Banner: Star Rating Graphic & CC TEAM */}
           <div className="flex items-center justify-between w-full px-1 mb-2 gap-2">
             {(() => {
-              const rawScore = Number(memberStats.satisfactionScore) || 0;
+              const rawScore = Number(resolvedStats.satisfactionScore) || 0;
               const starCount = rawScore > 0 ? Math.min(5, Math.max(1, Math.round(rawScore))) : 0;
               let ratingLabel = "UNRATED";
               if (starCount === 5) ratingLabel = "EXCELLENT";
@@ -235,7 +241,7 @@ export const Assignee3DAvatarBadge: React.FC<Assignee3DAvatarBadgeProps> = ({
               return (
                 <div
                   className="flex flex-col items-start gap-1 cursor-default"
-                  title={`แบบประเมินความพึงพอใจเฉลี่ย: ${rawScore > 0 ? rawScore.toFixed(1) : "0 (ศูนย์)"} / 5 (รวมงานหลักและงานช่วย ${memberStats.satisfactionCount || 0} งาน)`}
+                  title={`แบบประเมินความพึงพอใจเฉลี่ย: ${rawScore > 0 ? rawScore.toFixed(1) : "0 (ศูนย์)"} / 5 (รวมงานหลักและงานช่วย ${resolvedStats.satisfactionCount || 0} งาน)`}
                 >
                   {/* 5 Stars Row */}
                   <div className="flex items-center gap-1">
@@ -393,25 +399,25 @@ export const Assignee3DAvatarBadge: React.FC<Assignee3DAvatarBadgeProps> = ({
               <div className="bg-white rounded-xl py-1.5 px-1 border border-slate-200/80 flex flex-col items-center justify-center shadow-2xs">
                 <div className="text-[9px] text-slate-500 font-semibold leading-none">ทั้งหมด</div>
                 <div className="font-bold text-slate-800 tabular-nums mt-1 text-sm leading-none">
-                  {memberStats.total}
+                  {resolvedStats.total}
                 </div>
               </div>
               <div className="bg-white rounded-xl py-1.5 px-1 border border-amber-200/80 flex flex-col items-center justify-center shadow-2xs">
                 <div className="text-[9px] text-amber-600 font-semibold leading-none">รอทำ</div>
                 <div className="font-bold text-amber-600 tabular-nums mt-1 text-sm leading-none">
-                  {memberStats.pending}
+                  {resolvedStats.pending}
                 </div>
               </div>
               <div className="bg-white rounded-xl py-1.5 px-1 border border-sky-200/80 flex flex-col items-center justify-center shadow-2xs">
                 <div className="text-[9px] text-sky-600 font-semibold leading-none">กำลังทำ</div>
                 <div className="font-bold text-sky-600 tabular-nums mt-1 text-sm leading-none">
-                  {memberStats.inProgress}
+                  {resolvedStats.inProgress}
                 </div>
               </div>
               <div className="bg-white rounded-xl py-1.5 px-1 border border-emerald-200/80 flex flex-col items-center justify-center shadow-2xs">
                 <div className="text-[9px] text-emerald-600 font-semibold leading-none">เสร็จแล้ว</div>
                 <div className="font-bold text-emerald-600 tabular-nums mt-1 text-sm leading-none">
-                  {memberStats.completed}
+                  {resolvedStats.completed}
                 </div>
               </div>
             </div>
@@ -424,7 +430,7 @@ export const Assignee3DAvatarBadge: React.FC<Assignee3DAvatarBadgeProps> = ({
                   Save Cost
                 </span>
                 <span className="font-bold text-emerald-700 tabular-nums text-[13px] tracking-tight mt-1 leading-none">
-                  ฿{memberStats.saveCost.toLocaleString()}
+                  ฿{resolvedStats.saveCost.toLocaleString()}
                 </span>
               </div>
 
@@ -434,7 +440,7 @@ export const Assignee3DAvatarBadge: React.FC<Assignee3DAvatarBadgeProps> = ({
                   กำไรโครงการ
                 </span>
                 <span className="font-bold text-blue-700 tabular-nums text-[13px] tracking-tight mt-1 leading-none">
-                  ฿{memberStats.profit.toLocaleString()}
+                  ฿{resolvedStats.profit.toLocaleString()}
                 </span>
               </div>
             </div>
@@ -445,3 +451,5 @@ export const Assignee3DAvatarBadge: React.FC<Assignee3DAvatarBadgeProps> = ({
     </>
   );
 };
+
+export const Assignee3DAvatarBadge = React.memo(Assignee3DAvatarBadgeInner);

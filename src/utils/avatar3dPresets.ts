@@ -506,59 +506,82 @@ export const MEMBER_DEFAULT_AVATARS: Record<string, string> = {
   "พี่หนึ่ง": "r2_c6_crew_blue",
 };
 
+// O(1) RAM cache so 300+ rendered avatar badges never hit localStorage + JSON.parse repeatedly
+const _ramAvatarConfigCache = new Map<string, Avatar3DConfig>();
+
 /**
- * Get avatar config for a member (from localStorage cache, global cache, or preset fallback)
+ * Get avatar config for a member (from O(1) RAM cache, localStorage cache, global cache, or preset fallback)
  */
 export function getMemberAvatarConfig(memberNameOrId?: string): Avatar3DConfig {
   if (!memberNameOrId) return AVATAR_16_PRESETS[0].config;
 
   const key = memberNameOrId.trim();
+  const ramHit = _ramAvatarConfigCache.get(key);
+  if (ramHit) return ramHit;
+
   const canonical = resolveCanonicalMemberKey(key);
+  if (canonical) {
+    const canonicalHit = _ramAvatarConfigCache.get(canonical);
+    if (canonicalHit) {
+      _ramAvatarConfigCache.set(key, canonicalHit);
+      return canonicalHit;
+    }
+  }
+
+  let resolved: Avatar3DConfig | null = null;
 
   // 1. Try local storage cache (individual keys and global dictionary)
   if (typeof window !== "undefined") {
     try {
-      // 1.1 Try individual key
       let stored = localStorage.getItem(`cc_avatar_${key}`);
-      if (stored) return JSON.parse(stored);
+      if (stored) resolved = JSON.parse(stored);
 
-      // 1.2 Try canonical key
-      if (canonical && canonical !== key) {
+      if (!resolved && canonical && canonical !== key) {
         stored = localStorage.getItem(`cc_avatar_${canonical}`);
-        if (stored) return JSON.parse(stored);
+        if (stored) resolved = JSON.parse(stored);
       }
 
-      // 1.3 Try global dictionary cache
-      const globalCache = getGlobalAvatarCache();
-      if (globalCache[key]) return globalCache[key];
-      if (canonical && globalCache[canonical]) return globalCache[canonical];
+      if (!resolved) {
+        const globalCache = getGlobalAvatarCache();
+        if (globalCache[key]) resolved = globalCache[key];
+        else if (canonical && globalCache[canonical]) resolved = globalCache[canonical];
+      }
     } catch {
       // fallback
     }
   }
 
   // 2. Try match in member default avatars
-  const presetId = MEMBER_DEFAULT_AVATARS[canonical] || MEMBER_DEFAULT_AVATARS[key];
-  if (presetId) {
-    const found = AVATAR_16_PRESETS.find((p) => p.id === presetId);
-    if (found) return found.config;
+  if (!resolved) {
+    const presetId = MEMBER_DEFAULT_AVATARS[canonical] || MEMBER_DEFAULT_AVATARS[key];
+    if (presetId) {
+      const found = AVATAR_16_PRESETS.find((p) => p.id === presetId);
+      if (found) resolved = found.config;
+    }
   }
 
   // 3. Fallback based on deterministic hash of canonical or key
-  const hashSource = canonical || key;
-  let hash = 0;
-  for (let i = 0; i < hashSource.length; i++) {
-    hash = (hash << 5) - hash + hashSource.charCodeAt(i);
-    hash |= 0;
+  if (!resolved) {
+    const hashSource = canonical || key;
+    let hash = 0;
+    for (let i = 0; i < hashSource.length; i++) {
+      hash = (hash << 5) - hash + hashSource.charCodeAt(i);
+      hash |= 0;
+    }
+    const index = Math.abs(hash) % AVATAR_16_PRESETS.length;
+    resolved = AVATAR_16_PRESETS[index].config;
   }
-  const index = Math.abs(hash) % AVATAR_16_PRESETS.length;
-  return AVATAR_16_PRESETS[index].config;
+
+  _ramAvatarConfigCache.set(key, resolved);
+  if (canonical) _ramAvatarConfigCache.set(canonical, resolved);
+  return resolved;
 }
 
 /**
  * Save avatar config for a member to localStorage and global cache
  */
 export function saveMemberAvatarConfigLocally(memberNameOrId: string, config: Avatar3DConfig) {
+  _ramAvatarConfigCache.clear();
   if (typeof window !== "undefined") {
     try {
       const key = memberNameOrId.trim();
@@ -626,6 +649,7 @@ export function syncAvatarsFromAssignees(assignees: any[]) {
     });
 
     if (changed) {
+      _ramAvatarConfigCache.clear();
       localStorage.setItem(GLOBAL_AVATAR_KEY, JSON.stringify(globalCache));
       window.dispatchEvent(
         new CustomEvent("cc_avatar_updated", {

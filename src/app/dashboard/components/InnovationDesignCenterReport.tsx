@@ -1934,7 +1934,8 @@ export default function InnovationDesignCenterReport({
                   dateFormat="dd/MM/yyyy"
                   placeholderText="วว/ดด/ปปปป"
                   isClearable
-                  popperClassName="z-[9999]"
+                  portalId="cc-datepicker-portal"
+                  popperClassName="z-[100090]"
                   className="w-[98px] bg-slate-50 dark:bg-zinc-900 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 font-bold border border-slate-200 dark:border-zinc-700 hover:border-slate-300 dark:hover:border-zinc-600 focus:border-orange-500 focus:outline-none rounded-md px-1.5 py-0.5 text-center cursor-pointer shadow-2xs text-xs font-mono transition-colors"
                 />
                 <span className="text-slate-400 dark:text-zinc-500 font-sans px-0.5">ถึง</span>
@@ -1953,7 +1954,8 @@ export default function InnovationDesignCenterReport({
                   dateFormat="dd/MM/yyyy"
                   placeholderText="วว/ดด/ปปปป"
                   isClearable
-                  popperClassName="z-[9999]"
+                  portalId="cc-datepicker-portal"
+                  popperClassName="z-[100090]"
                   className="w-[98px] bg-slate-50 dark:bg-zinc-900 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 font-bold border border-slate-200 dark:border-zinc-700 hover:border-slate-300 dark:hover:border-zinc-600 focus:border-orange-500 focus:outline-none rounded-md px-1.5 py-0.5 text-center cursor-pointer shadow-2xs text-xs font-mono transition-colors"
                 />
               </div>

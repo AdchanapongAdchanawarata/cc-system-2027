@@ -2130,7 +2130,8 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                       }}
                       dateFormat="dd/MM/yyyy"
                       placeholderText="วันเริ่มต้น"
-                      popperClassName="z-[9999]"
+                      portalId="cc-datepicker-portal"
+                      popperClassName="z-[100090]"
                       className="flex-1 min-w-0 w-full sm:w-[92px] bg-white dark:bg-zinc-900 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-100 font-bold border border-slate-200 dark:border-zinc-700 hover:border-slate-300 dark:hover:border-zinc-600 focus:border-orange-500 focus:outline-none rounded-md px-1.5 py-0.5 text-center cursor-pointer shadow-2xs text-[11px] font-mono transition-colors"
                     />
                     <span className="text-slate-400 dark:text-zinc-400 font-sans mx-0.5 font-bold text-[11px] shrink-0">ถึง</span>
@@ -2146,7 +2147,8 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                       }}
                       dateFormat="dd/MM/yyyy"
                       placeholderText="วันสิ้นสุด"
-                      popperClassName="z-[9999]"
+                      portalId="cc-datepicker-portal"
+                      popperClassName="z-[100090]"
                       className="flex-1 min-w-0 w-full sm:w-[92px] bg-white dark:bg-zinc-900 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-100 font-bold border border-slate-200 dark:border-zinc-700 hover:border-slate-300 dark:hover:border-zinc-600 focus:border-orange-500 focus:outline-none rounded-md px-1.5 py-0.5 text-center cursor-pointer shadow-2xs text-[11px] font-mono transition-colors"
                     />
                   </div>

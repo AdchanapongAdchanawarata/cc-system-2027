@@ -56,6 +56,7 @@ import { updateGlobalBriefsStatsCache } from "@/utils/avatarMemberStats";
 import TeamDemandOverview from "./analytics/TeamDemandOverview";
 import MemberSpecializationCard from "./analytics/MemberSpecializationCard";
 import CCIncomingProjectsBanner from "./analytics/CCIncomingProjectsBanner";
+import SquadWorkloadBalancePanel from "./analytics/SquadWorkloadBalancePanel";
 import MemberWorkloadHorizontalChart from "./analytics/MemberWorkloadHorizontalChart";
 import IndividualReportView from "./analytics/IndividualReportView";
 import TeamSynthesisDashboard from "./analytics/TeamSynthesisDashboard";
@@ -2333,6 +2334,16 @@ export default function DashboardsView({ currentUserRole: propRole }: Dashboards
                 briefs={effectiveBriefs}
                 assignees={assignees}
                 onSelectBrief={(b) => setSelectedBriefForModal(b)}
+              />
+
+              {/* สมดุลปริมาณภาระงานรายทีม Alpha & Beta เพื่อช่วยกระจายงานอย่างโปร่งใสและยุติธรรม */}
+              <SquadWorkloadBalancePanel
+                briefs={effectiveBriefs}
+                assignees={assignees}
+                onSelectMember={(memberId) => {
+                  const found = memberStats.find((m) => m.assignee_id === memberId);
+                  if (found) setSelectedMember(found);
+                }}
               />
 
               {/* กราฟปริมาณงานรายคน: แผนภูมิแนวนอนเรียงจากคนทำงานมากสุด ผสมสัดส่วนงานรอทำ กำลังทำ เสร็จ และกรอง unit ย่อยได้ */}

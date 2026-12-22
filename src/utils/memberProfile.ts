@@ -874,14 +874,24 @@ export function getLoggedInAssigneeId(
     }
   }
 
-  // 2. Direct name match (e.g. "จ๊อบ AA", "พิม", "วา", "อาร์ม", etc.)
+  // 2. Direct name match (exact first token priority so "จอย" never collides with "เอ็นจอย")
   if (name || fullName) {
+    const targetToken = (name || fullName).split(/\s+/)[0];
+    const byExactToken = assigneeList.find((a) => {
+      const aFirst = (a.name || "").toLowerCase().trim().split(/\s+/)[0];
+      return Boolean(aFirst && targetToken && aFirst === targetToken);
+    });
+    if (byExactToken) {
+      try { localStorage.setItem("cc_user_id", byExactToken.id); } catch {}
+      return byExactToken.id;
+    }
+
     const byName = assigneeList.find(a => {
       const aName = (a.name || "").toLowerCase().trim();
       if (!aName) return false;
       return (
-        (name && (aName.includes(name) || name.includes(aName))) ||
-        (fullName && (aName.includes(fullName) || fullName.includes(aName)))
+        (name && (aName === name || name.includes(aName))) ||
+        (fullName && (aName === fullName || fullName.includes(aName)))
       );
     });
     if (byName) {
@@ -892,5 +902,135 @@ export function getLoggedInAssigneeId(
 
   return "";
 }
+
+/**
+ * คืนทีมหลักของสมาชิก ('alpha' | 'beta' | 'central') ตามที่ตั้งค่าไว้ใน Manage Team
+ */
+export function resolveMemberPrimarySquad(member: any): "alpha" | "beta" | "central" {
+  if (!member) return "central";
+  const squads = getMemberSquads(member);
+  if (squads.length === 1) return squads[0];
+  if (squads.length > 1) return squads[0]; // เช่น ต้า TTY (['alpha', 'beta']) ค่าเริ่มต้นเป็น alpha
+  return "central";
+}
+
+/**
+ * ตรวจสอบว่าเป็นใบงาน Internal ที่พนักงานทีม CC เป็นผู้กรอกบันทึกภารกิจเองหรือไม่
+ * (ไม่นับงาน RSP Press Release และงาน IDC จากฟอร์มลูกค้าภายนอกซึ่งต้องเข้า UNASSIGNED ก่อน)
+ */
+export function isSelfAssignedInternalBrief(brief: any): boolean {
+  if (!brief) return false;
+  const unit = String(brief.unit || "").toLowerCase().trim();
+  const d = brief.details || {};
+  const code = String(d.task_code || d.project_code || "").toUpperCase().trim();
+  const pName = String(brief.project_name || "").toUpperCase().trim();
+  const src = String(d.source || "").toLowerCase().trim();
+  const cat = String(d.category || d.service_category || "").toLowerCase().trim();
+
+  if (unit !== "internal" && !code.startsWith("IT") && !code.startsWith("INT")) {
+    return false;
+  }
+
+  // ยกเว้น RSP และ IDC ที่ส่งมาจากฟอร์มภายนอก
+  const isRsp =
+    Boolean(d.rsp_code) ||
+    code.startsWith("RSP") ||
+    pName.startsWith("[RSP]") ||
+    src === "rsp_press_form" ||
+    src === "rsp-press-form";
+  if (isRsp) return false;
+
+  const isIdc =
+    Boolean(d.idc_code) ||
+    code.startsWith("IDC") ||
+    pName.startsWith("[IDC]") ||
+    pName.startsWith("[ศูนย์ออกแบบนวัตกรรม]") ||
+    src === "idc_form" ||
+    src === "idc-form" ||
+    cat.includes("ให้คำปรึกษาด้านการออกแบบ") ||
+    cat.includes("รับโจทย์ ผู้ประกอบการ");
+  if (isIdc) return false;
+
+  return true;
+}
+
+/**
+ * ค้นหาผู้กรอกงาน Internal และทีมสังกัดโดยอัตโนมัติ (จาก created_by_id, ชื่อผู้ประสานงาน/ผู้บันทึก, อีเมล หรือ assignee_id)
+ */
+export function resolveInternalTaskCreator(
+  brief: any,
+  assignees: readonly any[] | null | undefined
+): {
+  memberId: string | null;
+  memberName: string | null;
+  squad: "alpha" | "beta" | "central" | null;
+} {
+  if (!brief) return { memberId: null, memberName: null, squad: null };
+  const list = assignees || [];
+  const d = brief.details || {};
+
+  const matchById = (id?: string | null) => {
+    if (!id) return null;
+    const found = list.find((a: any) => a.id === id);
+    if (found) return found;
+    const core = CORE_OPERATIONAL_MEMBERS.find((m) => m.id === id);
+    return core || null;
+  };
+
+  const matchByNameOrEmail = (rawName?: string | null, rawEmail?: string | null) => {
+    const cleanEmail = (rawEmail || "").trim().toLowerCase();
+    if (cleanEmail && cleanEmail !== "internal@step.cmu.ac.th" && cleanEmail !== "cc@step.cmu.ac.th") {
+      const byEm = list.find((a: any) => (a.email || "").toLowerCase().trim() === cleanEmail);
+      if (byEm) return byEm;
+      const coreByEm = CORE_OPERATIONAL_MEMBERS.find((m) => m.email.toLowerCase() === cleanEmail);
+      if (coreByEm) return coreByEm;
+    }
+
+    const cleanName = (rawName || "").trim();
+    if (cleanName && cleanName.toLowerCase() !== "internal work" && cleanName !== "ทีม CC") {
+      const lower = cleanName.toLowerCase();
+      const firstToken = lower.split(/\s+/)[0];
+      const byExact = list.find((a: any) => {
+        const aLower = String(a.name || "").trim().toLowerCase();
+        const aFirst = aLower.split(/\s+/)[0];
+        return aLower === lower || (firstToken.length >= 2 && aFirst === firstToken);
+      });
+      if (byExact) return byExact;
+
+      const coreExact = CORE_OPERATIONAL_MEMBERS.find((m) => {
+        const mLower = m.name.toLowerCase();
+        const mFirst = mLower.split(/\s+/)[0];
+        return mLower === lower || (firstToken.length >= 2 && mFirst === firstToken);
+      });
+      if (coreExact) return coreExact;
+    }
+    return null;
+  };
+
+  // ลำดับความสำคัญ: 1. created_by_id -> 2. created_by_name / coordinator_nickname / requester_email -> 3. assignee_id
+  const resolved =
+    matchById(d.created_by_id) ||
+    matchByNameOrEmail(d.created_by_name || brief.coordinator_nickname, brief.requester_email) ||
+    matchById(brief.assignee_id);
+
+  if (!resolved) {
+    return { memberId: null, memberName: null, squad: null };
+  }
+
+  const fullObj = list.find((a: any) => a.id === resolved.id) || resolved;
+  const squads = getMemberSquads(fullObj);
+  let squad: "alpha" | "beta" | "central" = resolveMemberPrimarySquad(fullObj);
+  // หากสมาชิกอยู่ทั้ง 2 ทีม (เช่น ต้า TTY) และเคยระบุ assigned_squad เป็น alpha หรือ beta ไว้ ให้คงค่าทีมนั้นได้
+  if (squads.length > 1 && (d.assigned_squad === "alpha" || d.assigned_squad === "beta")) {
+    squad = d.assigned_squad;
+  }
+
+  return {
+    memberId: resolved.id,
+    memberName: resolved.name,
+    squad,
+  };
+}
+
 
 

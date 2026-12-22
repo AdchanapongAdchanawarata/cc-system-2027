@@ -29,7 +29,7 @@ import StepQuotationModal, { StepQuotationData, formatCurrency } from "./StepQuo
 import { getCloudJson, setCloudJson, CLOUD_KEYS } from "@/utils/cloudSyncService";
 import { RSP_UNIVERSITIES, PressReleaseItem } from "./RspPressReport";
 import { Assignee3DAvatarBadge } from "@/components/Assignee3DAvatarBadge";
-import { isOperationalAssignee, ensureCoreOperationalAssignees, getAssigneeFallbackName, getHistoricalMemberName, resolveTaskSquad } from "@/utils/memberProfile";
+import { isOperationalAssignee, ensureCoreOperationalAssignees, getAssigneeFallbackName, getHistoricalMemberName, resolveTaskSquad, isSelfAssignedInternalBrief, resolveInternalTaskCreator } from "@/utils/memberProfile";
 import SquadAssignmentConfigurator from "./SquadAssignmentConfigurator";
 import { isCcPmProject } from "@/utils/stats";
 import { TaskRevisionEntry } from "@/utils/dataIntegrityGuard";
@@ -269,6 +269,29 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
       });
     }
   }, [brief.id, standardPrice]);
+
+  // Auto-bind Team & Responsible Person to the submitter automatically for INTERNAL tasks (IT70-*)
+  const isAutoInternalBrief = useMemo(() => isSelfAssignedInternalBrief(brief), [brief]);
+  useEffect(() => {
+    if (!isAutoInternalBrief) return;
+    const resolved = resolveInternalTaskCreator(brief, operationalAssignees);
+    if (!resolved.memberId) return;
+
+    const needsAssigneeSync = brief.assignee_id !== resolved.memberId;
+    const needsSquadSync = brief.details?.assigned_squad !== resolved.squad;
+
+    if (needsAssigneeSync || needsSquadSync) {
+      onUpdateField(brief.id, "__batch__", {
+        assignee_id: resolved.memberId,
+        details: {
+          ...brief.details,
+          created_by_id: brief.details?.created_by_id || resolved.memberId,
+          created_by_name: brief.details?.created_by_name || resolved.memberName || brief.coordinator_nickname,
+          assigned_squad: resolved.squad,
+        },
+      });
+    }
+  }, [brief.id, isAutoInternalBrief, operationalAssignees.length]);
 
   // Check if category is "Others"
   const isOthersCategory = 
@@ -1124,7 +1147,9 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                         onUpdateField(brief.id, "status", val);
                       }}
                       options={[
-                        { value: "unassigned", label: "⚪ UNASSIGNED (รอมอบหมาย)" },
+                        ...(!isAutoInternalBrief
+                          ? [{ value: "unassigned", label: "⚪ UNASSIGNED (รอมอบหมาย)" }]
+                          : []),
                         { value: "pending", label: "⏳ TO-DO LIST (รอทำ)" },
                         { value: "in_progress", label: "⚡ IN PROGRESS (กำลังทำ)" },
                         { value: "completed", label: "✅ COMPLETED (เสร็จสิ้น)" },

@@ -15,7 +15,13 @@ import {
 } from "@/utils/contactMemory";
 import ContactMemoryBanner from "@/components/ContactMemoryBanner";
 import { enforceCanonicalBriefIntegrity } from "@/utils/dataIntegrityGuard";
-import { getLoggedInAssigneeId, ensureCoreOperationalAssignees } from "@/utils/memberProfile";
+import {
+  getLoggedInAssigneeId,
+  ensureCoreOperationalAssignees,
+  resolveMemberPrimarySquad,
+  resolveInternalTaskCreator,
+  DEFAULT_MEMBER_METADATA,
+} from "@/utils/memberProfile";
 
 const TEAMS = [
   { abbr: "NMCO", th: "ประสานงานอุทยานฯ ภาคเหนือ และ อว." },
@@ -76,13 +82,21 @@ export default function InternalTaskForm() {
     const fetchAssignees = async () => {
       try {
         const supabase = createClient();
-        const { data } = await supabase.from('assignees').select('id, name, unit, is_active').eq('is_active', true).order('name');
+        const { data } = await supabase.from('assignees').select('id, name, email, unit, is_active').eq('is_active', true).order('name');
         if (data) {
           const core = ensureCoreOperationalAssignees(data);
           setAssignees(core);
           const loggedInId = getLoggedInAssigneeId(core);
           if (loggedInId) {
             setAssigneeId(loggedInId);
+            const me = core.find((m: any) => m.id === loggedInId);
+            if (me) {
+              const meta = DEFAULT_MEMBER_METADATA[me.name];
+              setCoordinatorNickname((prev) => prev || me.name);
+              setSelectedTeam((prev) => prev || "CC");
+              setRequesterEmail((prev) => prev || me.email || meta?.email || "");
+              setRequesterPhone((prev) => prev || (meta?.phone && meta.phone !== "-" ? meta.phone : ""));
+            }
           }
         }
       } catch (e) {
@@ -143,7 +157,16 @@ export default function InternalTaskForm() {
       const supabase = createClient();
       const isQuote = taskCategory === "ทำใบเสนอราคา" || taskCategory === "ทำใบเสนราคา" || taskName.startsWith("[Quotation]") || taskName.includes("ใบเสนอราคา");
       const generatedCode = await generateNextTaskCode("IT");
-      const effectiveAssigneeId = assigneeId || getLoggedInAssigneeId(assignees);
+      const fallbackCreator = resolveInternalTaskCreator(
+        { coordinator_nickname: nick, requester_email: email, assignee_id: assigneeId || null },
+        assignees
+      );
+      const effectiveAssigneeId =
+        assigneeId || getLoggedInAssigneeId(assignees) || fallbackCreator.memberId || "";
+      const effectiveMember = assignees.find((m: any) => m.id === effectiveAssigneeId);
+      const autoSquad = effectiveMember
+        ? resolveMemberPrimarySquad(effectiveMember)
+        : fallbackCreator.squad || "central";
       const nowIso = new Date().toISOString();
 
       const canonical = enforceCanonicalBriefIntegrity({
@@ -157,6 +180,14 @@ export default function InternalTaskForm() {
           description,
           notes: description,
           team,
+          ...(effectiveAssigneeId
+            ? {
+                created_by_id: effectiveAssigneeId,
+                created_by_name: effectiveMember?.name || fallbackCreator.memberName || nick,
+                assigned_squad: autoSquad,
+                assigned_at: nowIso,
+              }
+            : {}),
           ...(isQuote ? {
             save_cost: 100,
             survey_status: 'declined',

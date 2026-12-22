@@ -14,7 +14,8 @@ import ModernSelect, { ModernSelectOption } from "@/components/ModernSelect";
 import CustomSelect from "./CustomSelect";
 import { OFFICIAL_STEP_TEAMS } from "@/utils/teamAnalytics";
 import StepQuotationModal, { StepQuotationData, formatCurrency } from "./StepQuotationModal";
-import { isOperationalAssignee, ensureCoreOperationalAssignees, getLoggedInAssigneeId } from "@/utils/memberProfile";
+import { isOperationalAssignee, ensureCoreOperationalAssignees, getLoggedInAssigneeId, resolveMemberPrimarySquad, getMemberOfficialEmail } from "@/utils/memberProfile";
+import { Assignee3DAvatarBadge } from "@/components/Assignee3DAvatarBadge";
 import { getSavedContact, saveContact } from "@/utils/contactMemory";
 import { enforceCanonicalBriefIntegrity } from "@/utils/dataIntegrityGuard";
 
@@ -520,11 +521,22 @@ export default function InternalTaskModal({ onClose }: { onClose: () => void }) 
 
       // Handle IDC Consultation Form details
       let finalTaskTitle = formData.project_name.trim();
-      let finalCoordinator = selectedAssignee ? selectedAssignee.name : 'Internal Work';
-      let finalRequesterEmail = 'internal@step.cmu.ac.th';
-      let finalDecisionMaker = formData.team || 'CC';
       const effectiveAssigneeId = formData.assignee_id || getLoggedInAssigneeId(assignees);
+      const effectiveAssigneeObj = assignees.find(a => a.id === effectiveAssigneeId) || selectedAssignee;
+      let finalCoordinator = effectiveAssigneeObj ? effectiveAssigneeObj.name : 'Internal Work';
+      let finalRequesterEmail = effectiveAssigneeObj
+        ? getMemberOfficialEmail(effectiveAssigneeObj.name, 'internal@step.cmu.ac.th')
+        : 'internal@step.cmu.ac.th';
+      let finalDecisionMaker = formData.team || 'CC';
       let finalAssigneeId = effectiveAssigneeId || null;
+
+      if (!isConsultationProject && effectiveAssigneeObj) {
+        const autoSquad = resolveMemberPrimarySquad(effectiveAssigneeObj);
+        detailsPayload.created_by_id = effectiveAssigneeObj.id;
+        detailsPayload.created_by_name = effectiveAssigneeObj.name;
+        detailsPayload.assigned_squad = autoSquad;
+        detailsPayload.assigned_at = new Date().toISOString();
+      }
 
       if (isConsultationProject) {
         if (!idcFormData.clientName.trim() || !idcFormData.companyName.trim()) {
@@ -793,20 +805,50 @@ export default function InternalTaskModal({ onClose }: { onClose: () => void }) 
           {/* 2. Assignee & Related Team Row */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             
-            {/* Assignee */}
+            {/* Auto-Assigned Creator & Squad (ผู้กรอกงานและทีมรับผิดชอบอัตโนมัติ) */}
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
                 <User size={14} className="text-[#E03131]" />
-                Assignee (ผู้รับผิดชอบ)
+                ผู้รับผิดชอบ & ทีม (อัตโนมัติ)
               </label>
-              <ModernSelect
-                value={formData.assignee_id}
-                onChange={val => setFormData({ ...formData, assignee_id: val })}
-                options={assigneeOptions}
-                placeholder="Unassigned"
-                searchPlaceholder="ค้นหาชื่อ..."
-                align="center"
-              />
+              {(() => {
+                const activeId = formData.assignee_id || getLoggedInAssigneeId(assignees);
+                const activeMember = assignees.find(a => a.id === activeId);
+                if (activeMember) {
+                  const sq = resolveMemberPrimarySquad(activeMember);
+                  return (
+                    <div className="h-[42px] px-3 rounded-xl border border-slate-200 bg-slate-50/90 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0 truncate">
+                        <Assignee3DAvatarBadge name={activeMember.name} size={22} showBorder />
+                        <span className="text-xs font-extrabold text-slate-900 truncate">
+                          {activeMember.name}
+                        </span>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[9.5px] font-mono font-bold uppercase text-white shrink-0 ${
+                          sq === "alpha"
+                            ? "bg-blue-600"
+                            : sq === "beta"
+                            ? "bg-violet-600"
+                            : "bg-amber-600"
+                        }`}
+                      >
+                        {sq === "alpha" ? "TEAM ALPHA" : sq === "beta" ? "TEAM BETA" : "ส่วนกลาง"}
+                      </span>
+                    </div>
+                  );
+                }
+                return (
+                  <ModernSelect
+                    value={formData.assignee_id}
+                    onChange={val => setFormData({ ...formData, assignee_id: val })}
+                    options={assigneeOptions.filter(o => o.value !== "")}
+                    placeholder="เลือกชื่อผู้บันทึกงาน..."
+                    searchPlaceholder="ค้นหาชื่อ..."
+                    align="center"
+                  />
+                );
+              })()}
             </div>
 
             {/* Related Team */}

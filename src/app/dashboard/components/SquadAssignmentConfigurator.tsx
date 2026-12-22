@@ -11,6 +11,8 @@ import {
   getAssigneeFallbackName,
   getHistoricalMemberName,
   resolveTaskSquad,
+  isSelfAssignedInternalBrief,
+  resolveInternalTaskCreator,
 } from "@/utils/memberProfile";
 import { AssistantAllocation } from "@/utils/stats";
 import { distributeEqualPercentages } from "@/config/goalFrameworkConfig";
@@ -45,6 +47,13 @@ export default function SquadAssignmentConfigurator({
   disabled = false,
 }: SquadAssignmentConfiguratorProps) {
   const [crossPickerMode, setCrossPickerMode] = useState<"alpha" | "beta" | "central" | null>(null);
+  const [showInternalHelperPicker, setShowInternalHelperPicker] = useState(false);
+
+  const isAutoInternal = useMemo(() => isSelfAssignedInternalBrief(brief), [brief]);
+  const internalCreator = useMemo(
+    () => (isAutoInternal ? resolveInternalTaskCreator(brief, assignees) : null),
+    [isAutoInternal, brief, assignees]
+  );
 
   const alphaMembers = useMemo(() => getSquadMembers(assignees, "alpha"), [assignees]);
   const betaMembers = useMemo(() => getSquadMembers(assignees, "beta"), [assignees]);
@@ -270,6 +279,306 @@ export default function SquadAssignmentConfigurator({
       "สมาชิก"
     );
   };
+
+  // Special Streamlined Mode for Self-Submitted INTERNAL Tasks (IT70-*):
+  // Team & Responsible Header are automatically bound to the person who filled out the task!
+  if (isAutoInternal) {
+    const lockedCreatorId = internalCreator?.memberId || currentHeaderId || "";
+    const lockedSquad = internalCreator?.squad || resolvedSquad || "central";
+    const lockedCreatorObj = assignees.find((a) => a.id === lockedCreatorId);
+    const creatorSquads = lockedCreatorObj ? getMemberSquads(lockedCreatorObj) : [];
+    const isCreatorDualSquad = creatorSquads.includes("alpha") && creatorSquads.includes("beta");
+    const lockedCreatorName = lockedCreatorId
+      ? resolveMemberName(lockedCreatorId, brief?.details?.historical_owner_name || brief?.coordinator_nickname)
+      : brief?.coordinator_nickname || "ผู้กรอกงานภายใน";
+
+    const availableInternalHelpers = (assignees || []).filter(
+      (m: any) =>
+        m.is_active !== false &&
+        m.isActive !== false &&
+        m.id !== lockedCreatorId &&
+        !currentAssistants.some((a) => a.assignee_id === m.id)
+    );
+
+    return (
+      <div className="w-full min-w-0 overflow-hidden space-y-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <label className="text-[11px] text-slate-600 font-bold flex items-center gap-1.5">
+            <Users size={12} className="text-slate-500 shrink-0" />
+            <span>ทีมและผู้รับผิดชอบ (อัตโนมัติตามผู้กรอกงาน)</span>
+          </label>
+          {currentAssistants.length >= 1 && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={handleDistributeEqual}
+              className="text-[10.5px] font-bold text-indigo-700 hover:text-white bg-indigo-50 hover:bg-indigo-600 border border-indigo-200 px-2.5 py-0.5 rounded-full transition-all cursor-pointer flex items-center gap-1"
+            >
+              <Sparkles size={10} className="shrink-0" />
+              <span>เฉลี่ย % เท่ากัน</span>
+            </button>
+          )}
+        </div>
+
+        <div
+          className={`w-full min-w-0 overflow-hidden rounded-xl border p-2.5 space-y-2 ${
+            lockedSquad === "alpha"
+              ? "bg-blue-50/45 border-blue-200/85"
+              : lockedSquad === "beta"
+              ? "bg-violet-50/45 border-violet-200/85"
+              : "bg-amber-50/45 border-amber-200/85"
+          }`}
+        >
+          {/* Auto-Assigned Squad Header */}
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase tracking-wider text-white ${
+                  lockedSquad === "alpha"
+                    ? "bg-blue-600"
+                    : lockedSquad === "beta"
+                    ? "bg-violet-600"
+                    : "bg-amber-600"
+                }`}
+              >
+                {lockedSquad === "alpha"
+                  ? "TEAM ALPHA"
+                  : lockedSquad === "beta"
+                  ? "TEAM BETA"
+                  : "ทีมส่วนกลาง"}
+              </span>
+              <span className="text-[10.5px] font-bold text-slate-600">
+                ผูกกับผู้บันทึกงานภายในอัตโนมัติ
+              </span>
+            </div>
+
+            {isCreatorDualSquad && (
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-white border border-slate-200 text-[10px] font-bold">
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => emit(lockedCreatorId, "alpha", currentAssistants)}
+                  className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                    lockedSquad === "alpha" ? "bg-blue-600 text-white" : "text-slate-500"
+                  }`}
+                >
+                  Alpha
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => emit(lockedCreatorId, "beta", currentAssistants)}
+                  className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                    lockedSquad === "beta" ? "bg-violet-600 text-white" : "text-slate-500"
+                  }`}
+                >
+                  Beta
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Locked Submitter / Header Card */}
+          <div className="w-full min-w-0 overflow-hidden px-2.5 py-2 rounded-xl bg-white border border-amber-300 shadow-2xs ring-1 ring-amber-200/60">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <Assignee3DAvatarBadge name={lockedCreatorName} size={24} showBorder />
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-slate-900 truncate">
+                    {lockedCreatorName}
+                  </div>
+                  <div className="text-[10px] text-amber-700 font-semibold flex items-center gap-1">
+                    <Crown size={10} className="text-amber-500 shrink-0" />
+                    <span>ผู้กรอกงาน (รับผิดชอบหลักอัตโนมัติ)</span>
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 font-mono font-extrabold text-[11px]">
+                  {lockedCreatorId ? Math.max(0, 100 - totalAssistantsPct) : 100}%
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200/80 text-emerald-700 font-mono font-bold text-[11px]">
+                  ฿{Math.round((effectiveBaseVal * (lockedCreatorId ? Math.max(0, 100 - totalAssistantsPct) : 100)) / 100).toLocaleString()}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Optional Helpers / Supporters on Internal Task */}
+          {currentAssistants.length > 0 && (
+            <div className="space-y-1.5 pt-1 border-t border-slate-200/70">
+              {currentAssistants.map((ast) => {
+                const mName = resolveMemberName(ast.assignee_id, ast.historical_name);
+                const astBaht = Math.round((effectiveBaseVal * (Number(ast.percentage) || 0)) / 100);
+                const isAstAdmin = ast.squad_role === "admin";
+                return (
+                  <div
+                    key={ast.assignee_id}
+                    className="w-full min-w-0 overflow-hidden px-2.5 py-2 rounded-xl bg-white border border-indigo-200 shadow-2xs space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                        <Assignee3DAvatarBadge name={mName} size={20} showBorder />
+                        <span className="text-xs font-bold text-slate-800 truncate">{mName}</span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200 gap-0.5">
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => {
+                              if (!guardChange()) return;
+                              const next = currentAssistants.map((item) =>
+                                item.assignee_id === ast.assignee_id
+                                  ? { ...item, squad_role: "supporter" as const }
+                                  : item
+                              );
+                              emit(lockedCreatorId || null, lockedSquad, next);
+                            }}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${
+                              !isAstAdmin ? "bg-indigo-600 text-white" : "text-slate-500"
+                            }`}
+                          >
+                            Supporter
+                          </button>
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => {
+                              if (!guardChange()) return;
+                              const next = currentAssistants.map((item) =>
+                                item.assignee_id === ast.assignee_id
+                                  ? { ...item, squad_role: "admin" as const }
+                                  : item
+                              );
+                              emit(lockedCreatorId || null, lockedSquad, next);
+                            }}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${
+                              isAstAdmin ? "bg-teal-600 text-white" : "text-slate-500"
+                            }`}
+                          >
+                            Admin
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => handleRemoveParticipant(ast.assignee_id)}
+                          className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-full cursor-pointer"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="pt-1 border-t border-slate-100 flex items-center justify-between gap-1.5 flex-wrap">
+                      <div className="flex items-center gap-1">
+                        {QUICK_PCT_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => handleChangePercentage(ast.assignee_id, preset)}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold cursor-pointer border ${
+                              ast.percentage === preset
+                                ? "bg-indigo-600 text-white border-indigo-700"
+                                : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
+                            }`}
+                          >
+                            {preset}%
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                        <div className="w-[54px] h-[26px] relative flex items-center bg-slate-50 border border-slate-300 focus-within:bg-white rounded-md px-1.5">
+                          <input
+                            type="number"
+                            min={1}
+                            max={100}
+                            disabled={disabled}
+                            value={ast.percentage === 0 ? "" : ast.percentage}
+                            onChange={(e) => handleChangePercentage(ast.assignee_id, e.target.value)}
+                            onBlur={() => handleBlurPercentage(ast.assignee_id)}
+                            className="w-full bg-transparent pr-3 text-[11px] text-center font-mono font-bold text-slate-800 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          />
+                          <span className="absolute right-1.5 text-[10px] font-bold text-slate-400 pointer-events-none">
+                            %
+                          </span>
+                        </div>
+                        <span className="px-2 h-[26px] rounded-md bg-emerald-50 border border-emerald-200/80 text-emerald-700 font-mono font-bold text-[11px] inline-flex items-center justify-end">
+                          ฿{astBaht.toLocaleString()}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Optional Add Co-Worker Button for Internal Task */}
+          {!disabled && availableInternalHelpers.length > 0 && (
+            <div className="pt-0.5">
+              <button
+                type="button"
+                onClick={() => setShowInternalHelperPicker((prev) => !prev)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 border border-slate-200 hover:border-indigo-300 transition-all cursor-pointer"
+              >
+                <Plus size={12} strokeWidth={2.5} />
+                <span>เพิ่มผู้ช่วยร่วมทำ (แบ่ง % งาน)</span>
+              </button>
+
+              {showInternalHelperPicker && (
+                <div className="mt-1.5 p-2.5 rounded-xl bg-white border border-slate-200 shadow-xs space-y-1.5">
+                  <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-600">
+                    <span>คลิกเลือกผู้ช่วยร่วมทำในภารกิจภายในนี้:</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowInternalHelperPicker(false)}
+                      className="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {availableInternalHelpers.map((m: any) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          if (!guardChange()) return;
+                          const usedPct = currentAssistants.reduce(
+                            (s, a) => s + (Number(a.percentage) || 0),
+                            0
+                          );
+                          const isDefAdmin = getMemberDefaultSquadRole(m) === "admin";
+                          const safePct = Math.max(5, Math.min(isDefAdmin ? 10 : 20, Math.max(5, 90 - usedPct)));
+                          const nextAsts: AssistantAllocation[] = [
+                            ...currentAssistants,
+                            {
+                              assignee_id: m.id,
+                              percentage: safePct,
+                              squad_role: isDefAdmin ? "admin" : "supporter",
+                            },
+                          ];
+                          emit(lockedCreatorId || null, lockedSquad, nextAsts);
+                          setShowInternalHelperPicker(false);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-xs font-semibold text-slate-700 hover:text-indigo-800 transition-all cursor-pointer"
+                      >
+                        <Assignee3DAvatarBadge name={m.name} size={16} showBorder />
+                        <span>{m.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full min-w-0 overflow-hidden space-y-2.5">

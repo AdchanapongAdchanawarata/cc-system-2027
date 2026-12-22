@@ -1076,18 +1076,18 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
             </div>
           )}
 
-          {/* Top Metadata Grid: Staff & Owner */}
+          {/* Top Metadata Grid: 1. CC Staff & Status (Left) | 2. Requester (Right) | 3. Team Alpha/Beta/Delta (Full Width Below) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
             
-            {/* Left Box: CC Staff & Status */}
+            {/* Box 1 (Top-Left): CC Staff & Status */}
             <div className="bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80 flex flex-col justify-between space-y-3.5 shadow-2xs min-w-0 overflow-hidden">
               <div className="min-w-0">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-3 flex items-center gap-1.5">
                   <User size={13} className="text-slate-500" /> CC Staff & Status
                 </h3>
                 
-                <div className="space-y-2.5">
-                  {/* Row 1: Full-width Status so label never truncates */}
+                <div className="space-y-3">
+                  {/* Row 1: Full-width Status */}
                   <div className="text-xs">
                     <label className="block text-[11px] text-slate-500 mb-1.5 font-semibold">สถานะงาน (Status)</label>
                     <CustomSelect
@@ -1158,8 +1158,8 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                     />
                   </div>
 
-                  {/* Row 2: Priority & Deadline (2 Spacious Columns) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  {/* Row 2: Priority & Deadline (2 Symmetrical Columns) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div>
                       <label className="block text-[11px] text-slate-500 mb-1.5 font-semibold">Priority (ความสำคัญ)</label>
                       <CustomSelect
@@ -1175,20 +1175,7 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                     </div>
 
                     <div>
-                      <div className="mb-1.5 flex items-center justify-between">
-                        <label className="text-[11px] text-slate-500 font-semibold">Deadline (กำหนดส่ง)</label>
-                        {(() => {
-                          const slaDays = getLeadTimeForTask(brief.unit, currentCategory, brief.project_name);
-                          return (
-                            <span 
-                              className="text-[10px] text-slate-400 font-normal hover:text-slate-600 transition-colors" 
-                              title={`ระยะเวลามาตรฐานสำหรับงานนี้คือ ${slaDays} วัน`}
-                            >
-                              มาตรฐาน {slaDays} วัน
-                            </span>
-                          );
-                        })()}
-                      </div>
+                      <label className="block text-[11px] text-slate-500 mb-1.5 font-semibold">Deadline (กำหนดส่ง)</label>
                       <DatePicker
                         className="w-full text-xs font-semibold bg-white border border-slate-200 rounded-full px-3 py-2 text-center shadow-2xs hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-800/10 transition-all h-[36px]"
                         selected={effectiveDeadline ? new Date(effectiveDeadline) : null}
@@ -1219,64 +1206,48 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                       />
                     </div>
                   </div>
-                  {(() => {
-                    const slaDays = getLeadTimeForTask(brief.unit, currentCategory, brief.project_name);
-                    if (!effectiveDeadline) return null;
-                    const createdTime = brief.created_at ? new Date(brief.created_at).getTime() : Date.now();
-                    const dueTime = new Date(effectiveDeadline).getTime();
-                    const noticeDays = Math.ceil((dueTime - createdTime) / (1000 * 60 * 60 * 24));
-                    const isSlaBreached = noticeDays >= 0 && noticeDays < slaDays;
-                    if (isSlaBreached) {
-                      return (
-                        <div className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg flex items-center gap-1">
-                          <span>🚨</span>
-                          <span>งานด่วน: สั่งล่วงหน้า {noticeDays} วัน (ระยะเวลามาตรฐานคือ {slaDays} วัน)</span>
-                        </div>
-                      );
-                    }
-                    return null;
-                  })()}
                 </div>
               </div>
 
-              {/* Team Alpha / Beta Squad Assignment Matrix (Header • Supporter • Admin • Cross-Team +Beta/+Alpha) */}
+              {/* SLA & Submission Timing Footer Bar (Balances symmetrically with Requester Organization Footer Bar) */}
               <div className="pt-3 border-t border-slate-200/70">
                 {(() => {
-                  const isPMProject =
-                    isCcPmProject(brief) ||
-                    currentCategory === "PM โครงการของ CC" ||
-                    (brief.details?.category || "").includes("PM โครงการ");
-                  const pmProfit = Number(
-                    brief.details?.profit !== undefined && brief.details?.profit !== null
-                      ? brief.details.profit
-                      : (Number(brief.details?.revenue) || 0) - (Number(brief.details?.cost) || 0)
-                  );
-                  const effectiveBaseVal = isPMProject ? Math.max(0, pmProfit) : currentSaveCost;
+                  const slaDays = getLeadTimeForTask(brief.unit, currentCategory, brief.project_name);
+                  const createdTime = brief.created_at ? new Date(brief.created_at).getTime() : Date.now();
+                  const dueTime = effectiveDeadline ? new Date(effectiveDeadline).getTime() : null;
+                  const noticeDays = dueTime !== null ? Math.ceil((dueTime - createdTime) / (1000 * 60 * 60 * 24)) : null;
+                  const isSlaBreached = noticeDays !== null && noticeDays >= 0 && noticeDays < slaDays;
 
                   return (
-                    <SquadAssignmentConfigurator
-                      brief={brief}
-                      assignees={operationalAssignees}
-                      effectiveBaseVal={effectiveBaseVal}
-                      isPMProject={isPMProject}
-                      onBeforeChange={checkFinancialLock}
-                      onApplyAssignment={(payload) => {
-                        onUpdateField(brief.id, "__batch__", {
-                          assignee_id: payload.assigneeId,
-                          details: {
-                            ...brief.details,
-                            assigned_squad: payload.assignedSquad,
-                            assistants: payload.assistants,
-                          },
-                        });
-                      }}
-                    />
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs text-slate-700 font-bold">
+                          <Clock size={13} className="text-slate-500 shrink-0" />
+                          <span>เกณฑ์ระยะเวลามาตรฐาน (SLA)</span>
+                        </div>
+                        {isSlaBreached ? (
+                          <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 shadow-2xs">
+                            🚨 งานด่วน ({noticeDays}/{slaDays} วัน)
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-white text-slate-700 border border-slate-200 shadow-2xs">
+                            มาตรฐาน {slaDays} วัน
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-2 text-[11px] text-slate-400 flex items-center justify-between">
+                        <span>วันที่ส่งบรีฟเข้าระบบ:</span>
+                        <span className="text-slate-600 font-medium">
+                          {brief.created_at ? new Date(brief.created_at).toLocaleDateString("th-TH") : "-"} (รวม {ages.unassignedDays + ages.pendingDays + ages.inProgressDays} วัน)
+                        </span>
+                      </div>
+                    </>
                   );
                 })()}
               </div>
             </div>
 
-            {/* Right Box: Requester / Owner */}
+            {/* Box 2 (Top-Right): Requester / Owner */}
             <div className="bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80 flex flex-col justify-between space-y-3.5 shadow-2xs">
               <div>
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-3 flex items-center gap-1.5">
@@ -1420,6 +1391,43 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                   </span>
                 </div>
               </div>
+            </div>
+
+            {/* Box 3 (Full-Width Bottom Box): Team Alpha / Beta / Delta Assignment */}
+            <div className="md:col-span-2 bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80 shadow-2xs min-w-0 overflow-hidden">
+              {(() => {
+                const isPMProject =
+                  isCcPmProject(brief) ||
+                  currentCategory === "PM โครงการของ CC" ||
+                  (brief.details?.category || "").includes("PM โครงการ");
+                const pmProfit = Number(
+                  brief.details?.profit !== undefined && brief.details?.profit !== null
+                    ? brief.details.profit
+                    : (Number(brief.details?.revenue) || 0) - (Number(brief.details?.cost) || 0)
+                );
+                const effectiveBaseVal = isPMProject ? Math.max(0, pmProfit) : currentSaveCost;
+
+                return (
+                  <SquadAssignmentConfigurator
+                    brief={brief}
+                    assignees={operationalAssignees}
+                    effectiveBaseVal={effectiveBaseVal}
+                    isPMProject={isPMProject}
+                    wideLayout={true}
+                    onBeforeChange={checkFinancialLock}
+                    onApplyAssignment={(payload) => {
+                      onUpdateField(brief.id, "__batch__", {
+                        assignee_id: payload.assigneeId,
+                        details: {
+                          ...brief.details,
+                          assigned_squad: payload.assignedSquad,
+                          assistants: payload.assistants,
+                        },
+                      });
+                    }}
+                  />
+                );
+              })()}
             </div>
 
           </div>
@@ -3148,7 +3156,7 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                                 : "bg-amber-600"
                             }`}
                           >
-                            {taskSquad === "alpha" ? "TEAM ALPHA" : taskSquad === "beta" ? "TEAM BETA" : "CENTRAL"}
+                            {taskSquad === "alpha" ? "TEAM ALPHA" : taskSquad === "beta" ? "TEAM BETA" : "TEAM DELTA"}
                           </span>
                         )}
                       </span>

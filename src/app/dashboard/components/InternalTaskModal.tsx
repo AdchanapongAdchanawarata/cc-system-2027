@@ -833,7 +833,7 @@ export default function InternalTaskModal({ onClose }: { onClose: () => void }) 
                             : "bg-amber-600"
                         }`}
                       >
-                        {sq === "alpha" ? "TEAM ALPHA" : sq === "beta" ? "TEAM BETA" : "ส่วนกลาง"}
+                        {sq === "alpha" ? "TEAM ALPHA" : sq === "beta" ? "TEAM BETA" : "TEAM DELTA"}
                       </span>
                     </div>
                   );

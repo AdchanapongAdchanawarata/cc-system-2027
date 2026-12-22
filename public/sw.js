@@ -1,5 +1,5 @@
 // CC System Service Worker - Fresh Network First & Legacy Cache Cleaner
-const CACHE_NAME = 'cc-system-v29-squad-workload-balance-and-auto-internal-20261222';
+const CACHE_NAME = 'cc-system-v30-three-box-layout-and-team-delta-20261222';
 const STATIC_ASSETS = [
   '/favicon.ico',
   '/manifest.webmanifest',

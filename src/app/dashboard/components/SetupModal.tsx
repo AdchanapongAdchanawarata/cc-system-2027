@@ -86,7 +86,7 @@ const SQUAD_MEMBERSHIP_OPTIONS: Option[] = [
   { value: "alpha", label: "🔵 ทีม Alpha" },
   { value: "beta", label: "🟣 ทีม Beta" },
   { value: "both", label: "⚡ Alpha + Beta (ทั้ง 2 ทีม)" },
-  { value: "none", label: "⚪ ส่วนกลาง / ไม่สังกัดทีมย่อย" },
+  { value: "none", label: "🟠 ทีม Delta" },
 ];
 
 const DEFAULT_SQUAD_ROLE_OPTIONS: Option[] = [
@@ -590,10 +590,10 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
     if (isReadOnly) return;
     if (
       !confirm(
-        "ยืนยันรีเซ็ตการจัดกลุ่มทีม Alpha & Beta เป็นค่าเริ่มต้นหรือไม่?\n\n" +
+        "ยืนยันรีเซ็ตการจัดกลุ่มทีม Alpha, Beta & Delta เป็นค่าเริ่มต้นหรือไม่?\n\n" +
         "• ทีม Alpha: พิม AC, นิน MTN, เอ็นจอย SLR, เตนท์ TC, ต้า TTY (Admin)\n" +
         "• ทีม Beta: จอย RL, เยียร์ LLP, แก้ว KYK, โอ๊ต CNB, ต้า TTY (Admin)\n" +
-        "• ส่วนกลาง/บริหาร: จ๊อบ AA, วา WK, ก้อง IK"
+        "• ทีม Delta: จ๊อบ AA, วา WK, ก้อง IK"
       )
     ) {
       return;
@@ -934,16 +934,16 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
           {/* TAB 1: MANAGE TEAM */}
           {activeTab === "team" && (
             <div className="space-y-6">
-              {/* Squad Overview Card: Team Alpha & Team Beta */}
+              {/* Squad Overview Card: Team Alpha, Team Beta & Team Delta */}
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
                   <div>
                     <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
                       <Users size={16} className="text-blue-600" />
-                      การจัดกลุ่มทีมรับผิดชอบงาน (Team Alpha & Team Beta Configuration)
+                      การจัดกลุ่มทีมรับผิดชอบงาน (Team Alpha • Team Beta • Team Delta)
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      กำหนดว่าสมาชิกแต่ละคนอยู่ทีม Alpha, ทีม Beta, อยู่ทั้ง 2 ทีม (เช่น Admin) หรือส่วนกลาง สามารถปรับเปลี่ยนในตารางด้านล่างได้ตลอดเวลาตามความเหมาะสม
+                      กำหนดว่าสมาชิกแต่ละคนอยู่ทีม Alpha, ทีม Beta, อยู่ทั้ง 2 ทีม (เช่น Admin) หรือทีม Delta สามารถปรับเปลี่ยนในตารางด้านล่างได้ตลอดเวลาตามความเหมาะสม
                     </p>
                   </div>
                   {!isReadOnly && (
@@ -953,7 +953,7 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                       className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
                     >
                       <RotateCcw size={13} />
-                      <span>ค่าเริ่มต้น Alpha / Beta</span>
+                      <span>ค่าเริ่มต้น Alpha / Beta / Delta</span>
                     </button>
                   )}
                 </div>
@@ -1019,14 +1019,14 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                     </div>
                   </div>
 
-                  {/* Central / Management Leads Summary */}
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+                  {/* Team Delta Summary */}
+                  <div className="p-3.5 rounded-xl bg-amber-50/50 border border-amber-200/80 space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-extrabold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                      <span className="text-xs font-extrabold text-amber-800 uppercase tracking-wider flex items-center gap-1.5">
                         <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                        ส่วนกลาง / หัวหน้าสายงาน
+                        TEAM DELTA
                       </span>
-                      <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">
+                      <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
                         {
                           assignees.filter(
                             (a) =>
@@ -1051,7 +1051,7 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                         .map((m) => (
                           <span
                             key={m.id}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-white text-slate-700 border border-slate-200"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-white text-slate-800 border border-amber-200"
                           >
                             {m.name}
                           </span>
@@ -1254,13 +1254,13 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                                       ? "bg-violet-50 text-violet-800 border-violet-200"
                                       : squadsToMembershipOption(a.squads) === "both"
                                       ? "bg-teal-50 text-teal-800 border-teal-200"
-                                      : "bg-slate-100 text-slate-600 border-slate-200"
+                                      : "bg-amber-50 text-amber-800 border-amber-200"
                                   }`}
                                 >
                                   <option value="alpha">🔵 ทีม Alpha</option>
                                   <option value="beta">🟣 ทีม Beta</option>
                                   <option value="both">⚡ Alpha + Beta</option>
-                                  <option value="none">⚪ ส่วนกลาง</option>
+                                  <option value="none">🟠 ทีม Delta</option>
                                 </select>
                                 {squadsToMembershipOption(a.squads) !== "none" && (
                                   <button

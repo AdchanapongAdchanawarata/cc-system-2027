@@ -791,7 +791,7 @@ export default function SquadWorkloadBalancePanel({
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50/80 text-amber-900 border border-amber-200 font-semibold">
               <ShieldCheck size={13} className="text-amber-600" />
               <span>
-                ทีมส่วนกลาง / หัวหน้าสายงาน ({centralStats.memberCount} คน): ถือในมือ{" "}
+                ทีม Delta ({centralStats.memberCount} คน): ถือในมือ{" "}
                 <strong>{centralStats.activeCount}</strong> งาน • สะสม{" "}
                 <strong>{centralStats.totalCount}</strong> งาน (฿{centralStats.portfolioValue.toLocaleString()})
               </span>

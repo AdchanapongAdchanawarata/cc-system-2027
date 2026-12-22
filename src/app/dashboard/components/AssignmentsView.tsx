@@ -870,7 +870,7 @@ export default function AssignmentsView() {
       if (hasAssigneeUpdate && nextAssigneeId !== prevAssigneeId && nextAssigneeId) {
         const assignee = assignees.find(a => a.id === nextAssigneeId);
         const sq = nextDetails.assigned_squad;
-        const sqTag = sq === 'alpha' ? 'ทีม Alpha • ' : sq === 'beta' ? 'ทีม Beta • ' : '';
+        const sqTag = sq === 'alpha' ? 'ทีม Alpha • ' : sq === 'beta' ? 'ทีม Beta • ' : sq === 'central' ? 'ทีม Delta • ' : '';
         if (assignee) {
           showToast(
             !prevAssigneeId
@@ -1747,16 +1747,17 @@ export default function AssignmentsView() {
         return false;
       }
 
-      // 2. Filter by Team Squad (squad:alpha / squad:beta) or Assignee (supports multi-select comparison and unassigned)
+      // 2. Filter by Team Squad (squad:alpha / squad:beta / squad:delta) or Assignee (supports multi-select comparison and unassigned)
       if (selectedAssigneeIds.length > 0) {
         const bSquad = resolveTaskSquad(b, assignees);
         const matchesSquadAlpha = selectedAssigneeIds.includes('squad:alpha') && bSquad === 'alpha';
         const matchesSquadBeta = selectedAssigneeIds.includes('squad:beta') && bSquad === 'beta';
+        const matchesSquadDelta = selectedAssigneeIds.includes('squad:delta') && bSquad === 'central';
         const matchesPrimary = b.assignee_id && selectedAssigneeIds.includes(b.assignee_id);
         const matchesAssistant = b.details?.assistants && Array.isArray(b.details.assistants) &&
           b.details.assistants.some((ast: any) => selectedAssigneeIds.includes(ast.assignee_id) && Number(ast.percentage) > 0);
         const matchesUnassigned = selectedAssigneeIds.includes('unassigned') && !b.assignee_id;
-        if (!matchesSquadAlpha && !matchesSquadBeta && !matchesPrimary && !matchesAssistant && !matchesUnassigned) return false;
+        if (!matchesSquadAlpha && !matchesSquadBeta && !matchesSquadDelta && !matchesPrimary && !matchesAssistant && !matchesUnassigned) return false;
       }
 
       // 3. Quick Filter (my_tasks, unassigned, overdue, due_48h)
@@ -1961,6 +1962,8 @@ export default function AssignmentsView() {
                       ? 'ทีม Alpha'
                       : selectedAssigneeIds[0] === 'squad:beta'
                       ? 'ทีม Beta'
+                      : selectedAssigneeIds[0] === 'squad:delta'
+                      ? 'ทีม Delta'
                       : assignees.find(a => a.id === selectedAssigneeIds[0])?.name || (selectedAssigneeIds[0] === 'unassigned' ? 'ยังไม่ระบุ' : 'กรอง 1 รายการ'))
                   : `กรองทีม/คน (${selectedAssigneeIds.length})`}
               </span>
@@ -2008,15 +2011,17 @@ export default function AssignmentsView() {
                       {selectedAssigneeIds.length === 0 && <Check size={13} className="text-[#f97316]" />}
                     </button>
 
-                    {/* Squad Quick Filters: Team Alpha & Team Beta */}
+                    {/* Squad Quick Filters: Team Alpha, Team Beta & Team Delta */}
                     {(() => {
                       const scopedBriefs = activeBriefs.filter(b => isBriefInUnitTab(b, filter));
                       const alphaCount = scopedBriefs.filter(b => resolveTaskSquad(b, assignees) === 'alpha').length;
                       const betaCount = scopedBriefs.filter(b => resolveTaskSquad(b, assignees) === 'beta').length;
+                      const deltaCount = scopedBriefs.filter(b => resolveTaskSquad(b, assignees) === 'central').length;
                       const isAlphaSel = selectedAssigneeIds.includes('squad:alpha');
                       const isBetaSel = selectedAssigneeIds.includes('squad:beta');
+                      const isDeltaSel = selectedAssigneeIds.includes('squad:delta');
                       return (
-                        <div className="grid grid-cols-2 gap-1.5 pt-1">
+                        <div className="grid grid-cols-3 gap-1 pt-1">
                           <button
                             type="button"
                             onClick={() => {
@@ -2026,13 +2031,13 @@ export default function AssignmentsView() {
                                 setSelectedAssigneeIds([...selectedAssigneeIds, 'squad:alpha']);
                               }
                             }}
-                            className={`px-2.5 py-1.5 rounded-xl text-left transition-all flex items-center justify-between cursor-pointer border ${
+                            className={`px-2 py-1.5 rounded-xl text-left transition-all flex items-center justify-between cursor-pointer border ${
                               isAlphaSel
                                 ? "bg-blue-600 text-white border-blue-700 font-bold"
                                 : "bg-blue-50/60 hover:bg-blue-100/80 text-blue-800 border-blue-200 font-semibold"
                             }`}
                           >
-                            <span>ทีม Alpha</span>
+                            <span className="text-[11px] truncate">Alpha</span>
                             <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${isAlphaSel ? "bg-blue-500 text-white" : "bg-white text-blue-700"}`}>
                               {alphaCount}
                             </span>
@@ -2046,15 +2051,35 @@ export default function AssignmentsView() {
                                 setSelectedAssigneeIds([...selectedAssigneeIds, 'squad:beta']);
                               }
                             }}
-                            className={`px-2.5 py-1.5 rounded-xl text-left transition-all flex items-center justify-between cursor-pointer border ${
+                            className={`px-2 py-1.5 rounded-xl text-left transition-all flex items-center justify-between cursor-pointer border ${
                               isBetaSel
                                 ? "bg-violet-600 text-white border-violet-700 font-bold"
                                 : "bg-violet-50/60 hover:bg-violet-100/80 text-violet-800 border-violet-200 font-semibold"
                             }`}
                           >
-                            <span>ทีม Beta</span>
+                            <span className="text-[11px] truncate">Beta</span>
                             <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${isBetaSel ? "bg-violet-500 text-white" : "bg-white text-violet-700"}`}>
                               {betaCount}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isDeltaSel) {
+                                setSelectedAssigneeIds(selectedAssigneeIds.filter(id => id !== 'squad:delta'));
+                              } else {
+                                setSelectedAssigneeIds([...selectedAssigneeIds, 'squad:delta']);
+                              }
+                            }}
+                            className={`px-2 py-1.5 rounded-xl text-left transition-all flex items-center justify-between cursor-pointer border ${
+                              isDeltaSel
+                                ? "bg-amber-600 text-white border-amber-700 font-bold"
+                                : "bg-amber-50/60 hover:bg-amber-100/80 text-amber-800 border-amber-200 font-semibold"
+                            }`}
+                          >
+                            <span className="text-[11px] truncate">Delta</span>
+                            <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${isDeltaSel ? "bg-amber-500 text-white" : "bg-white text-amber-700"}`}>
+                              {deltaCount}
                             </span>
                           </button>
                         </div>
@@ -2787,10 +2812,10 @@ export default function AssignmentsView() {
                                     setQuickAssignBriefId(brief.id);
                                   }}
                                   className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-blue-700 bg-slate-100/90 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 px-2 py-0.5 rounded-full transition-all cursor-pointer truncate"
-                                  title="คลิกเพื่อเลือกทีม Alpha หรือ Beta และกำหนด Header / Supporter / Admin"
+                                  title="คลิกเพื่อเลือกทีม Alpha, Beta หรือ Delta และกำหนด Header / Supporter / Admin"
                                 >
                                   <Users size={11} className="shrink-0" />
-                                  <span className="truncate">เลือกทีม Alpha / Beta</span>
+                                  <span className="truncate">เลือกทีมรับผิดชอบ</span>
                                 </button>
                               );
                             }
@@ -2807,9 +2832,9 @@ export default function AssignmentsView() {
                                     ? "bg-blue-50/70 hover:bg-blue-100/80 border-blue-200/90 text-blue-950 dark:bg-blue-950/50 dark:border-blue-800 dark:text-blue-200"
                                     : taskSquad === "beta"
                                     ? "bg-violet-50/70 hover:bg-violet-100/80 border-violet-200/90 text-violet-950 dark:bg-violet-950/50 dark:border-violet-800 dark:text-violet-200"
-                                    : "bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800 dark:bg-zinc-800 dark:border-zinc-700 dark:text-zinc-200"
+                                    : "bg-amber-50/70 hover:bg-amber-100/80 border-amber-200/90 text-amber-950 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-200"
                                 }`}
-                                title="คลิกเพื่อปรับทีม Alpha / Beta, Header, Supporter และ Admin (%)"
+                                title="คลิกเพื่อปรับทีม Alpha / Beta / Delta, Header, Supporter และ Admin (%)"
                               >
                                 {taskSquad && (
                                   <span
@@ -2821,7 +2846,7 @@ export default function AssignmentsView() {
                                         : "bg-amber-600"
                                     }`}
                                   >
-                                    {taskSquad === "alpha" ? "ALPHA" : taskSquad === "beta" ? "BETA" : "LEAD"}
+                                    {taskSquad === "alpha" ? "ALPHA" : taskSquad === "beta" ? "BETA" : "DELTA"}
                                   </span>
                                 )}
                                 {resolvedName ? (

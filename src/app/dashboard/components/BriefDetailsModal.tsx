@@ -29,7 +29,8 @@ import StepQuotationModal, { StepQuotationData, formatCurrency } from "./StepQuo
 import { getCloudJson, setCloudJson, CLOUD_KEYS } from "@/utils/cloudSyncService";
 import { RSP_UNIVERSITIES, PressReleaseItem } from "./RspPressReport";
 import { Assignee3DAvatarBadge } from "@/components/Assignee3DAvatarBadge";
-import { isOperationalAssignee, ensureCoreOperationalAssignees, getAssigneeFallbackName, getHistoricalMemberName } from "@/utils/memberProfile";
+import { isOperationalAssignee, ensureCoreOperationalAssignees, getAssigneeFallbackName, getHistoricalMemberName, resolveTaskSquad } from "@/utils/memberProfile";
+import SquadAssignmentConfigurator from "./SquadAssignmentConfigurator";
 import { isCcPmProject } from "@/utils/stats";
 import { TaskRevisionEntry } from "@/utils/dataIntegrityGuard";
 import {
@@ -301,6 +302,7 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
       selected_okr: snap.selected_okr ?? brief.details?.selected_okr,
       okr_kr: snap.okr_kr ?? brief.details?.okr_kr,
       r_metrics: snap.r_metrics ?? brief.details?.r_metrics,
+      assigned_squad: snap.assigned_squad ?? brief.details?.assigned_squad,
       assistants: snap.assistants ?? [],
     };
     if (snap.revenue !== undefined) restoredDetails.revenue = snap.revenue;
@@ -1037,52 +1039,12 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                 </h3>
                 
                 <div className="space-y-3">
-                  {/* Row 1: Assignee & Status (2 Columns, plenty of room for names and status labels) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    <div>
-                      <label className="block text-[11px] text-slate-500 mb-1.5 font-semibold">Assignee (ผู้รับผิดชอบ)</label>
-                      <CustomSelect
-                        triggerClassName="w-full text-xs font-semibold bg-white border border-slate-200 rounded-full px-3.5 py-2 shadow-2xs hover:border-slate-300 transition-all h-[36px] flex items-center justify-between text-left"
-                        placeholder="Unassigned"
-                        value={brief.assignee_id || ""}
-                        onChange={(val) => onUpdateField(brief.id, "assignee_id", val)}
-                        renderValue={(val) => {
-                          const matched = operationalAssignees.find((a: any) => a.id === val) || assignees.find((a: any) => a.id === val);
-                          const resolvedName = matched?.name || getAssigneeFallbackName(val);
-                          if (!resolvedName) {
-                            const isDone = brief.status === "completed" || brief.status === "complete";
-                            const histName = isDone ? getHistoricalMemberName(val, brief.details?.historical_owner_name) : null;
-                            if (histName) {
-                              return <span className="truncate text-slate-600">{histName}</span>;
-                            }
-                            return "Unassigned (รอมอบหมาย)";
-                          }
-                          return (
-                            <div className="flex items-center gap-2 truncate">
-                              <Assignee3DAvatarBadge name={resolvedName} size={20} showBorder />
-                              <span className="truncate">{resolvedName}</span>
-                            </div>
-                          );
-                        }}
-                        options={[
-                          { value: "", label: "Unassigned (รอมอบหมาย)" },
-                          ...operationalAssignees.map((a: any) => ({ 
-                            value: a.id, 
-                            label: (
-                              <div className="flex items-center gap-2">
-                                <Assignee3DAvatarBadge name={a.name} size={20} showBorder />
-                                <span>{a.name}</span>
-                              </div>
-                            )
-                          }))
-                        ]}
-                      />
-                    </div>
-
+                  {/* Row 1: Status, Priority, Deadline */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
                     <div>
                       <label className="block text-[11px] text-slate-500 mb-1.5 font-semibold">สถานะงาน (Status)</label>
                       <CustomSelect
-                        triggerClassName="w-full text-xs font-bold bg-white border border-slate-200 rounded-full px-3.5 py-2 shadow-2xs hover:border-slate-300 transition-all h-[36px] flex items-center justify-between text-left"
+                        triggerClassName="w-full text-xs font-bold bg-white border border-slate-200 rounded-full px-3 py-2 shadow-2xs hover:border-slate-300 transition-all h-[36px] flex items-center justify-between text-left"
                         value={
                           !brief.assignee_id && (brief.status === 'pending' || brief.status === 'unassigned')
                             ? "unassigned"
@@ -1090,8 +1052,15 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                         }
                         onChange={(val) => {
                           if (val === "unassigned") {
-                            onUpdateField(brief.id, "assignee_id", "");
-                            onUpdateField(brief.id, "status", "pending");
+                            onUpdateField(brief.id, "__batch__", {
+                              assignee_id: null,
+                              status: "pending",
+                              details: {
+                                ...brief.details,
+                                assigned_squad: null,
+                                assistants: [],
+                              },
+                            });
                             setSurveyNotifySuccess("⚪ ย้ายงานไปสถานะ UNASSIGNED (รอมอบหมาย)");
                             return;
                           }
@@ -1139,14 +1108,11 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                         ]}
                       />
                     </div>
-                  </div>
 
-                  {/* Row 2: Priority, Deadline (2 Columns - Symmetrical with Requester Card) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                     <div>
                       <label className="block text-[11px] text-slate-500 mb-1.5 font-semibold">Priority (ความสำคัญ)</label>
                       <CustomSelect
-                        triggerClassName="w-full text-xs font-semibold bg-white border border-slate-200 rounded-full px-3.5 py-2 shadow-2xs hover:border-slate-300 transition-all h-[36px] flex items-center justify-between text-left"
+                        triggerClassName="w-full text-xs font-semibold bg-white border border-slate-200 rounded-full px-3 py-2 shadow-2xs hover:border-slate-300 transition-all h-[36px] flex items-center justify-between text-left"
                         value={brief.priority || "Medium"}
                         onChange={(val) => onUpdateField(brief.id, "priority", val)}
                         options={[
@@ -1167,7 +1133,7 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                               className="text-[10px] text-slate-400 font-normal hover:text-slate-600 transition-colors" 
                               title={`ระยะเวลามาตรฐานสำหรับงานนี้คือ ${slaDays} วัน`}
                             >
-                              มาตรฐาน {slaDays} วัน
+                              {slaDays}d
                             </span>
                           );
                         })()}
@@ -1200,198 +1166,62 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                         dateFormat="yyyy-MM-dd"
                         placeholderText="Select date"
                       />
-                      {(() => {
-                        const slaDays = getLeadTimeForTask(brief.unit, currentCategory, brief.project_name);
-                        if (!effectiveDeadline) return null;
-                        const createdTime = brief.created_at ? new Date(brief.created_at).getTime() : Date.now();
-                        const dueTime = new Date(effectiveDeadline).getTime();
-                        const noticeDays = Math.ceil((dueTime - createdTime) / (1000 * 60 * 60 * 24));
-                        const isSlaBreached = noticeDays >= 0 && noticeDays < slaDays;
-                        if (isSlaBreached) {
-                          return (
-                            <div className="mt-1.5 text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-1 rounded-lg flex items-center gap-1">
-                              <span>🚨</span>
-                              <span>งานด่วน: สั่งล่วงหน้า {noticeDays} วัน (ระยะเวลามาตรฐานคือ {slaDays} วัน)</span>
-                            </div>
-                          );
-                        }
-                        return null;
-                      })()}
                     </div>
                   </div>
+                  {(() => {
+                    const slaDays = getLeadTimeForTask(brief.unit, currentCategory, brief.project_name);
+                    if (!effectiveDeadline) return null;
+                    const createdTime = brief.created_at ? new Date(brief.created_at).getTime() : Date.now();
+                    const dueTime = new Date(effectiveDeadline).getTime();
+                    const noticeDays = Math.ceil((dueTime - createdTime) / (1000 * 60 * 60 * 24));
+                    const isSlaBreached = noticeDays >= 0 && noticeDays < slaDays;
+                    if (isSlaBreached) {
+                      return (
+                        <div className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg flex items-center gap-1">
+                          <span>🚨</span>
+                          <span>งานด่วน: สั่งล่วงหน้า {noticeDays} วัน (ระยะเวลามาตรฐานคือ {slaDays} วัน)</span>
+                        </div>
+                      );
+                    }
+                    return null;
+                  })()}
                 </div>
               </div>
 
-              {/* Assistants Sub-section inside CC Staff */}
-              <div className="pt-3 border-t border-slate-200/70 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <Users size={13} className="text-slate-500 shrink-0" />
-                    <span className="text-xs text-slate-700 font-bold truncate">ผู้ช่วยรับผิดชอบ (Assistants)</span>
-                    {(() => {
-                      const isPMProject = currentCategory === "PM โครงการของ CC" || brief.details?.category === "PM โครงการของ CC" || (brief.details?.category || "").includes("PM โครงการ") || brief.details?.project_code !== undefined || (brief.project_name || "").includes("PM โครงการ") || (brief.project_name || "").startsWith("[PM]");
-                      if (!isPMProject) return null;
-                      return (
-                        <span 
-                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200/90 px-2 py-0.5 rounded-full shrink-0"
-                          title="คิดสัดส่วนเงินจาก % กำไรสุทธิ (Profit) ของโครงการ"
-                        >
-                          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
-                          คิดจาก % กำไร
-                        </span>
-                      );
-                    })()}
-                  </div>
-                  <button 
-                    type="button"
-                    onClick={() => {
-                      const currentAssistants = brief.details?.assistants || [];
-                      onUpdateField(brief.id, 'details', {
-                        ...brief.details,
-                        assistants: [...currentAssistants, { assignee_id: '', percentage: 20 }]
-                      });
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#e03131] hover:text-white bg-rose-50 hover:bg-[#e03131] border border-rose-200 hover:border-[#e03131] rounded-full transition-all cursor-pointer shadow-2xs shrink-0"
-                  >
-                    <Plus size={11} strokeWidth={2.5} className="shrink-0" />
-                    <span>ขอผู้ช่วย</span>
-                  </button>
-                </div>
+              {/* Team Alpha / Beta Squad Assignment Matrix (Header • Supporter • Admin • Cross-Team +Beta/+Alpha) */}
+              <div className="pt-3 border-t border-slate-200/70">
+                {(() => {
+                  const isPMProject =
+                    isCcPmProject(brief) ||
+                    currentCategory === "PM โครงการของ CC" ||
+                    (brief.details?.category || "").includes("PM โครงการ");
+                  const pmProfit = Number(
+                    brief.details?.profit !== undefined && brief.details?.profit !== null
+                      ? brief.details.profit
+                      : (Number(brief.details?.revenue) || 0) - (Number(brief.details?.cost) || 0)
+                  );
+                  const effectiveBaseVal = isPMProject ? Math.max(0, pmProfit) : currentSaveCost;
 
-                {!(brief.details?.assistants && brief.details.assistants.length > 0) ? (
-                  <div className="text-[11px] text-slate-400 italic py-1">
-                    ไม่มีผู้ช่วย (กด "+ ขอผู้ช่วย" เพื่อแบ่งสัดส่วน % งาน)
-                  </div>
-                ) : (
-                  <div className="space-y-1.5 pt-1">
-                    {(() => {
-                      const isPMProject = currentCategory === "PM โครงการของ CC" || brief.details?.category === "PM โครงการของ CC" || (brief.details?.category || "").includes("PM โครงการ") || brief.details?.project_code !== undefined || (brief.project_name || "").includes("PM โครงการ") || (brief.project_name || "").startsWith("[PM]");
-                      const pmProfit = Number(brief.details?.profit !== undefined && brief.details?.profit !== null
-                        ? brief.details.profit
-                        : ((Number(brief.details?.revenue) || 0) - (Number(brief.details?.cost) || 0)));
-                      const effectiveBaseVal = isPMProject ? pmProfit : currentSaveCost;
-
-                      return (
-                        <>
-                          {(brief.details.assistants).map((assistant: any, index: number) => {
-                            const assistantBaht = Math.round((effectiveBaseVal * (Number(assistant.percentage) || 0)) / 100);
-                            return (
-                              <div key={index} className="flex items-center gap-2 group">
-                                <div className="flex-1 relative min-w-0">
-                                  <CustomSelect 
-                                    triggerClassName="w-full text-slate-700 font-medium bg-white border border-slate-200 rounded-full px-3 py-1 shadow-xs hover:border-slate-300 transition-colors truncate text-[12px] h-[32px] flex items-center justify-between"
-                                    dropdownClassName="w-48 text-[12px]"
-                                    placeholder="เลือกผู้ช่วย..."
-                                    value={assistant.assignee_id || ""}
-                                    renderValue={(val) => {
-                                      const matched = operationalAssignees.find((a: any) => a.id === val) || assignees.find((a: any) => a.id === val);
-                                      return (
-                                        matched?.name ||
-                                        getAssigneeFallbackName(val) ||
-                                        getHistoricalMemberName(val, assistant.historical_name || assistant.name) ||
-                                        "เลือกผู้ช่วย..."
-                                      );
-                                    }}
-                                    onChange={(val) => {
-                                      const newAssistants = [...(brief.details.assistants)];
-                                      newAssistants[index].assignee_id = val;
-                                      if (!Number(newAssistants[index].percentage) || Number(newAssistants[index].percentage) <= 0) {
-                                        newAssistants[index].percentage = 20;
-                                      }
-                                      onUpdateField(brief.id, 'details', { ...brief.details, assistants: newAssistants });
-                                    }}
-                                    options={[
-                                      { value: "", label: "เลือกผู้ช่วย..." },
-                                      ...operationalAssignees
-                                        .filter((a: any) => a.id !== brief.assignee_id && !brief.details.assistants.some((ast: any, i: number) => i !== index && ast.assignee_id === a.id))
-                                        .map((a: any) => ({ value: a.id, label: a.name }))
-                                    ]}
-                                  />
-                                </div>
-                                <div className="w-[76px] relative flex items-center border border-slate-200 focus-within:border-slate-400 rounded-full bg-white shadow-xs transition-colors h-[32px] shrink-0 px-2">
-                                  <input 
-                                    type="number" 
-                                    min="1" 
-                                    max="100" 
-                                    className="w-full bg-transparent pl-1 pr-4 py-0.5 text-[12px] text-center focus:outline-none font-semibold text-slate-700 font-mono no-spinner [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                    value={assistant.percentage === 0 ? '' : assistant.percentage}
-                                    placeholder="20"
-                                    onChange={(e) => {
-                                      const newAssistants = [...(brief.details.assistants)];
-                                      newAssistants[index].percentage = parseInt(e.target.value) || 0;
-                                      onUpdateField(brief.id, 'details', { ...brief.details, assistants: newAssistants });
-                                    }}
-                                    onBlur={() => {
-                                      const currentPct = Number(brief.details?.assistants?.[index]?.percentage) || 0;
-                                      if (currentPct <= 0) {
-                                        const newAssistants = [...(brief.details.assistants)];
-                                        if (!newAssistants[index].assignee_id) {
-                                          newAssistants.splice(index, 1);
-                                        } else {
-                                          newAssistants[index].percentage = 10;
-                                        }
-                                        onUpdateField(brief.id, 'details', { ...brief.details, assistants: newAssistants });
-                                      }
-                                    }}
-                                  />
-                                  <span className="absolute right-2.5 text-slate-400 text-[11px] pointer-events-none font-bold">%</span>
-                                </div>
-                                <div 
-                                  className="text-[11px] font-mono font-semibold px-2.5 py-1 rounded-full shrink-0 min-w-[70px] text-right text-emerald-700 bg-emerald-50/80 border border-emerald-200/60 h-[32px] flex items-center justify-end"
-                                  title={isPMProject ? "ส่วนแบ่งกำไร (Profit) ของผู้ช่วยท่านนี้" : "มูลค่า Save Cost ของผู้ช่วยท่านนี้"}
-                                >
-                                  ฿{assistantBaht.toLocaleString()}
-                                </div>
-                                <button 
-                                  type="button"
-                                  onClick={() => {
-                                    const newAssistants = [...(brief.details.assistants)];
-                                    newAssistants.splice(index, 1);
-                                    onUpdateField(brief.id, 'details', { ...brief.details, assistants: newAssistants });
-                                  }}
-                                  className="text-slate-300 hover:text-rose-500 p-1.5 rounded-full hover:bg-rose-50 transition-colors cursor-pointer"
-                                  title="ลบผู้ช่วย"
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              </div>
-                            );
-                          })}
-                          
-                          {(() => {
-                            const totalPercent = (brief.details?.assistants || []).reduce((sum: number, a: any) => sum + (Number(a.percentage) || 0), 0);
-                            if (totalPercent > 100) {
-                              return (
-                                <div className="text-[11px] text-rose-500 flex items-center gap-1 mt-1 font-semibold bg-rose-50 px-3 py-1 rounded-full border border-rose-200">
-                                  <AlertCircle size={12} /> สัดส่วนเกิน 100% (รวม {totalPercent}%)
-                                </div>
-                              );
-                            }
-                            if (totalPercent > 0) {
-                              const ownerPct = Math.max(0, 100 - totalPercent);
-                              const ownerBaht = Math.round((effectiveBaseVal * ownerPct) / 100);
-                              const assistantBaht = Math.round((effectiveBaseVal * totalPercent) / 100);
-                              return (
-                                <div className="space-y-1 mt-1.5">
-                                  <div className="text-[11px] text-slate-600 flex items-center justify-between px-3 py-1 bg-white rounded-full border border-slate-200/80 font-medium shadow-2xs">
-                                    <span>
-                                      งานหลัก: <strong className="text-slate-800 font-semibold">{ownerPct}%</strong> <span className="font-mono font-bold text-emerald-700">(฿{ownerBaht.toLocaleString()})</span>
-                                    </span>
-                                    <span className="text-slate-300">|</span>
-                                    <span>
-                                      ผู้ช่วยรวม: <strong className="text-slate-800 font-semibold">{totalPercent}%</strong> <span className="font-mono font-bold text-emerald-700">(฿{assistantBaht.toLocaleString()})</span>
-                                    </span>
-                                  </div>
-                                </div>
-                              );
-                            }
-                            return null;
-                          })()}
-                        </>
-                      );
-                    })()}
-                  </div>
-                )}
+                  return (
+                    <SquadAssignmentConfigurator
+                      brief={brief}
+                      assignees={operationalAssignees}
+                      effectiveBaseVal={effectiveBaseVal}
+                      isPMProject={isPMProject}
+                      onBeforeChange={checkFinancialLock}
+                      onApplyAssignment={(payload) => {
+                        onUpdateField(brief.id, "__batch__", {
+                          assignee_id: payload.assigneeId,
+                          details: {
+                            ...brief.details,
+                            assigned_squad: payload.assignedSquad,
+                            assistants: payload.assistants,
+                          },
+                        });
+                      }}
+                    />
+                  );
+                })()}
               </div>
             </div>
 
@@ -3236,10 +3066,11 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                 </div>
               </div>
 
-              {/* Breakdown by Owner and Assistants if assistants are configured */}
+              {/* Breakdown by Header, Supporters, and Admin */}
               {(() => {
                 const assistantsList = (brief.details?.assistants || []).filter((a: any) => a.assignee_id && Number(a.percentage) > 0);
-                if (assistantsList.length === 0) return null;
+                if (assistantsList.length === 0 && !brief.assignee_id) return null;
+                const taskSquad = resolveTaskSquad(brief, operationalAssignees);
                 const isPMProject = currentCategory === "PM โครงการของ CC" || brief.details?.category === "PM โครงการของ CC" || (brief.details?.category || "").includes("PM โครงการ") || brief.details?.project_code !== undefined || (brief.project_name || "").includes("PM โครงการ") || (brief.project_name || "").startsWith("[PM]");
                 const pmProfit = Number(brief.details?.profit !== undefined && brief.details?.profit !== null
                   ? brief.details.profit
@@ -3247,43 +3078,60 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                 const effectiveBaseVal = isPMProject ? pmProfit : currentSaveCost;
                 const totalAstPercent = assistantsList.reduce((sum: number, a: any) => sum + (Number(a.percentage) || 0), 0);
                 const ownerPercent = Math.max(0, 100 - totalAstPercent);
-                const ownerName = operationalAssignees.find(a => a.id === brief.assignee_id)?.name || assignees.find(a => a.id === brief.assignee_id)?.name || getAssigneeFallbackName(brief.assignee_id) || "เจ้าของงาน (Unassigned)";
+                const ownerName = operationalAssignees.find(a => a.id === brief.assignee_id)?.name || assignees.find(a => a.id === brief.assignee_id)?.name || getAssigneeFallbackName(brief.assignee_id) || "Header (Unassigned)";
                 const ownerAmount = Math.round((effectiveBaseVal * ownerPercent) / 100);
 
                 return (
                   <div className="sm:col-span-12 mt-1 pt-3 border-t border-emerald-200/60">
-                    <div className="text-[11px] font-bold uppercase tracking-wider mb-2 flex items-center justify-between text-emerald-900">
+                    <div className="text-[11px] font-bold uppercase tracking-wider mb-2 flex flex-wrap items-center justify-between gap-2 text-emerald-900">
                       <span className="flex items-center gap-1.5">
-                        <Users size={13} className="text-emerald-600" /> {isPMProject ? "สัดส่วนแบ่งกำไร (Profit) รายบุคคล" : "สัดส่วนแบ่งมูลค่า Save Cost รายบุคคล"}
+                        <Users size={13} className="text-emerald-600" />
+                        <span>{isPMProject ? "สัดส่วนแบ่งกำไร (Profit) ตามทีมและบทบาท" : "สัดส่วนแบ่งมูลค่า Save Cost ตามทีมและบทบาท"}</span>
+                        {taskSquad && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[9.5px] font-mono font-bold text-white ${
+                              taskSquad === "alpha"
+                                ? "bg-blue-600"
+                                : taskSquad === "beta"
+                                ? "bg-violet-600"
+                                : "bg-amber-600"
+                            }`}
+                          >
+                            {taskSquad === "alpha" ? "TEAM ALPHA" : taskSquad === "beta" ? "TEAM BETA" : "CENTRAL"}
+                          </span>
+                        )}
                       </span>
                       <span className="text-slate-400 font-mono text-[11px] font-normal">
                         รวม 100% = ฿{effectiveBaseVal.toLocaleString()} {isPMProject ? "(กำไร Profit)" : ""}
                       </span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                      <div className="bg-white/90 p-2.5 rounded-xl border shadow-xs flex items-center justify-between border-emerald-200/80">
-                        <div className="min-w-0 pr-2">
-                          <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">
-                            เจ้าของงาน ({ownerPercent}%)
+                      {brief.assignee_id && (
+                        <div className="bg-white/90 p-2.5 rounded-xl border shadow-xs flex items-center justify-between border-amber-300/90">
+                          <div className="min-w-0 pr-2">
+                            <div className="text-[10px] text-amber-700 font-bold uppercase tracking-wider">
+                              👑 Header ({ownerPercent}%)
+                            </div>
+                            <div className="text-xs font-bold text-slate-800 truncate" title={ownerName}>
+                              {ownerName}
+                            </div>
                           </div>
-                          <div className="text-xs font-bold text-slate-800 truncate" title={ownerName}>
-                            {ownerName}
+                          <div className="text-right shrink-0">
+                            <span className="text-xs font-mono font-bold text-emerald-700">
+                              ฿{ownerAmount.toLocaleString()}
+                            </span>
                           </div>
                         </div>
-                        <div className="text-right shrink-0">
-                          <span className="text-xs font-mono font-bold text-emerald-700">
-                            ฿{ownerAmount.toLocaleString()}
-                          </span>
-                        </div>
-                      </div>
+                      )}
                       {assistantsList.map((ast: any, i: number) => {
-                        const astName = operationalAssignees.find(a => a.id === ast.assignee_id)?.name || assignees.find(a => a.id === ast.assignee_id)?.name || getAssigneeFallbackName(ast.assignee_id) || `ผู้ช่วย #${i+1}`;
+                        const astName = operationalAssignees.find(a => a.id === ast.assignee_id)?.name || assignees.find(a => a.id === ast.assignee_id)?.name || getAssigneeFallbackName(ast.assignee_id) || getHistoricalMemberName(ast.assignee_id, ast.historical_name) || `สมาชิก #${i+1}`;
                         const astAmount = Math.round((effectiveBaseVal * Number(ast.percentage)) / 100);
+                        const isAdminRole = ast.squad_role === "admin";
                         return (
-                          <div key={i} className="bg-white/90 p-2.5 rounded-xl border shadow-xs flex items-center justify-between border-emerald-200/80">
+                          <div key={i} className={`bg-white/90 p-2.5 rounded-xl border shadow-xs flex items-center justify-between ${isAdminRole ? "border-teal-300/90" : "border-indigo-200/90"}`}>
                             <div className="min-w-0 pr-2">
-                              <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">
-                                ผู้ช่วย ({ast.percentage}%)
+                              <div className={`text-[10px] font-bold uppercase tracking-wider ${isAdminRole ? "text-teal-700" : "text-indigo-700"}`}>
+                                {isAdminRole ? `📋 Admin (${ast.percentage}%)` : `🤝 Supporter (${ast.percentage}%)`}
                               </div>
                               <div className="text-xs font-bold text-slate-800 truncate" title={astName}>
                                 {astName}

@@ -330,6 +330,7 @@ export interface TaskRevisionSnapshotData {
   selected_okr?: string;
   okr_kr?: string;
   r_metrics?: string[];
+  assigned_squad?: "alpha" | "beta" | "central" | null;
   assistants?: any[];
 }
 
@@ -392,10 +393,13 @@ export function appendTaskRevisionSnapshot(
     if (nextDetails.revenue !== prevDetails.revenue || nextDetails.profit !== prevDetails.profit) {
       changedFields.push(`งบโครงการ PM`);
     }
+    if (nextDetails.assigned_squad !== prevDetails.assigned_squad) {
+      changedFields.push(`ทีมรับผิดชอบ (${prevDetails.assigned_squad || "-"} → ${nextDetails.assigned_squad || "-"})`);
+    }
     const prevAstStr = JSON.stringify(prevDetails.assistants || []);
     const nextAstStr = JSON.stringify(nextDetails.assistants || []);
     if (prevAstStr !== nextAstStr) {
-      changedFields.push(`สัดส่วนผู้ช่วย`);
+      changedFields.push(`สัดส่วนทีม/ผู้ช่วย`);
     }
   }
 
@@ -434,6 +438,7 @@ export function appendTaskRevisionSnapshot(
     selected_okr: prevDetails.selected_okr,
     okr_kr: prevDetails.okr_kr,
     r_metrics: Array.isArray(prevDetails.r_metrics) ? [...prevDetails.r_metrics] : undefined,
+    assigned_squad: prevDetails.assigned_squad ?? null,
     assistants: Array.isArray(prevDetails.assistants) ? JSON.parse(JSON.stringify(prevDetails.assistants)) : [],
   };
 

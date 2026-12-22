@@ -10,6 +10,9 @@ import { isR05CmuOrRspSaveCostTask } from '@/config/goalFrameworkConfig';
 export interface AssistantAllocation {
   assignee_id: string;
   percentage: number;
+  squad_role?: 'supporter' | 'admin';
+  source_squad?: 'alpha' | 'beta' | 'central';
+  historical_name?: string;
 }
 
 export interface BriefTaskLike {

@@ -53,9 +53,15 @@ import { fetchPricingFromCloud, savePricingToCloud, DEFAULT_STEP_PRICING, getSta
 import { 
   MemberProfile, 
   AssigneeRole, 
+  SquadMembershipOption,
+  DefaultSquadRole,
   parseMemberRecord, 
   encodeMemberUnit,
-  sortMembersByCanonicalOrder
+  sortMembersByCanonicalOrder,
+  squadsToMembershipOption,
+  membershipOptionToSquads,
+  getSquadMembers,
+  DEFAULT_SQUAD_CONFIG_BY_ID
 } from "@/utils/memberProfile";
 import { getMemberSurveyUrl } from "@/utils/surveyTokens";
 import { resolveCanonicalAssignee } from "@/utils/dataIntegrityGuard";
@@ -74,6 +80,18 @@ const ASSIGNEE_ROLE_OPTIONS: Option[] = [
   { value: "admin", label: "🛡️ Admin (ผู้ดูแลระบบ)" },
   { value: "executive", label: "👔 Executive (สำหรับส่ง/รับอีเมล ไม่ใช่งานปฏิบัติการ)" },
   { value: "viewer", label: "👁️ Viewer (ผู้เข้าชม - เข้าดูได้ทุกฟังก์ชัน แก้ไขไม่ได้)" },
+];
+
+const SQUAD_MEMBERSHIP_OPTIONS: Option[] = [
+  { value: "alpha", label: "🔵 ทีม Alpha" },
+  { value: "beta", label: "🟣 ทีม Beta" },
+  { value: "both", label: "⚡ Alpha + Beta (ทั้ง 2 ทีม)" },
+  { value: "none", label: "⚪ ส่วนกลาง / ไม่สังกัดทีมย่อย" },
+];
+
+const DEFAULT_SQUAD_ROLE_OPTIONS: Option[] = [
+  { value: "member", label: "👤 สมาชิกปฏิบัติการ (Header / Supporter)" },
+  { value: "admin", label: "📋 Admin ประจำกลุ่ม (แบ่ง % งาน Admin)" },
 ];
 
 const OKR_QUARTER_OPTIONS: Option[] = [
@@ -258,7 +276,9 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
     phone: "",
     email: "", 
     unit: "creative", 
-    role: "assignee" as AssigneeRole 
+    role: "assignee" as AssigneeRole,
+    squadMembership: "none" as SquadMembershipOption,
+    defaultSquadRole: "member" as DefaultSquadRole,
   });
 
   const [editingMember, setEditingMember] = useState<MemberProfile | null>(null);
@@ -442,7 +462,9 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
     const encodedUnit = encodeMemberUnit(newAssignee.unit, newAssignee.role, {
       fullName: newAssignee.fullName,
       position: newAssignee.position,
-      phone: newAssignee.phone
+      phone: newAssignee.phone,
+      squads: membershipOptionToSquads(newAssignee.squadMembership),
+      defaultSquadRole: newAssignee.defaultSquadRole,
     });
 
     // Architectural Safeguard: Preserve canonical UUIDs and prevent duplicate rows
@@ -476,6 +498,10 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
       await supabase.from('assignees').upsert([payload]);
     }
 
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('cc_assignees_updated'));
+    }
+
     setNewAssignee({ 
       name: "", 
       fullName: "",
@@ -483,7 +509,9 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
       phone: "",
       email: "", 
       unit: "creative", 
-      role: "assignee" 
+      role: "assignee",
+      squadMembership: "none",
+      defaultSquadRole: "member",
     });
     fetchData();
   };
@@ -491,6 +519,9 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
   const handleToggleAssigneeStatus = async (id: string, currentStatus: boolean) => {
     if (isReadOnly) return;
     await supabase.from('assignees').update({ is_active: !currentStatus }).eq('id', id);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('cc_assignees_updated'));
+    }
     fetchData();
   };
 
@@ -506,10 +537,87 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
     const encodedUnit = encodeMemberUnit(assignee.unit, nextRole, {
       fullName: assignee.fullName,
       position: assignee.position,
-      phone: assignee.phone
+      phone: assignee.phone,
+      cmuEmail: assignee.cmuEmail,
+      enName: assignee.enName,
+      lineUserId: assignee.lineUserId,
+      squads: assignee.squads,
+      defaultSquadRole: assignee.defaultSquadRole,
     });
 
     await supabase.from('assignees').update({ unit: encodedUnit }).eq('id', assignee.id);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('cc_assignees_updated'));
+    }
+    fetchData();
+  };
+
+  const handleUpdateMemberSquad = async (
+    assignee: Assignee,
+    nextOpt: SquadMembershipOption,
+    nextSquadRole?: DefaultSquadRole
+  ) => {
+    if (isReadOnly) return;
+    const nextSquads = membershipOptionToSquads(nextOpt);
+    const resolvedSquadRole = nextSquadRole ?? assignee.defaultSquadRole ?? 'member';
+    const encodedUnit = encodeMemberUnit(assignee.unit, assignee.role, {
+      fullName: assignee.fullName,
+      position: assignee.position,
+      phone: assignee.phone,
+      cmuEmail: assignee.cmuEmail,
+      enName: assignee.enName,
+      lineUserId: assignee.lineUserId,
+      squads: nextSquads,
+      defaultSquadRole: resolvedSquadRole,
+    });
+
+    setAssignees((prev) =>
+      prev.map((m) =>
+        m.id === assignee.id
+          ? { ...m, squads: nextSquads, defaultSquadRole: resolvedSquadRole }
+          : m
+      )
+    );
+
+    await supabase.from('assignees').update({ unit: encodedUnit }).eq('id', assignee.id);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('cc_assignees_updated'));
+    }
+    fetchData();
+  };
+
+  const handleResetDefaultSquads = async () => {
+    if (isReadOnly) return;
+    if (
+      !confirm(
+        "ยืนยันรีเซ็ตการจัดกลุ่มทีม Alpha & Beta เป็นค่าเริ่มต้นหรือไม่?\n\n" +
+        "• ทีม Alpha: พิม AC, นิน MTN, เอ็นจอย SLR, เตนท์ TC, ต้า TTY (Admin)\n" +
+        "• ทีม Beta: จอย RL, เยียร์ LLP, แก้ว KYK, โอ๊ต CNB, ต้า TTY (Admin)\n" +
+        "• ส่วนกลาง/บริหาร: จ๊อบ AA, วา WK, ก้อง IK"
+      )
+    ) {
+      return;
+    }
+
+    const operationalList = assignees.filter((a) => a.role !== 'executive' && a.role !== 'viewer');
+    for (const member of operationalList) {
+      const def = DEFAULT_SQUAD_CONFIG_BY_ID[member.id] || { squads: [], defaultSquadRole: 'member' as DefaultSquadRole };
+      const encodedUnit = encodeMemberUnit(member.unit, member.role, {
+        fullName: member.fullName,
+        position: member.position,
+        phone: member.phone,
+        cmuEmail: member.cmuEmail,
+        enName: member.enName,
+        lineUserId: member.lineUserId,
+        squads: def.squads,
+        defaultSquadRole: def.defaultSquadRole,
+      });
+      await supabase.from('assignees').update({ unit: encodedUnit }).eq('id', member.id);
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('cc_assignees_updated'));
+    }
     fetchData();
   };
 
@@ -521,7 +629,12 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
     const encodedUnit = encodeMemberUnit(editingMember.unit, editingMember.role, {
       fullName: editingMember.fullName,
       position: editingMember.position,
-      phone: editingMember.phone
+      phone: editingMember.phone,
+      cmuEmail: editingMember.cmuEmail,
+      enName: editingMember.enName,
+      lineUserId: editingMember.lineUserId,
+      squads: editingMember.squads,
+      defaultSquadRole: editingMember.defaultSquadRole,
     });
 
     await supabase.from('assignees').update({
@@ -531,6 +644,9 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
       is_active: editingMember.isActive
     }).eq('id', editingMember.id);
 
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('cc_assignees_updated'));
+    }
     setEditingMember(null);
     fetchData();
   };
@@ -818,6 +934,133 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
           {/* TAB 1: MANAGE TEAM */}
           {activeTab === "team" && (
             <div className="space-y-6">
+              {/* Squad Overview Card: Team Alpha & Team Beta */}
+              <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                      <Users size={16} className="text-blue-600" />
+                      การจัดกลุ่มทีมรับผิดชอบงาน (Team Alpha & Team Beta Configuration)
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      กำหนดว่าสมาชิกแต่ละคนอยู่ทีม Alpha, ทีม Beta, อยู่ทั้ง 2 ทีม (เช่น Admin) หรือส่วนกลาง สามารถปรับเปลี่ยนในตารางด้านล่างได้ตลอดเวลาตามความเหมาะสม
+                    </p>
+                  </div>
+                  {!isReadOnly && (
+                    <button
+                      type="button"
+                      onClick={handleResetDefaultSquads}
+                      className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
+                    >
+                      <RotateCcw size={13} />
+                      <span>ค่าเริ่มต้น Alpha / Beta</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {/* Team Alpha Summary */}
+                  <div className="p-3.5 rounded-xl bg-blue-50/50 border border-blue-200/80 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-extrabold text-blue-800 uppercase tracking-wider flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
+                        TEAM ALPHA
+                      </span>
+                      <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
+                        {getSquadMembers(assignees, "alpha").length} คน
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {getSquadMembers(assignees, "alpha").map((m) => (
+                        <span
+                          key={m.id}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border ${
+                            m.defaultSquadRole === "admin"
+                              ? "bg-teal-50 text-teal-800 border-teal-200"
+                              : "bg-white text-slate-800 border-blue-200"
+                          }`}
+                        >
+                          <span>{m.name}</span>
+                          {m.defaultSquadRole === "admin" && (
+                            <span className="text-[9.5px] font-mono px-1 rounded bg-teal-600 text-white">Admin</span>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Team Beta Summary */}
+                  <div className="p-3.5 rounded-xl bg-violet-50/50 border border-violet-200/80 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-extrabold text-violet-800 uppercase tracking-wider flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-full bg-violet-600" />
+                        TEAM BETA
+                      </span>
+                      <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-violet-100 text-violet-800">
+                        {getSquadMembers(assignees, "beta").length} คน
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {getSquadMembers(assignees, "beta").map((m) => (
+                        <span
+                          key={m.id}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border ${
+                            m.defaultSquadRole === "admin"
+                              ? "bg-teal-50 text-teal-800 border-teal-200"
+                              : "bg-white text-slate-800 border-violet-200"
+                          }`}
+                        >
+                          <span>{m.name}</span>
+                          {m.defaultSquadRole === "admin" && (
+                            <span className="text-[9.5px] font-mono px-1 rounded bg-teal-600 text-white">Admin</span>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Central / Management Leads Summary */}
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-extrabold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                        ส่วนกลาง / หัวหน้าสายงาน
+                      </span>
+                      <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">
+                        {
+                          assignees.filter(
+                            (a) =>
+                              a.isActive &&
+                              a.role !== "executive" &&
+                              a.role !== "viewer" &&
+                              (!a.squads || a.squads.length === 0)
+                          ).length
+                        }{" "}
+                        คน
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {assignees
+                        .filter(
+                          (a) =>
+                            a.isActive &&
+                            a.role !== "executive" &&
+                            a.role !== "viewer" &&
+                            (!a.squads || a.squads.length === 0)
+                        )
+                        .map((m) => (
+                          <span
+                            key={m.id}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-white text-slate-700 border border-slate-200"
+                          >
+                            {m.name}
+                          </span>
+                        ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               {/* Add Member Form */}
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
                 <div className="flex items-center justify-between mb-4">
@@ -889,7 +1132,7 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
 
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                     {/* อีเมล */}
-                    <div className="sm:col-span-4">
+                    <div className="sm:col-span-3">
                       <label className="block text-xs font-semibold text-slate-600 mb-1">อีเมล (Email)</label>
                       <input 
                         type="email" 
@@ -901,7 +1144,7 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                     </div>
 
                     {/* สายงาน (Unit) */}
-                    <div className="sm:col-span-4">
+                    <div className="sm:col-span-3">
                       <label className="block text-xs font-semibold text-slate-600 mb-1">สายงาน (Unit)</label>
                       <CustomSelect
                         value={newAssignee.unit}
@@ -912,8 +1155,20 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                       />
                     </div>
 
+                    {/* สังกัดทีมย่อย (Alpha / Beta) */}
+                    <div className="sm:col-span-3">
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">สังกัดทีม (Alpha / Beta)</label>
+                      <CustomSelect
+                        value={newAssignee.squadMembership}
+                        onChange={(val) => setNewAssignee({ ...newAssignee, squadMembership: val as SquadMembershipOption })}
+                        options={SQUAD_MEMBERSHIP_OPTIONS}
+                        triggerClassName="w-full text-left text-sm border border-slate-300 rounded-lg px-3 py-2 bg-white hover:border-slate-400 transition-colors shadow-2xs font-medium"
+                        dropdownClassName="w-full shadow-xl border-slate-200 z-[100]"
+                      />
+                    </div>
+
                     {/* สิทธิ์ใช้งาน (Role) */}
-                    <div className="sm:col-span-4">
+                    <div className="sm:col-span-3">
                       <label className="block text-xs font-semibold text-slate-600 mb-1">สิทธิ์ใช้งาน (Role)</label>
                       <CustomSelect
                         value={newAssignee.role}
@@ -955,6 +1210,7 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                         <th className="px-3.5 py-3 max-w-[220px]">ตำแหน่งทางการ</th>
                         <th className="px-3.5 py-3 whitespace-nowrap">เบอร์โทรศัพท์</th>
                         <th className="px-3.5 py-3 max-w-[180px]">อีเมล</th>
+                        <th className="px-3 py-3 text-center whitespace-nowrap">ทีม (Alpha / Beta)</th>
                         <th className="px-3 py-3 text-center whitespace-nowrap">Unit</th>
                         <th className="px-3 py-3 text-center whitespace-nowrap">บทบาท (Role)</th>
                         <th className="px-3 py-3 text-center whitespace-nowrap">สถานะ</th>
@@ -979,6 +1235,56 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                           </td>
                           <td className="px-3.5 py-2.5 text-slate-500 text-xs max-w-[180px] truncate" title={a.email || ""}>
                             {a.email || "-"}
+                          </td>
+                          <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                            {a.role === "executive" || a.role === "viewer" ? (
+                              <span className="text-[11px] text-slate-400">-</span>
+                            ) : (
+                              <div className="flex flex-col items-center gap-1 min-w-[138px]">
+                                <select
+                                  disabled={isReadOnly}
+                                  value={squadsToMembershipOption(a.squads)}
+                                  onChange={(e) =>
+                                    handleUpdateMemberSquad(a, e.target.value as SquadMembershipOption)
+                                  }
+                                  className={`text-[11px] font-bold px-2.5 py-1 rounded-full border cursor-pointer focus:outline-none transition-colors ${
+                                    squadsToMembershipOption(a.squads) === "alpha"
+                                      ? "bg-blue-50 text-blue-800 border-blue-200"
+                                      : squadsToMembershipOption(a.squads) === "beta"
+                                      ? "bg-violet-50 text-violet-800 border-violet-200"
+                                      : squadsToMembershipOption(a.squads) === "both"
+                                      ? "bg-teal-50 text-teal-800 border-teal-200"
+                                      : "bg-slate-100 text-slate-600 border-slate-200"
+                                  }`}
+                                >
+                                  <option value="alpha">🔵 ทีม Alpha</option>
+                                  <option value="beta">🟣 ทีม Beta</option>
+                                  <option value="both">⚡ Alpha + Beta</option>
+                                  <option value="none">⚪ ส่วนกลาง</option>
+                                </select>
+                                {squadsToMembershipOption(a.squads) !== "none" && (
+                                  <button
+                                    type="button"
+                                    disabled={isReadOnly}
+                                    onClick={() =>
+                                      handleUpdateMemberSquad(
+                                        a,
+                                        squadsToMembershipOption(a.squads),
+                                        a.defaultSquadRole === "admin" ? "member" : "admin"
+                                      )
+                                    }
+                                    className={`text-[10px] px-2 py-0.2 rounded-full border font-semibold transition-all cursor-pointer ${
+                                      a.defaultSquadRole === "admin"
+                                        ? "bg-teal-600 text-white border-teal-700"
+                                        : "bg-white text-slate-400 border-slate-200 hover:text-teal-700 hover:border-teal-300"
+                                    }`}
+                                    title="คลิกเพื่อตั้งเป็น Admin ประจำกลุ่ม (เช่น ต้า TTY)"
+                                  >
+                                    {a.defaultSquadRole === "admin" ? "📋 Admin ประจำทีม" : "ตั้งเป็น Admin ทีม"}
+                                  </button>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td className="px-3 py-2.5 text-center whitespace-nowrap">
                             <span className={`uppercase text-[10px] font-bold px-2 py-0.5 rounded border ${getUnitColor(a.unit)}`}>
@@ -2574,6 +2880,45 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                   />
                 </div>
               </div>
+
+              {editingMember.role !== "executive" && editingMember.role !== "viewer" && (
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      สังกัดทีมย่อย (Team Alpha / Beta)
+                    </label>
+                    <CustomSelect
+                      value={squadsToMembershipOption(editingMember.squads)}
+                      onChange={(val) =>
+                        setEditingMember({
+                          ...editingMember,
+                          squads: membershipOptionToSquads(val as SquadMembershipOption),
+                        })
+                      }
+                      options={SQUAD_MEMBERSHIP_OPTIONS}
+                      triggerClassName="w-full text-left text-xs font-bold border border-slate-300 rounded-lg px-3 py-2 bg-white hover:border-slate-400 transition-colors shadow-2xs"
+                      dropdownClassName="w-full shadow-xl border-slate-200 z-[100]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      บทบาทเริ่มต้นในกลุ่ม
+                    </label>
+                    <CustomSelect
+                      value={editingMember.defaultSquadRole || "member"}
+                      onChange={(val) =>
+                        setEditingMember({
+                          ...editingMember,
+                          defaultSquadRole: val as DefaultSquadRole,
+                        })
+                      }
+                      options={DEFAULT_SQUAD_ROLE_OPTIONS}
+                      triggerClassName="w-full text-left text-xs font-semibold border border-slate-300 rounded-lg px-3 py-2 bg-white hover:border-slate-400 transition-colors shadow-2xs"
+                      dropdownClassName="w-full shadow-xl border-slate-200 z-[100]"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                 <button

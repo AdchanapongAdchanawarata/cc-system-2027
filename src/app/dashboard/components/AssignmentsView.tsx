@@ -9,9 +9,10 @@ import {
   CheckCircle2, XCircle, Trash2, Copy, Clock, ClockAlert, History, 
   Users, Star, MessageSquare, Undo2, Redo2, RotateCcw, AlertCircle, Mail,
   LayoutList, ChevronDown, Check, Search, Eye, Bell, BellRing, BellOff, Lock,
-  Globe, ExternalLink
+  Globe, ExternalLink, Crown, X
 } from "lucide-react";
 import BriefDetailsModal from "./BriefDetailsModal";
+import SquadAssignmentConfigurator from "./SquadAssignmentConfigurator";
 import TrashBinModal from "./TrashBinModal";
 import InProgressEmailModal from "./InProgressEmailModal";
 import CompletedEmailModal from "./CompletedEmailModal";
@@ -24,7 +25,8 @@ import { resolveTaskCode, generateNextTaskCode, getUnitPrefix } from "@/utils/ta
 import { logActivity, getCurrentActor, getAuditLogs } from "@/utils/auditLogger";
 import { Assignee3DAvatarBadge } from "@/components/Assignee3DAvatarBadge";
 import { updateGlobalBriefsStatsCache } from "@/utils/avatarMemberStats";
-import { isOperationalAssignee, ensureCoreOperationalAssignees, getAssigneeFallbackName, getHistoricalMemberName } from "@/utils/memberProfile";
+import { isOperationalAssignee, ensureCoreOperationalAssignees, getAssigneeFallbackName, getHistoricalMemberName, resolveTaskSquad, getSquadMembers } from "@/utils/memberProfile";
+import { getBriefSaveCost, isCcPmProject } from "@/utils/stats";
 import { getBriefTimeWindow } from "@/utils/teamAnalytics";
 import {
   getDesktopNotificationPermission,
@@ -210,6 +212,7 @@ export default function AssignmentsView() {
   const [assignees, setAssignees] = useState<Assignee[]>(() => ensureCoreOperationalAssignees([]));
   const [okrs, setOkrs] = useState<OKR[]>([]);
   const [selectedBrief, setSelectedBrief] = useState<Brief | null>(null);
+  const [quickAssignBriefId, setQuickAssignBriefId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [quickFilter, setQuickFilter] = useState<"all" | "my_tasks" | "unassigned" | "overdue" | "due_48h">("all");
   
@@ -415,10 +418,15 @@ export default function AssignmentsView() {
     };
     window.addEventListener("cc_rsp_task_created", handleRspTaskCreated);
     window.addEventListener("cc_idc_task_created", handleRspTaskCreated);
+    const handleAssigneesUpdated = () => {
+      fetchData();
+    };
+    window.addEventListener("cc_assignees_updated", handleAssigneesUpdated);
     return () => {
       window.removeEventListener("cc_briefs_updated", handleRemoteBriefUpdate);
       window.removeEventListener("cc_rsp_task_created", handleRspTaskCreated);
       window.removeEventListener("cc_idc_task_created", handleRspTaskCreated);
+      window.removeEventListener("cc_assignees_updated", handleAssigneesUpdated);
     };
   }, [selectedBrief]);
 
@@ -809,6 +817,71 @@ export default function AssignmentsView() {
     }
     const brief = briefs.find(b => b.id === id);
     if (!brief) return;
+
+    // Atomic multi-field update for Team Alpha / Beta Squad Assignment (Header + Supporters + Admin %)
+    if (field === '__batch__' && value && typeof value === 'object') {
+      const now = new Date().toISOString();
+      const prevAssigneeId = brief.assignee_id || null;
+      const prevStatus = brief.status;
+      const prevDetails = { ...(brief.details || {}) };
+
+      const nextDetails = { ...(prevDetails), ...(value.details || {}) };
+      const hasAssigneeUpdate = Object.prototype.hasOwnProperty.call(value, 'assignee_id');
+      const nextAssigneeId = hasAssigneeUpdate ? (value.assignee_id || null) : prevAssigneeId;
+
+      if (hasAssigneeUpdate) {
+        if (nextAssigneeId) {
+          if (!nextDetails.assigned_at) {
+            nextDetails.assigned_at = now;
+          }
+        } else {
+          delete nextDetails.assigned_at;
+        }
+      }
+
+      const batchUpdates: Record<string, any> = {
+        ...value,
+        ...(hasAssigneeUpdate ? { assignee_id: nextAssigneeId } : {}),
+        details: nextDetails,
+      };
+
+      if (recordHistory) {
+        globalHistoryManager.push({
+          id: Math.random().toString(36).substring(2, 9),
+          type: 'CHANGE_ASSIGNEE',
+          description: `ตั้งค่าทีมรับผิดชอบ "${brief.project_name}"`,
+          briefId: id,
+          timestamp: Date.now(),
+          undo: async () => {
+            await updateFieldInternal(id, {
+              assignee_id: prevAssigneeId,
+              status: prevStatus,
+              details: prevDetails,
+            });
+          },
+          redo: async () => {
+            await updateFieldInternal(id, batchUpdates);
+          },
+        });
+      }
+
+      await updateFieldInternal(id, batchUpdates);
+
+      if (hasAssigneeUpdate && nextAssigneeId !== prevAssigneeId && nextAssigneeId) {
+        const assignee = assignees.find(a => a.id === nextAssigneeId);
+        const sq = nextDetails.assigned_squad;
+        const sqTag = sq === 'alpha' ? 'ทีม Alpha • ' : sq === 'beta' ? 'ทีม Beta • ' : '';
+        if (assignee) {
+          showToast(
+            !prevAssigneeId
+              ? `⚡ มอบหมายงาน "${brief.project_name}" ให้ ${sqTag}Header: ${assignee.name}`
+              : `🔄 อัปเดต ${sqTag}Header "${brief.project_name}" เป็น ${assignee.name}`,
+            "success"
+          );
+        }
+      }
+      return;
+    }
 
     // Enforce valid status transition workflow rules
     if (field === 'status') {
@@ -1674,13 +1747,16 @@ export default function AssignmentsView() {
         return false;
       }
 
-      // 2. Filter by Assignee (supports multi-select comparison and unassigned)
+      // 2. Filter by Team Squad (squad:alpha / squad:beta) or Assignee (supports multi-select comparison and unassigned)
       if (selectedAssigneeIds.length > 0) {
+        const bSquad = resolveTaskSquad(b, assignees);
+        const matchesSquadAlpha = selectedAssigneeIds.includes('squad:alpha') && bSquad === 'alpha';
+        const matchesSquadBeta = selectedAssigneeIds.includes('squad:beta') && bSquad === 'beta';
         const matchesPrimary = b.assignee_id && selectedAssigneeIds.includes(b.assignee_id);
         const matchesAssistant = b.details?.assistants && Array.isArray(b.details.assistants) &&
           b.details.assistants.some((ast: any) => selectedAssigneeIds.includes(ast.assignee_id) && Number(ast.percentage) > 0);
         const matchesUnassigned = selectedAssigneeIds.includes('unassigned') && !b.assignee_id;
-        if (!matchesPrimary && !matchesAssistant && !matchesUnassigned) return false;
+        if (!matchesSquadAlpha && !matchesSquadBeta && !matchesPrimary && !matchesAssistant && !matchesUnassigned) return false;
       }
 
       // 3. Quick Filter (my_tasks, unassigned, overdue, due_48h)
@@ -1879,10 +1955,14 @@ export default function AssignmentsView() {
               <Users size={12} className={selectedAssigneeIds.length > 0 ? "text-[#f97316]" : ""} />
               <span className="truncate max-w-[100px] sm:max-w-none">
                 {selectedAssigneeIds.length === 0
-                  ? "กรองคน"
+                  ? "กรองทีม/คน"
                   : selectedAssigneeIds.length === 1
-                  ? (assignees.find(a => a.id === selectedAssigneeIds[0])?.name || (selectedAssigneeIds[0] === 'unassigned' ? 'ยังไม่ระบุ' : 'กรอง 1 คน'))
-                  : `กรองคน (${selectedAssigneeIds.length})`}
+                  ? (selectedAssigneeIds[0] === 'squad:alpha'
+                      ? 'ทีม Alpha'
+                      : selectedAssigneeIds[0] === 'squad:beta'
+                      ? 'ทีม Beta'
+                      : assignees.find(a => a.id === selectedAssigneeIds[0])?.name || (selectedAssigneeIds[0] === 'unassigned' ? 'ยังไม่ระบุ' : 'กรอง 1 รายการ'))
+                  : `กรองทีม/คน (${selectedAssigneeIds.length})`}
               </span>
               <ChevronDown size={11} className={`transition-transform duration-200 ${isAssigneeFilterOpen ? "rotate-180" : ""}`} />
             </button>
@@ -1927,6 +2007,59 @@ export default function AssignmentsView() {
                       </span>
                       {selectedAssigneeIds.length === 0 && <Check size={13} className="text-[#f97316]" />}
                     </button>
+
+                    {/* Squad Quick Filters: Team Alpha & Team Beta */}
+                    {(() => {
+                      const scopedBriefs = activeBriefs.filter(b => isBriefInUnitTab(b, filter));
+                      const alphaCount = scopedBriefs.filter(b => resolveTaskSquad(b, assignees) === 'alpha').length;
+                      const betaCount = scopedBriefs.filter(b => resolveTaskSquad(b, assignees) === 'beta').length;
+                      const isAlphaSel = selectedAssigneeIds.includes('squad:alpha');
+                      const isBetaSel = selectedAssigneeIds.includes('squad:beta');
+                      return (
+                        <div className="grid grid-cols-2 gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isAlphaSel) {
+                                setSelectedAssigneeIds(selectedAssigneeIds.filter(id => id !== 'squad:alpha'));
+                              } else {
+                                setSelectedAssigneeIds([...selectedAssigneeIds, 'squad:alpha']);
+                              }
+                            }}
+                            className={`px-2.5 py-1.5 rounded-xl text-left transition-all flex items-center justify-between cursor-pointer border ${
+                              isAlphaSel
+                                ? "bg-blue-600 text-white border-blue-700 font-bold"
+                                : "bg-blue-50/60 hover:bg-blue-100/80 text-blue-800 border-blue-200 font-semibold"
+                            }`}
+                          >
+                            <span>ทีม Alpha</span>
+                            <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${isAlphaSel ? "bg-blue-500 text-white" : "bg-white text-blue-700"}`}>
+                              {alphaCount}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isBetaSel) {
+                                setSelectedAssigneeIds(selectedAssigneeIds.filter(id => id !== 'squad:beta'));
+                              } else {
+                                setSelectedAssigneeIds([...selectedAssigneeIds, 'squad:beta']);
+                              }
+                            }}
+                            className={`px-2.5 py-1.5 rounded-xl text-left transition-all flex items-center justify-between cursor-pointer border ${
+                              isBetaSel
+                                ? "bg-violet-600 text-white border-violet-700 font-bold"
+                                : "bg-violet-50/60 hover:bg-violet-100/80 text-violet-800 border-violet-200 font-semibold"
+                            }`}
+                          >
+                            <span>ทีม Beta</span>
+                            <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${isBetaSel ? "bg-violet-500 text-white" : "bg-white text-violet-700"}`}>
+                              {betaCount}
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    })()}
 
                     <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
 
@@ -2632,45 +2765,78 @@ export default function AssignmentsView() {
                     </h4>
                     
                     <div className="flex flex-col gap-1">
-                      {/* Row 1: Assignee and Date */}
+                      {/* Row 1: Team Alpha/Beta + Header Trigger and Date */}
                       <div className="flex items-center justify-between gap-1 text-xs text-slate-600 dark:text-slate-300 min-h-[22px]">
-                        <div className="flex items-center flex-1 min-w-0">
-                          <CustomSelect 
-                            triggerClassName={`text-left text-xs py-0 px-0 rounded transition-colors focus:outline-none cursor-pointer w-auto max-w-[145px] truncate ${getAssigneeColorClass(brief.unit, Boolean(brief.assignee_id))}`}
-                            dropdownClassName="w-52"
-                            placeholder="Unassigned"
-                            value={brief.assignee_id || ""}
-                            onChange={(val) => { updateField(brief.id, 'assignee_id', val); }}
-                            renderValue={(val) => {
-                              const matched = assignees.find(a => a.id === val);
-                              const resolvedName = matched?.name || getAssigneeFallbackName(val);
-                              if (!resolvedName) {
-                                if (brief.status === "completed") {
-                                  const hist = getHistoricalMemberName(val, brief.details?.historical_owner_name);
-                                  if (hist) return <span className="truncate text-slate-500">{hist}</span>;
-                                }
-                                return "Unassigned";
-                              }
+                        <div className="flex items-center flex-1 min-w-0" onClick={(e) => e.stopPropagation()}>
+                          {(() => {
+                            const matched = assignees.find(a => a.id === brief.assignee_id);
+                            const resolvedName =
+                              matched?.name ||
+                              getAssigneeFallbackName(brief.assignee_id) ||
+                              (brief.status === "completed"
+                                ? getHistoricalMemberName(brief.assignee_id, brief.details?.historical_owner_name)
+                                : null);
+                            const taskSquad = resolveTaskSquad(brief, assignees);
+
+                            if (!resolvedName && !taskSquad) {
                               return (
-                                <div className="flex items-center gap-1.5 truncate">
-                                  <Assignee3DAvatarBadge name={resolvedName} size={18} showBorder />
-                                  <span className="truncate">{resolvedName}</span>
-                                </div>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setQuickAssignBriefId(brief.id);
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-blue-700 bg-slate-100/90 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 px-2 py-0.5 rounded-full transition-all cursor-pointer truncate"
+                                  title="คลิกเพื่อเลือกทีม Alpha หรือ Beta และกำหนด Header / Supporter / Admin"
+                                >
+                                  <Users size={11} className="shrink-0" />
+                                  <span className="truncate">เลือกทีม Alpha / Beta</span>
+                                </button>
                               );
-                            }}
-                            options={[
-                              { value: '', label: 'Unassigned' },
-                              ...assignees.map(a => ({ 
-                                value: a.id, 
-                                label: (
-                                  <div className="flex items-center gap-2">
-                                    <Assignee3DAvatarBadge name={a.name} size={18} showBorder />
-                                    <span>{a.name}</span>
-                                  </div>
-                                ) 
-                              }))
-                            ]}
-                          />
+                            }
+
+                            return (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setQuickAssignBriefId(brief.id);
+                                }}
+                                className={`inline-flex items-center gap-1.5 text-left text-xs py-0.5 pr-2 pl-1 rounded-full border transition-all cursor-pointer max-w-[175px] truncate ${
+                                  taskSquad === "alpha"
+                                    ? "bg-blue-50/70 hover:bg-blue-100/80 border-blue-200/90 text-blue-950 dark:bg-blue-950/50 dark:border-blue-800 dark:text-blue-200"
+                                    : taskSquad === "beta"
+                                    ? "bg-violet-50/70 hover:bg-violet-100/80 border-violet-200/90 text-violet-950 dark:bg-violet-950/50 dark:border-violet-800 dark:text-violet-200"
+                                    : "bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800 dark:bg-zinc-800 dark:border-zinc-700 dark:text-zinc-200"
+                                }`}
+                                title="คลิกเพื่อปรับทีม Alpha / Beta, Header, Supporter และ Admin (%)"
+                              >
+                                {taskSquad && (
+                                  <span
+                                    className={`text-[8.5px] font-mono font-extrabold px-1.5 py-0.2 rounded-full uppercase tracking-wider text-white shrink-0 ${
+                                      taskSquad === "alpha"
+                                        ? "bg-blue-600"
+                                        : taskSquad === "beta"
+                                        ? "bg-violet-600"
+                                        : "bg-amber-600"
+                                    }`}
+                                  >
+                                    {taskSquad === "alpha" ? "ALPHA" : taskSquad === "beta" ? "BETA" : "LEAD"}
+                                  </span>
+                                )}
+                                {resolvedName ? (
+                                  <span className="inline-flex items-center gap-1 truncate font-bold">
+                                    <Assignee3DAvatarBadge name={resolvedName} size={16} showBorder />
+                                    <span className="truncate">{resolvedName}</span>
+                                  </span>
+                                ) : (
+                                  <span className="text-[10.5px] font-bold text-amber-700 truncate">
+                                    เลือก Header...
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })()}
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0 text-[11px]">
                           {brief.status === 'completed' && (
@@ -2822,10 +2988,21 @@ export default function AssignmentsView() {
                                   <Users size={9} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
                                   <span>{astLabel}</span>
                                 </span>
-                                {/* Dieter Rams Assistant Card - Semi-transparent Zero Shadow */}
-                                <div className="hidden group-hover/ast:flex flex-col absolute left-0 bottom-full mb-1.5 z-50 whitespace-nowrap p-2.5 bg-neutral-900/90 backdrop-blur-md text-white rounded-xl border border-white/20 text-left pointer-events-none font-sans min-w-[160px] shadow-none">
-                                  <span className="text-[8.5px] font-mono tracking-[0.2em] text-emerald-400 uppercase font-bold border-b border-white/10 pb-1 mb-1.5">TEAM • ASSISTANTS</span>
+                                {/* Dieter Rams Squad Card - Semi-transparent Zero Shadow */}
+                                <div className="hidden group-hover/ast:flex flex-col absolute left-0 bottom-full mb-1.5 z-50 whitespace-nowrap p-2.5 bg-neutral-900/90 backdrop-blur-md text-white rounded-xl border border-white/20 text-left pointer-events-none font-sans min-w-[185px] shadow-none">
+                                  <span className="text-[8.5px] font-mono tracking-[0.2em] text-emerald-400 uppercase font-bold border-b border-white/10 pb-1 mb-1.5">TEAM • SUPPORTERS & ADMIN</span>
                                   <div className="space-y-1 text-[10.5px]">
+                                    {brief.assignee_id && (() => {
+                                      const headerM = assignees.find(as => as.id === brief.assignee_id);
+                                      const headerN = headerM?.name || getAssigneeFallbackName(brief.assignee_id) || getHistoricalMemberName(brief.assignee_id, brief.details?.historical_owner_name) || 'Header';
+                                      const headerPct = Math.max(0, 100 - totalPct);
+                                      return (
+                                        <div className="flex items-center justify-between gap-3 text-amber-300 font-bold border-b border-white/10 pb-1 mb-0.5">
+                                          <span>👑 {headerN} (Header)</span>
+                                          <span className="font-mono">{headerPct}%</span>
+                                        </div>
+                                      );
+                                    })()}
                                     {activeAsts.map((a: any, i: number) => {
                                       const m = assignees.find(as => as.id === a.assignee_id);
                                       const astName =
@@ -2833,9 +3010,11 @@ export default function AssignmentsView() {
                                         getAssigneeFallbackName(a.assignee_id) ||
                                         getHistoricalMemberName(a.assignee_id, a.historical_name) ||
                                         'ผู้ช่วย';
+                                      const roleIcon = a.squad_role === 'admin' ? '📋' : '🤝';
+                                      const roleTag = a.squad_role === 'admin' ? 'Admin' : 'Supporter';
                                       return (
                                         <div key={i} className="flex items-center justify-between gap-3 text-neutral-200">
-                                          <span>{astName}</span>
+                                          <span>{roleIcon} {astName} <span className="text-[9px] text-neutral-400">({roleTag})</span></span>
                                           <span className="font-mono text-emerald-400 font-bold">{a.percentage}%</span>
                                         </div>
                                       );
@@ -2966,6 +3145,88 @@ export default function AssignmentsView() {
         );
       })}
       </div>
+
+      {/* Quick Squad Assignment Modal (From Kanban Card Pill) */}
+      {quickAssignBriefId && (() => {
+        const targetBrief = briefs.find((b) => b.id === quickAssignBriefId);
+        if (!targetBrief) return null;
+        const isPM = isCcPmProject(targetBrief);
+        const baseVal = getBriefSaveCost(targetBrief as any);
+        const code = getTaskCode(targetBrief.unit, targetBrief.id);
+
+        return (
+          <div
+            className="fixed inset-0 z-[95] flex items-center justify-center p-3 sm:p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-150"
+            onClick={() => setQuickAssignBriefId(null)}
+          >
+            <div
+              className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden animate-in zoom-in-95 duration-150"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/80 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold text-slate-500">
+                    <span className="px-2 py-0.5 rounded-md bg-slate-200/80 text-slate-800">{code}</span>
+                    <span>•</span>
+                    <span>{isPM ? `กำไรโครงการ ฿${baseVal.toLocaleString()}` : `Save Cost ฿${baseVal.toLocaleString()}`}</span>
+                  </div>
+                  <h3 className="text-sm font-extrabold text-slate-800 line-clamp-1 mt-0.5">
+                    {targetBrief.project_name}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setQuickAssignBriefId(null)}
+                  className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors cursor-pointer shrink-0"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="p-4 max-h-[75vh] overflow-y-auto custom-scrollbar">
+                <SquadAssignmentConfigurator
+                  brief={targetBrief}
+                  assignees={assignees}
+                  effectiveBaseVal={baseVal}
+                  isPMProject={isPM}
+                  compact
+                  disabled={isViewer}
+                  onApplyAssignment={(payload) => {
+                    updateField(targetBrief.id, "__batch__", {
+                      assignee_id: payload.assigneeId,
+                      details: {
+                        ...targetBrief.details,
+                        assigned_squad: payload.assignedSquad,
+                        assistants: payload.assistants,
+                      },
+                    });
+                  }}
+                />
+              </div>
+
+              <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickAssignBriefId(null);
+                    setSelectedBrief(targetBrief);
+                  }}
+                  className="text-xs font-semibold text-blue-600 hover:text-blue-800 hover:underline cursor-pointer"
+                >
+                  เปิดดูรายละเอียดใบงานฉบับเต็ม ➔
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuickAssignBriefId(null)}
+                  className="px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors cursor-pointer"
+                >
+                  เสร็จสิ้น
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Details Modal */}
       {selectedBrief && (

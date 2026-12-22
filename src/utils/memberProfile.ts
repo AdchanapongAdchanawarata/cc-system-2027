@@ -5,6 +5,9 @@
  */
 
 export type AssigneeRole = 'admin' | 'assignee' | 'executive' | 'viewer';
+export type SquadId = 'alpha' | 'beta';
+export type DefaultSquadRole = 'member' | 'admin';
+export type ProjectSquadRole = 'header' | 'supporter' | 'admin';
 
 export interface MemberProfile {
   id: string;
@@ -19,6 +22,63 @@ export interface MemberProfile {
   role: AssigneeRole; // admin, assignee, executive
   isActive: boolean;
   lineUserId?: string; // LINE User ID (Uxxxxxxxx)
+  squads: SquadId[]; // สังกัดทีมย่อย: ['alpha'], ['beta'], ['alpha', 'beta'], หรือ [] (ส่วนกลาง/บริหาร)
+  defaultSquadRole: DefaultSquadRole; // บทบาทประจำทีมเริ่มต้น ('member' | 'admin' เช่น ต้า TTY)
+}
+
+export const DEFAULT_SQUAD_CONFIG_BY_ID: Record<
+  string,
+  { squads: SquadId[]; defaultSquadRole: DefaultSquadRole }
+> = {
+  // Team Alpha: พิม, นิน, เอ็นจอย, เตนท์ (+ ต้า อยู่ทั้ง 2 กลุ่ม)
+  "47adfbc2-8d0e-4dc7-87ad-98895be82026": { squads: ["alpha"], defaultSquadRole: "member" }, // พิม AC
+  "82faa669-a2b6-4497-88cf-8556a867176f": { squads: ["alpha"], defaultSquadRole: "member" }, // นิน MTN
+  "a2cf6e47-fc1c-4c19-b080-fe4b57f4a66a": { squads: ["alpha"], defaultSquadRole: "member" }, // เอ็นจอย SLR
+  "2971fb2a-26b3-41ce-a595-c27cfe4a3f41": { squads: ["alpha"], defaultSquadRole: "member" }, // เตนท์ TC
+
+  // Team Beta: จอย, เยียร์, แก้ว, โอ๊ต (+ ต้า อยู่ทั้ง 2 กลุ่ม)
+  "d99de87a-eb50-4383-a050-1f24a52b4620": { squads: ["beta"], defaultSquadRole: "member" }, // จอย RL
+  "7800682c-8aed-45cf-ab31-45473fd16e3d": { squads: ["beta"], defaultSquadRole: "member" }, // เยียร์ LLP
+  "3ab19406-29cc-4430-b4bf-2cfe9a1c29b7": { squads: ["beta"], defaultSquadRole: "member" }, // แก้ว KYK
+  "e2c2672d-81c4-411d-89e9-bcbb6eb374f5": { squads: ["beta"], defaultSquadRole: "member" }, // โอ๊ต CNB
+
+  // Shared Admin (Alpha + Beta): ต้า TTY
+  "6984154a-2975-4040-a557-aec9d090377f": { squads: ["alpha", "beta"], defaultSquadRole: "admin" }, // ต้า TTY
+};
+
+export function getDefaultMemberSquadConfig(
+  id?: string | null,
+  name?: string | null
+): { squads: SquadId[]; defaultSquadRole: DefaultSquadRole } {
+  const cleanId = (id || "").trim();
+  if (cleanId && DEFAULT_SQUAD_CONFIG_BY_ID[cleanId]) {
+    return {
+      squads: [...DEFAULT_SQUAD_CONFIG_BY_ID[cleanId].squads],
+      defaultSquadRole: DEFAULT_SQUAD_CONFIG_BY_ID[cleanId].defaultSquadRole,
+    };
+  }
+  const n = (name || "").trim().toLowerCase();
+  const first = n.split(/\s+/)[0] || "";
+  if (first === "ต้า" || n.endsWith(" tty")) {
+    return { squads: ["alpha", "beta"], defaultSquadRole: "admin" };
+  }
+  if (
+    first === "พิม" || n.endsWith(" ac") ||
+    first === "นิน" || n.endsWith(" mtn") ||
+    first === "เอ็นจอย" || n.endsWith(" slr") ||
+    first === "เตนท์" || n.endsWith(" tc")
+  ) {
+    return { squads: ["alpha"], defaultSquadRole: "member" };
+  }
+  if (
+    first === "จอย" || n.endsWith(" rl") ||
+    first === "เยียร์" || n.endsWith(" llp") ||
+    first === "แก้ว" || n.endsWith(" kyk") ||
+    first === "โอ๊ต" || n.endsWith(" cnb")
+  ) {
+    return { squads: ["beta"], defaultSquadRole: "member" };
+  }
+  return { squads: [], defaultSquadRole: "member" };
 }
 
 // Official member metadata for all core CC TEAM members and leadership
@@ -210,6 +270,8 @@ export function parseMemberRecord(raw: any): MemberProfile {
   let cmuEmail = '';
   let enName = '';
   let lineUserId = '';
+  let explicitSquads: SquadId[] | null = null;
+  let explicitDefaultSquadRole: DefaultSquadRole | null = null;
 
   const rawUnit: string = raw.unit || '';
 
@@ -233,6 +295,14 @@ export function parseMemberRecord(raw: any): MemberProfile {
         cmuEmail = parsed.cmuEmail || parsed.cmu_email || '';
         enName = parsed.enName || parsed.en_name || '';
         lineUserId = parsed.lineUserId || parsed.line_user_id || '';
+        if (Array.isArray(parsed.squads)) {
+          explicitSquads = parsed.squads.filter(
+            (s: any): s is SquadId => s === 'alpha' || s === 'beta'
+          );
+        }
+        if (parsed.defaultSquadRole === 'admin' || parsed.defaultSquadRole === 'member') {
+          explicitDefaultSquadRole = parsed.defaultSquadRole;
+        }
       } catch {
         // Plain string fallback
         fullName = decodeURIComponent(parts[2] || '');
@@ -245,6 +315,13 @@ export function parseMemberRecord(raw: any): MemberProfile {
     if (raw.role === 'admin' || raw.role === 'executive' || raw.role === 'assignee' || raw.role === 'viewer') {
       role = raw.role;
     }
+  }
+
+  if (Array.isArray(raw.squads)) {
+    explicitSquads = raw.squads.filter((s: any): s is SquadId => s === 'alpha' || s === 'beta');
+  }
+  if (raw.defaultSquadRole === 'admin' || raw.defaultSquadRole === 'member') {
+    explicitDefaultSquadRole = raw.defaultSquadRole;
   }
 
   // If explicit columns are available on row, prefer them
@@ -286,6 +363,18 @@ export function parseMemberRecord(raw: any): MemberProfile {
     memberEmail = getMemberOfficialEmail(trimmedName);
   }
 
+  const defaultSquadCfg = getDefaultMemberSquadConfig(raw.id, trimmedName);
+  const resolvedSquads: SquadId[] =
+    role === 'executive' || role === 'viewer'
+      ? []
+      : explicitSquads !== null
+      ? explicitSquads
+      : defaultSquadCfg.squads;
+  const resolvedDefaultSquadRole: DefaultSquadRole =
+    explicitDefaultSquadRole !== null
+      ? explicitDefaultSquadRole
+      : defaultSquadCfg.defaultSquadRole;
+
   return {
     id: raw.id,
     name: trimmedName,
@@ -299,6 +388,8 @@ export function parseMemberRecord(raw: any): MemberProfile {
     role,
     isActive: raw.is_active ?? true,
     lineUserId: lineUserId || undefined,
+    squads: resolvedSquads,
+    defaultSquadRole: resolvedDefaultSquadRole,
   };
 }
 
@@ -308,10 +399,19 @@ export function parseMemberRecord(raw: any): MemberProfile {
 export function encodeMemberUnit(
   unit: string, 
   role: AssigneeRole, 
-  meta?: { fullName?: string; position?: string; phone?: string; cmuEmail?: string; enName?: string; lineUserId?: string }
+  meta?: {
+    fullName?: string;
+    position?: string;
+    phone?: string;
+    cmuEmail?: string;
+    enName?: string;
+    lineUserId?: string;
+    squads?: SquadId[];
+    defaultSquadRole?: DefaultSquadRole;
+  }
 ): string {
   const cleanUnit = (unit || 'creative').split('|')[0];
-  const payload = {
+  const payload: Record<string, any> = {
     fullName: meta?.fullName?.trim() || '',
     position: meta?.position?.trim() || '',
     phone: meta?.phone?.trim() || '',
@@ -319,7 +419,134 @@ export function encodeMemberUnit(
     enName: meta?.enName?.trim() || '',
     lineUserId: meta?.lineUserId?.trim() || '',
   };
+  if (Array.isArray(meta?.squads)) {
+    payload.squads = meta.squads.filter((s): s is SquadId => s === 'alpha' || s === 'beta');
+  }
+  if (meta?.defaultSquadRole === 'admin' || meta?.defaultSquadRole === 'member') {
+    payload.defaultSquadRole = meta.defaultSquadRole;
+  }
   return `${cleanUnit}|${role}|${encodeURIComponent(JSON.stringify(payload))}`;
+}
+
+export type SquadMembershipOption = 'alpha' | 'beta' | 'both' | 'none';
+
+export function squadsToMembershipOption(squads?: SquadId[] | null): SquadMembershipOption {
+  if (!Array.isArray(squads) || squads.length === 0) return 'none';
+  const hasAlpha = squads.includes('alpha');
+  const hasBeta = squads.includes('beta');
+  if (hasAlpha && hasBeta) return 'both';
+  if (hasAlpha) return 'alpha';
+  if (hasBeta) return 'beta';
+  return 'none';
+}
+
+export function membershipOptionToSquads(opt: SquadMembershipOption | string): SquadId[] {
+  if (opt === 'both') return ['alpha', 'beta'];
+  if (opt === 'alpha') return ['alpha'];
+  if (opt === 'beta') return ['beta'];
+  return [];
+}
+
+/**
+ * ดึงสังกัดทีมย่อย (Alpha / Beta) ของสมาชิก รองรับทั้ง MemberProfile ที่ parse แล้วและแถว raw จาก Supabase
+ */
+export function getMemberSquads(member: any): SquadId[] {
+  if (!member) return [];
+  if (Array.isArray(member.squads)) {
+    return member.squads.filter((s: any): s is SquadId => s === 'alpha' || s === 'beta');
+  }
+  return parseMemberRecord(member).squads;
+}
+
+/**
+ * ดึงบทบาทประจำทีมเริ่มต้น ('member' | 'admin' เช่น ต้า TTY) ของสมาชิก
+ */
+export function getMemberDefaultSquadRole(member: any): DefaultSquadRole {
+  if (!member) return 'member';
+  if (member.defaultSquadRole === 'admin' || member.defaultSquadRole === 'member') {
+    return member.defaultSquadRole;
+  }
+  return parseMemberRecord(member).defaultSquadRole;
+}
+
+function getSquadDisplayOrderRank(member: any, squadId: SquadId): number {
+  const role = getMemberDefaultSquadRole(member);
+  // ให้ Admin ประจำกลุ่ม (เช่น ต้า TTY) แสดงเป็นลำดับท้ายสุดของกลุ่มอย่างเป็นระเบียบ
+  if (role === 'admin') return 900 + getCanonicalMemberSortRank(member);
+
+  const rawName = String(member?.name || '').trim().toLowerCase();
+  const first = rawName.split(/\s+/)[0] || '';
+  if (squadId === 'alpha') {
+    // ทีม Alpha: พิม -> นิน -> เอ็นจอย -> เตนท์ -> (สมาชิกอื่น) -> ต้า
+    if (first === 'พิม' || rawName.endsWith(' ac')) return 1;
+    if (first === 'นิน' || rawName.endsWith(' mtn')) return 2;
+    if (first === 'เอ็นจอย' || rawName.endsWith(' slr')) return 3;
+    if (first === 'เตนท์' || rawName.endsWith(' tc')) return 4;
+  } else {
+    // ทีม Beta: จอย -> เยียร์ -> แก้ว -> โอ๊ต -> (สมาชิกอื่น) -> ต้า
+    if (first === 'จอย' || rawName.endsWith(' rl')) return 1;
+    if (first === 'เยียร์' || rawName.endsWith(' llp')) return 2;
+    if (first === 'แก้ว' || rawName.endsWith(' kyk')) return 3;
+    if (first === 'โอ๊ต' || rawName.endsWith(' cnb')) return 4;
+  }
+  return 50 + getCanonicalMemberSortRank(member);
+}
+
+/**
+ * คืนรายชื่อสมาชิกที่สังกัดทีม Alpha หรือ Beta ตามที่ตั้งค่าไว้ใน Manage Team
+ */
+export function getSquadMembers<T extends { id: string; name: string }>(
+  assignees: readonly T[] | null | undefined,
+  squadId: SquadId
+): T[] {
+  if (!assignees || assignees.length === 0) return [];
+  return assignees
+    .filter((a: any) => {
+      if (a.is_active === false || a.isActive === false) return false;
+      if (!isOperationalAssignee(a)) return false;
+      return getMemberSquads(a).includes(squadId);
+    })
+    .sort((a, b) => getSquadDisplayOrderRank(a, squadId) - getSquadDisplayOrderRank(b, squadId));
+}
+
+/**
+ * ระบุทีมรับผิดชอบของใบงาน (Alpha / Beta / Central / Unassigned)
+ * รองรับทั้งใบงานใหม่ที่มี details.assigned_squad และใบงานเดิมย้อนหลังแบบ 100%
+ */
+export function resolveTaskSquad(
+  brief: any,
+  assignees?: readonly any[] | null
+): 'alpha' | 'beta' | 'central' | null {
+  if (!brief) return null;
+  const explicit = brief?.details?.assigned_squad;
+  if (explicit === 'alpha' || explicit === 'beta' || explicit === 'central') {
+    if (!brief.assignee_id && (!Array.isArray(brief?.details?.assistants) || brief.details.assistants.length === 0)) {
+      return explicit === 'central' ? null : explicit;
+    }
+    return explicit;
+  }
+  if (!brief.assignee_id) return null;
+
+  const owner = (assignees || []).find((a: any) => a.id === brief.assignee_id);
+  const ownerSquads = owner
+    ? getMemberSquads(owner)
+    : getDefaultMemberSquadConfig(brief.assignee_id, getAssigneeFallbackName(brief.assignee_id)).squads;
+
+  if (ownerSquads.length === 1) {
+    return ownerSquads[0];
+  }
+  if (ownerSquads.length > 1) {
+    // กรณีเจ้าของงานอยู่ทั้ง 2 ทีม (เช่น ต้า TTY) ให้ดูจากทีมของ Supporter ในใบงาน
+    const asts: any[] = Array.isArray(brief?.details?.assistants) ? brief.details.assistants : [];
+    for (const ast of asts) {
+      if (!ast?.assignee_id || Number(ast.percentage) <= 0) continue;
+      const m = (assignees || []).find((a: any) => a.id === ast.assignee_id);
+      const sq = m ? getMemberSquads(m) : getDefaultMemberSquadConfig(ast.assignee_id).squads;
+      if (sq.length === 1) return sq[0];
+    }
+    return 'alpha';
+  }
+  return 'central';
 }
 
 // Ironclad Core Operational CC TEAM Members Whitelist (12 Core Members)

@@ -423,11 +423,12 @@ export default function SquadWorkloadBalancePanel({
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2">
               <span
-                className={`px-2.5 py-1 rounded-lg text-xs font-mono font-black uppercase tracking-wider text-white shadow-2xs ${
-                  isAlpha ? "bg-blue-600" : "bg-violet-600"
+                className={`text-base sm:text-lg font-black uppercase tracking-tight leading-none flex items-center gap-2 ${
+                  isAlpha ? "text-blue-700" : "text-violet-700"
                 }`}
               >
-                {sq.label}
+                <span className={`w-1.5 h-5 rounded-full shrink-0 ${isAlpha ? "bg-blue-600" : "bg-violet-600"}`} />
+                <span>{sq.label}</span>
               </span>
               <span className="text-xs font-bold text-slate-600">
                 สมาชิก {sq.memberCount} คน

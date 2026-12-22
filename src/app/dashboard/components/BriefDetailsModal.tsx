@@ -3148,7 +3148,7 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                         <span>{isPMProject ? "สัดส่วนแบ่งกำไร (Profit) ตามทีมและบทบาท" : "สัดส่วนแบ่งมูลค่า Save Cost ตามทีมและบทบาท"}</span>
                         {taskSquad && (
                           <span
-                            className={`px-2 py-0.5 rounded-full text-[9.5px] font-mono font-bold text-white ${
+                            className={`px-2.5 py-0.5 rounded-lg text-xs sm:text-sm font-black tracking-tight text-white shadow-2xs ${
                               taskSquad === "alpha"
                                 ? "bg-blue-600"
                                 : taskSquad === "beta"

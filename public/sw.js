@@ -1,5 +1,5 @@
 // CC System Service Worker - Fresh Network First & Legacy Cache Cleaner
-const CACHE_NAME = 'cc-system-v30-three-box-layout-and-team-delta-20261222';
+const CACHE_NAME = 'cc-system-v31-header-apex-layout-and-bold-team-title-20261222';
 const STATIC_ASSETS = [
   '/favicon.ico',
   '/manifest.webmanifest',

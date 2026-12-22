@@ -962,8 +962,8 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                   {/* Team Alpha Summary */}
                   <div className="p-3.5 rounded-xl bg-blue-50/50 border border-blue-200/80 space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-extrabold text-blue-800 uppercase tracking-wider flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
+                      <span className="text-sm sm:text-base font-black text-blue-800 uppercase tracking-tight flex items-center gap-2">
+                        <span className="w-1.5 h-5 rounded-full bg-blue-600" />
                         TEAM ALPHA
                       </span>
                       <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
@@ -992,8 +992,8 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                   {/* Team Beta Summary */}
                   <div className="p-3.5 rounded-xl bg-violet-50/50 border border-violet-200/80 space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-extrabold text-violet-800 uppercase tracking-wider flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-violet-600" />
+                      <span className="text-sm sm:text-base font-black text-violet-800 uppercase tracking-tight flex items-center gap-2">
+                        <span className="w-1.5 h-5 rounded-full bg-violet-600" />
                         TEAM BETA
                       </span>
                       <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-violet-100 text-violet-800">
@@ -1022,8 +1022,8 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
                   {/* Team Delta Summary */}
                   <div className="p-3.5 rounded-xl bg-amber-50/50 border border-amber-200/80 space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-extrabold text-amber-800 uppercase tracking-wider flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                      <span className="text-sm sm:text-base font-black text-amber-800 uppercase tracking-tight flex items-center gap-2">
+                        <span className="w-1.5 h-5 rounded-full bg-amber-500" />
                         TEAM DELTA
                       </span>
                       <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">

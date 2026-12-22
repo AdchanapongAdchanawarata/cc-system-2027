@@ -236,6 +236,37 @@ export default function SquadAssignmentConfigurator({
     return [];
   }, [resolvedSquad, alphaMembers, betaMembers, centralMembers]);
 
+  // Selected Header always jumps to Position 1 via direct slot-swap with Base[0],
+  // so every other bystander slot (2, 3, 4, 5) stays completely stationary without shifting!
+  const { headerMember, nonHeaderRoster, orderedCompactRoster } = useMemo(() => {
+    if (!currentHeaderId || activeRoster.length === 0) {
+      return {
+        headerMember: null,
+        nonHeaderRoster: activeRoster,
+        orderedCompactRoster: activeRoster,
+      };
+    }
+    const hIdx = activeRoster.findIndex((m) => m.id === currentHeaderId);
+    if (hIdx === -1) {
+      return {
+        headerMember: null,
+        nonHeaderRoster: activeRoster,
+        orderedCompactRoster: activeRoster,
+      };
+    }
+    const swapped = [...activeRoster];
+    if (hIdx > 0) {
+      const temp = swapped[0];
+      swapped[0] = swapped[hIdx];
+      swapped[hIdx] = temp;
+    }
+    return {
+      headerMember: swapped[0],
+      nonHeaderRoster: swapped.slice(1),
+      orderedCompactRoster: swapped,
+    };
+  }, [activeRoster, currentHeaderId]);
+
   const activeRosterIds = useMemo(() => new Set(activeRoster.map((m) => m.id)), [activeRoster]);
 
   const crossTeamAssistants = useMemo(
@@ -332,24 +363,35 @@ export default function SquadAssignmentConfigurator({
           }`}
         >
           {/* Auto-Assigned Squad Header */}
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-1.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap pb-1.5 border-b border-slate-200/60">
+            <div className="flex items-baseline gap-2.5 flex-wrap">
               <span
-                className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase tracking-wider text-white ${
+                className={`inline-flex items-center gap-2 text-base sm:text-lg font-black uppercase tracking-tight leading-none ${
                   lockedSquad === "alpha"
-                    ? "bg-blue-600"
+                    ? "text-blue-700"
                     : lockedSquad === "beta"
-                    ? "bg-violet-600"
-                    : "bg-amber-600"
+                    ? "text-violet-700"
+                    : "text-amber-700"
                 }`}
               >
-                {lockedSquad === "alpha"
-                  ? "TEAM ALPHA"
-                  : lockedSquad === "beta"
-                  ? "TEAM BETA"
-                  : "TEAM DELTA"}
+                <span
+                  className={`w-1.5 h-5 rounded-full shrink-0 ${
+                    lockedSquad === "alpha"
+                      ? "bg-blue-600"
+                      : lockedSquad === "beta"
+                      ? "bg-violet-600"
+                      : "bg-amber-500"
+                  }`}
+                />
+                <span>
+                  {lockedSquad === "alpha"
+                    ? "TEAM ALPHA"
+                    : lockedSquad === "beta"
+                    ? "TEAM BETA"
+                    : "TEAM DELTA"}
+                </span>
               </span>
-              <span className="text-[10.5px] font-bold text-slate-600">
+              <span className="text-[11px] font-bold text-slate-500">
                 ผูกกับผู้บันทึกงานภายในอัตโนมัติ
               </span>
             </div>
@@ -631,24 +673,26 @@ export default function SquadAssignmentConfigurator({
         <div
           className={`grid ${
             centralMembers.length > 0 ? "grid-cols-3" : "grid-cols-2"
-          } gap-1 bg-white p-1 rounded-xl border border-slate-200/90 shadow-2xs ${
-            wideLayout ? "w-full md:w-[390px] shrink-0" : "w-full"
+          } gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200/90 shadow-2xs ${
+            wideLayout ? "w-full md:w-[470px] shrink-0" : "w-full"
           }`}
         >
           <button
             type="button"
             disabled={disabled}
             onClick={() => handleSelectSquadTab("alpha")}
-            className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer min-w-0 ${
+            className={`py-2 px-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer min-w-0 ${
               resolvedSquad === "alpha"
                 ? "bg-blue-600 text-white shadow-xs"
-                : "text-slate-600 hover:bg-blue-50 hover:text-blue-700"
+                : "text-slate-700 hover:bg-blue-50 hover:text-blue-700"
             }`}
           >
             <span className={`w-2 h-2 rounded-full shrink-0 ${resolvedSquad === "alpha" ? "bg-white" : "bg-blue-500"}`} />
-            <span className="truncate">ทีม Alpha</span>
+            <span className={`${compact ? "text-xs" : "text-sm sm:text-[15px]"} font-black tracking-tight truncate`}>
+              ทีม Alpha
+            </span>
             <span
-              className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full shrink-0 ${
+              className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
                 resolvedSquad === "alpha" ? "bg-blue-500/80 text-white" : "bg-slate-100 text-slate-500"
               }`}
             >
@@ -660,16 +704,18 @@ export default function SquadAssignmentConfigurator({
             type="button"
             disabled={disabled}
             onClick={() => handleSelectSquadTab("beta")}
-            className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer min-w-0 ${
+            className={`py-2 px-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer min-w-0 ${
               resolvedSquad === "beta"
                 ? "bg-violet-600 text-white shadow-xs"
-                : "text-slate-600 hover:bg-violet-50 hover:text-violet-700"
+                : "text-slate-700 hover:bg-violet-50 hover:text-violet-700"
             }`}
           >
             <span className={`w-2 h-2 rounded-full shrink-0 ${resolvedSquad === "beta" ? "bg-white" : "bg-violet-500"}`} />
-            <span className="truncate">ทีม Beta</span>
+            <span className={`${compact ? "text-xs" : "text-sm sm:text-[15px]"} font-black tracking-tight truncate`}>
+              ทีม Beta
+            </span>
             <span
-              className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full shrink-0 ${
+              className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
                 resolvedSquad === "beta" ? "bg-violet-500/80 text-white" : "bg-slate-100 text-slate-500"
               }`}
             >
@@ -682,16 +728,18 @@ export default function SquadAssignmentConfigurator({
               type="button"
               disabled={disabled}
               onClick={() => handleSelectSquadTab("central")}
-              className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer min-w-0 ${
+              className={`py-2 px-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer min-w-0 ${
                 resolvedSquad === "central"
                   ? "bg-amber-600 text-white shadow-xs"
-                  : "text-slate-600 hover:bg-amber-50 hover:text-amber-700"
+                  : "text-slate-700 hover:bg-amber-50 hover:text-amber-700"
               }`}
             >
               <span className={`w-2 h-2 rounded-full shrink-0 ${resolvedSquad === "central" ? "bg-white" : "bg-amber-500"}`} />
-              <span className="truncate">ทีม Delta</span>
+              <span className={`${compact ? "text-xs" : "text-sm sm:text-[15px]"} font-black tracking-tight truncate`}>
+                ทีม Delta
+              </span>
               <span
-                className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full shrink-0 ${
+                className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
                   resolvedSquad === "central" ? "bg-amber-500/80 text-white" : "bg-slate-100 text-slate-500"
                 }`}
               >
@@ -712,7 +760,7 @@ export default function SquadAssignmentConfigurator({
         </div>
       ) : (
         <div
-          className={`w-full min-w-0 overflow-hidden rounded-xl border p-3 space-y-2.5 ${
+          className={`w-full min-w-0 overflow-hidden rounded-2xl border p-3.5 space-y-3 ${
             resolvedSquad === "alpha"
               ? "bg-blue-50/40 border-blue-200/80"
               : resolvedSquad === "beta"
@@ -720,41 +768,62 @@ export default function SquadAssignmentConfigurator({
               : "bg-amber-50/40 border-amber-200/80"
           }`}
         >
-          {/* Squad Header Bar */}
-          <div className="flex items-center justify-between gap-2 px-0.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-slate-700 min-w-0">
-              <span
-                className={`px-2 py-0.5 rounded-md text-[10px] font-mono uppercase tracking-wider text-white shrink-0 ${
-                  resolvedSquad === "alpha"
-                    ? "bg-blue-600"
+          {/* Squad Header Bar — Large Prominent Team Name */}
+          <div className="flex items-center justify-between gap-3 pb-2 border-b border-slate-200/70 px-0.5 flex-wrap">
+            <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+              <div className="flex items-center gap-2">
+                <span
+                  className={`w-1.5 h-6 rounded-full shrink-0 ${
+                    resolvedSquad === "alpha"
+                      ? "bg-blue-600"
+                      : resolvedSquad === "beta"
+                      ? "bg-violet-600"
+                      : "bg-amber-500"
+                  }`}
+                />
+                <span
+                  className={`${
+                    compact ? "text-base" : "text-lg sm:text-xl"
+                  } font-black uppercase tracking-tight leading-none ${
+                    resolvedSquad === "alpha"
+                      ? "text-blue-700"
+                      : resolvedSquad === "beta"
+                      ? "text-violet-700"
+                      : "text-amber-700"
+                  }`}
+                >
+                  {resolvedSquad === "alpha"
+                    ? "TEAM ALPHA"
                     : resolvedSquad === "beta"
-                    ? "bg-violet-600"
-                    : "bg-amber-600"
+                    ? "TEAM BETA"
+                    : "TEAM DELTA"}
+                </span>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                  resolvedSquad === "alpha"
+                    ? "bg-blue-100/80 text-blue-800 border-blue-200"
+                    : resolvedSquad === "beta"
+                    ? "bg-violet-100/80 text-violet-800 border-violet-200"
+                    : "bg-amber-100/80 text-amber-800 border-amber-200"
                 }`}
               >
-                {resolvedSquad === "alpha"
-                  ? "TEAM ALPHA"
-                  : resolvedSquad === "beta"
-                  ? "TEAM BETA"
-                  : "TEAM DELTA"}
+                {activeRoster.length} คน
               </span>
-              <span className="truncate">เลือกบทบาทสมาชิกในโปรเจกต์ ({activeRoster.length} คน)</span>
+              <span className="text-xs font-semibold text-slate-500 truncate">
+                เลือกบทบาทสมาชิกในโปรเจกต์
+              </span>
             </div>
             <span className="text-[10.5px] text-slate-400 shrink-0 hidden sm:inline">
-              คลิกปุ่มซ้ำเพื่อยกเลิกบทบาท
+              คลิก Header เพื่อขึ้นตำแหน่งที่ 1 • คลิกซ้ำเพื่อยกเลิกบทบาท
             </span>
           </div>
 
-          {!currentHeaderId && (
-            <div className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
-              <Crown size={12} className="text-amber-600 shrink-0" />
-              <span>กรุณาคลิกปุ่ม <strong>Header</strong> เพื่อระบุหัวหน้ารับผิดชอบหลัก 1 คน</span>
-            </div>
-          )}
-
-          {/* Squad Roster Cards (2-Column Balanced Grid in wideLayout, 1-Column in compact popover) */}
-          <div className={wideLayout ? "grid grid-cols-1 md:grid-cols-2 gap-2" : "space-y-1.5"}>
-            {activeRoster.map((member) => {
+          {/* Squad Roster Cards:
+              - wideLayout: Pyramid Balance -> Position 1 (Header) centered on Top Row + Remaining Members in symmetrical 2-Column Grid below (2|3, 4|5)
+              - compact: 1-Column Stack with Header at Position 1 */}
+          {(() => {
+            const renderMemberCard = (member: any) => {
               const isHeader = currentHeaderId === member.id;
               const astEntry = currentAssistants.find((a) => a.assignee_id === member.id);
               const isSupporter = Boolean(astEntry && (astEntry.squad_role || "supporter") === "supporter");
@@ -770,25 +839,25 @@ export default function SquadAssignmentConfigurator({
               return (
                 <div
                   key={member.id}
-                  className={`w-full min-w-0 overflow-hidden px-2.5 py-2 rounded-xl border transition-all ${
+                  className={`w-full min-w-0 overflow-hidden px-3 py-2.5 rounded-xl border transition-all ${
                     isHeader
-                      ? "bg-white border-amber-300 shadow-xs ring-1 ring-amber-200/70"
+                      ? "bg-white border-amber-300 shadow-xs ring-1 ring-amber-200/80"
                       : isAdminRole
                       ? "bg-white border-teal-300 shadow-2xs"
                       : isSupporter
                       ? "bg-white border-indigo-200 shadow-2xs"
-                      : "bg-white/65 border-slate-200/75 hover:bg-white"
+                      : "bg-white/75 border-slate-200/80 hover:bg-white"
                   }`}
                 >
                   {/* Top Row: Avatar + Name (Left) & Aligned 3-Role Switcher (Right) */}
                   <div className="flex items-center justify-between gap-2 min-w-0">
                     <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <Assignee3DAvatarBadge name={member.name} size={compact ? 22 : 24} showBorder />
+                      <Assignee3DAvatarBadge name={member.name} size={compact ? 22 : isHeader ? 26 : 24} showBorder />
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
                           <span
                             className={`text-xs truncate ${
-                              isActiveInProject ? "font-extrabold text-slate-900" : "font-semibold text-slate-600"
+                              isActiveInProject ? "font-extrabold text-slate-900" : "font-semibold text-slate-700"
                             }`}
                           >
                             {member.name}
@@ -821,7 +890,7 @@ export default function SquadAssignmentConfigurator({
                             ? "bg-amber-500 text-white shadow-2xs"
                             : "text-slate-500 hover:text-amber-700 hover:bg-white"
                         }`}
-                        title="ตั้งเป็น Header หลักของโปรเจกต์นี้"
+                        title="ตั้งเป็น Header หลักของโปรเจกต์นี้ (ขึ้นตำแหน่งที่ 1)"
                       >
                         <Crown size={10} className={isHeader ? "text-white" : "text-amber-500"} />
                         <span>Header</span>
@@ -936,8 +1005,47 @@ export default function SquadAssignmentConfigurator({
                   )}
                 </div>
               );
-            })}
-          </div>
+            };
+
+            if (!wideLayout) {
+              return (
+                <div className="space-y-1.5">
+                  {!currentHeaderId && (
+                    <div className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+                      <Crown size={12} className="text-amber-600 shrink-0" />
+                      <span>กรุณาคลิกปุ่ม <strong>Header</strong> เพื่อระบุหัวหน้ารับผิดชอบหลัก 1 คน</span>
+                    </div>
+                  )}
+                  {orderedCompactRoster.map((member) => renderMemberCard(member))}
+                </div>
+              );
+            }
+
+            return (
+              <div className="space-y-2.5">
+                {/* Position 1 (Top Centered Apex Slot for Header) */}
+                <div className="flex justify-center">
+                  <div className="w-full md:w-[calc(50%-0.3125rem)]">
+                    {headerMember ? (
+                      renderMemberCard(headerMember)
+                    ) : (
+                      <div className="text-xs font-semibold text-amber-800 bg-amber-50/90 border border-dashed border-amber-300 rounded-xl px-3.5 py-3 flex items-center justify-center gap-2">
+                        <Crown size={13} className="text-amber-600 shrink-0" />
+                        <span>คลิกปุ่ม <strong>Header</strong> ด้านล่างเพื่อขึ้นตำแหน่งที่ 1</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Positions 2, 3, 4, 5... (Symmetrical 2-Column Grid Below, Preserving Canonical Order) */}
+                {nonHeaderRoster.length > 0 && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-start">
+                    {nonHeaderRoster.map((member) => renderMemberCard(member))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Step 3: Cross-Team Supporters (+ Beta / + Alpha / + Delta) */}
           <div className="pt-2 border-t border-slate-200/70 space-y-2">

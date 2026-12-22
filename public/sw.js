@@ -1,5 +1,5 @@
 // CC System Service Worker - Fresh Network First & Legacy Cache Cleaner
-const CACHE_NAME = 'cc-system-v25-squad-alpha-beta-assignment-20261222';
+const CACHE_NAME = 'cc-system-v26-squad-card-tidy-layout-20261222';
 const STATIC_ASSETS = [
   '/favicon.ico',
   '/manifest.webmanifest',

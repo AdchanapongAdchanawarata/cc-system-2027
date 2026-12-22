@@ -1032,87 +1032,88 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
             
             {/* Left Box: CC Staff & Status */}
-            <div className="bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80 flex flex-col justify-between space-y-3.5 shadow-2xs">
-              <div>
+            <div className="bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80 flex flex-col justify-between space-y-3.5 shadow-2xs min-w-0 overflow-hidden">
+              <div className="min-w-0">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-3 flex items-center gap-1.5">
                   <User size={13} className="text-slate-500" /> CC Staff & Status
                 </h3>
                 
-                <div className="space-y-3">
-                  {/* Row 1: Status, Priority, Deadline */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-                    <div>
-                      <label className="block text-[11px] text-slate-500 mb-1.5 font-semibold">สถานะงาน (Status)</label>
-                      <CustomSelect
-                        triggerClassName="w-full text-xs font-bold bg-white border border-slate-200 rounded-full px-3 py-2 shadow-2xs hover:border-slate-300 transition-all h-[36px] flex items-center justify-between text-left"
-                        value={
-                          !brief.assignee_id && (brief.status === 'pending' || brief.status === 'unassigned')
-                            ? "unassigned"
-                            : (brief.status || "pending")
+                <div className="space-y-2.5">
+                  {/* Row 1: Full-width Status so label never truncates */}
+                  <div className="text-xs">
+                    <label className="block text-[11px] text-slate-500 mb-1.5 font-semibold">สถานะงาน (Status)</label>
+                    <CustomSelect
+                      triggerClassName="w-full text-xs font-bold bg-white border border-slate-200 rounded-full px-3.5 py-2 shadow-2xs hover:border-slate-300 transition-all h-[36px] flex items-center justify-between text-left"
+                      value={
+                        !brief.assignee_id && (brief.status === 'pending' || brief.status === 'unassigned')
+                          ? "unassigned"
+                          : (brief.status || "pending")
+                      }
+                      onChange={(val) => {
+                        if (val === "unassigned") {
+                          onUpdateField(brief.id, "__batch__", {
+                            assignee_id: null,
+                            status: "pending",
+                            details: {
+                              ...brief.details,
+                              assigned_squad: null,
+                              assistants: [],
+                            },
+                          });
+                          setSurveyNotifySuccess("⚪ ย้ายงานไปสถานะ UNASSIGNED (รอมอบหมาย)");
+                          return;
                         }
-                        onChange={(val) => {
-                          if (val === "unassigned") {
-                            onUpdateField(brief.id, "__batch__", {
-                              assignee_id: null,
-                              status: "pending",
-                              details: {
-                                ...brief.details,
-                                assigned_squad: null,
-                                assistants: [],
-                              },
-                            });
-                            setSurveyNotifySuccess("⚪ ย้ายงานไปสถานะ UNASSIGNED (รอมอบหมาย)");
+
+                        if (val === "pending") {
+                          onUpdateField(brief.id, "status", "pending");
+                          setSurveyNotifySuccess("⏳ เปลี่ยนสถานะเป็น TO-DO LIST (รอทำ)");
+                          return;
+                        }
+
+                        if (val === "in_progress") {
+                          if (!shouldSkipEmailForInProgress(brief)) {
+                            setShowInProgressEmailModal(true);
                             return;
                           }
+                          onUpdateField(brief.id, "status", "in_progress");
+                          setSurveyNotifySuccess("⚡ เริ่มงาน IN PROGRESS (บันทึกข้อมูลงานภายใน ไม่ต้องส่งอีเมล)");
+                          return;
+                        }
 
-                          if (val === "pending") {
-                            onUpdateField(brief.id, "status", "pending");
-                            setSurveyNotifySuccess("⏳ เปลี่ยนสถานะเป็น TO-DO LIST (รอทำ)");
+                        if (val === "completed") {
+                          if (!shouldSkipEmailForCompleted(brief)) {
+                            setShowCompletedEmailModal(true);
                             return;
                           }
+                          onUpdateField(brief.id, "status", "completed");
+                          setSurveyNotifySuccess("✅ ส่งมอบงาน COMPLETED (บันทึกข้อมูลงานภายใน ไม่ต้องส่งอีเมล)");
+                          return;
+                        }
 
-                          if (val === "in_progress") {
-                            if (!shouldSkipEmailForInProgress(brief)) {
-                              setShowInProgressEmailModal(true);
-                              return;
-                            }
-                            onUpdateField(brief.id, "status", "in_progress");
-                            setSurveyNotifySuccess("⚡ เริ่มงาน IN PROGRESS (บันทึกข้อมูลงานภายใน ไม่ต้องส่งอีเมล)");
-                            return;
-                          }
+                        if (val === "cancelled") {
+                          onUpdateField(brief.id, "status", "cancelled");
+                          setSurveyNotifySuccess("❌ ยกเลิกงาน (CANCELLED)");
+                          return;
+                        }
 
-                          if (val === "completed") {
-                            if (!shouldSkipEmailForCompleted(brief)) {
-                              setShowCompletedEmailModal(true);
-                              return;
-                            }
-                            onUpdateField(brief.id, "status", "completed");
-                            setSurveyNotifySuccess("✅ ส่งมอบงาน COMPLETED (บันทึกข้อมูลงานภายใน ไม่ต้องส่งอีเมล)");
-                            return;
-                          }
+                        onUpdateField(brief.id, "status", val);
+                      }}
+                      options={[
+                        { value: "unassigned", label: "⚪ UNASSIGNED (รอมอบหมาย)" },
+                        { value: "pending", label: "⏳ TO-DO LIST (รอทำ)" },
+                        { value: "in_progress", label: "⚡ IN PROGRESS (กำลังทำ)" },
+                        { value: "completed", label: "✅ COMPLETED (เสร็จสิ้น)" },
+                        { value: "cancelled", label: "❌ CANCELLED (ยกเลิก)" }
+                      ]}
+                    />
+                  </div>
 
-                          if (val === "cancelled") {
-                            onUpdateField(brief.id, "status", "cancelled");
-                            setSurveyNotifySuccess("❌ ยกเลิกงาน (CANCELLED)");
-                            return;
-                          }
-
-                          onUpdateField(brief.id, "status", val);
-                        }}
-                        options={[
-                          { value: "unassigned", label: "⚪ UNASSIGNED (รอมอบหมาย)" },
-                          { value: "pending", label: "⏳ TO-DO LIST (รอทำ)" },
-                          { value: "in_progress", label: "⚡ IN PROGRESS (กำลังทำ)" },
-                          { value: "completed", label: "✅ COMPLETED (เสร็จสิ้น)" },
-                          { value: "cancelled", label: "❌ CANCELLED (ยกเลิก)" }
-                        ]}
-                      />
-                    </div>
-
+                  {/* Row 2: Priority & Deadline (2 Spacious Columns) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                     <div>
                       <label className="block text-[11px] text-slate-500 mb-1.5 font-semibold">Priority (ความสำคัญ)</label>
                       <CustomSelect
-                        triggerClassName="w-full text-xs font-semibold bg-white border border-slate-200 rounded-full px-3 py-2 shadow-2xs hover:border-slate-300 transition-all h-[36px] flex items-center justify-between text-left"
+                        triggerClassName="w-full text-xs font-semibold bg-white border border-slate-200 rounded-full px-3.5 py-2 shadow-2xs hover:border-slate-300 transition-all h-[36px] flex items-center justify-between text-left"
                         value={brief.priority || "Medium"}
                         onChange={(val) => onUpdateField(brief.id, "priority", val)}
                         options={[
@@ -1133,7 +1134,7 @@ export default function BriefDetailsModal({ brief, assignees, taskCode, onUpdate
                               className="text-[10px] text-slate-400 font-normal hover:text-slate-600 transition-colors" 
                               title={`ระยะเวลามาตรฐานสำหรับงานนี้คือ ${slaDays} วัน`}
                             >
-                              {slaDays}d
+                              มาตรฐาน {slaDays} วัน
                             </span>
                           );
                         })()}

@@ -32,6 +32,8 @@ interface SquadAssignmentConfiguratorProps {
   disabled?: boolean;
 }
 
+const QUICK_PCT_PRESETS = [10, 20, 30, 50];
+
 export default function SquadAssignmentConfigurator({
   brief,
   assignees,
@@ -91,13 +93,11 @@ export default function SquadAssignmentConfigurator({
     });
   };
 
-  // Select Team Tab (Alpha / Beta / Central / Unassigned)
   const handleSelectSquadTab = (target: "alpha" | "beta" | "central" | null) => {
     if (!guardChange()) return;
     setCrossPickerMode(null);
 
     if (target === null) {
-      // Move to Unassigned
       emit(null, null, []);
       return;
     }
@@ -108,7 +108,6 @@ export default function SquadAssignmentConfigurator({
       target === "alpha" ? alphaMembers : target === "beta" ? betaMembers : centralMembers;
     const isCurrentHeaderInTarget = targetRoster.some((m) => m.id === currentHeaderId);
 
-    // Keep current header if they also belong to target team; otherwise pick the first non-admin member of target team as initial Header
     const defaultHeader =
       isCurrentHeaderInTarget
         ? currentHeaderId
@@ -116,12 +115,10 @@ export default function SquadAssignmentConfigurator({
            targetRoster[0]?.id ||
            null);
 
-    // Filter out new header from existing assistants if present
     const filteredAsts = currentAssistants.filter((a) => a.assignee_id !== defaultHeader);
     emit(defaultHeader, target, filteredAsts);
   };
 
-  // Designate a member as Header of this project
   const handleSetHeader = (memberId: string) => {
     if (!guardChange()) return;
     const activeSquad = resolvedSquad || "alpha";
@@ -129,7 +126,6 @@ export default function SquadAssignmentConfigurator({
     emit(memberId, activeSquad, nextAssistants);
   };
 
-  // Toggle or switch role for a member (Supporter vs Admin vs Off)
   const handleToggleParticipantRole = (
     memberId: string,
     role: "supporter" | "admin",
@@ -138,7 +134,6 @@ export default function SquadAssignmentConfigurator({
     if (!guardChange()) return;
     const activeSquad = resolvedSquad || "alpha";
 
-    // If this person is currently Header and clicks Supporter/Admin, only allow if another squad member can take Header or keep prompt clear
     let nextHeader: string | null = currentHeaderId || null;
     if (currentHeaderId === memberId) {
       const roster =
@@ -150,15 +145,13 @@ export default function SquadAssignmentConfigurator({
     }
 
     const existingIdx = currentAssistants.findIndex((a) => a.assignee_id === memberId);
-    let nextAssistants = [...currentAssistants];
+    const nextAssistants = [...currentAssistants];
 
     if (existingIdx !== -1) {
       const existing = nextAssistants[existingIdx];
       if ((existing.squad_role || "supporter") === role) {
-        // Toggle OFF
         nextAssistants.splice(existingIdx, 1);
       } else {
-        // Switch between Supporter <-> Admin
         nextAssistants[existingIdx] = {
           ...existing,
           squad_role: role,
@@ -179,10 +172,9 @@ export default function SquadAssignmentConfigurator({
     emit(nextHeader, activeSquad, nextAssistants);
   };
 
-  // Update individual percentage
-  const handleChangePercentage = (memberId: string, rawVal: string) => {
+  const handleChangePercentage = (memberId: string, rawVal: string | number) => {
     if (!guardChange()) return;
-    const parsed = parseInt(rawVal, 10);
+    const parsed = typeof rawVal === "number" ? rawVal : parseInt(rawVal, 10);
     const pct = isNaN(parsed) ? 0 : Math.max(0, Math.min(100, parsed));
     const nextAssistants = currentAssistants.map((a) =>
       a.assignee_id === memberId ? { ...a, percentage: pct } : a
@@ -209,7 +201,6 @@ export default function SquadAssignmentConfigurator({
     emit(currentHeaderId || null, resolvedSquad, nextAssistants);
   };
 
-  // 1-Click Equal % Split across Header + Active Supporters + Active Admin
   const handleDistributeEqual = () => {
     if (!guardChange()) return;
     const activeParticipantIds = [
@@ -219,7 +210,6 @@ export default function SquadAssignmentConfigurator({
     if (activeParticipantIds.length <= 1) return;
 
     const shares = distributeEqualPercentages(activeParticipantIds.length);
-    // Index 0 goes to Header (implicit 100 - sum(assistants)), indices 1..N-1 go to assistants
     const offset = currentHeaderId ? 1 : 0;
     const nextAssistants = currentAssistants.map((a, idx) => ({
       ...a,
@@ -237,7 +227,6 @@ export default function SquadAssignmentConfigurator({
 
   const activeRosterIds = useMemo(() => new Set(activeRoster.map((m) => m.id)), [activeRoster]);
 
-  // Cross-team participants (assistants or header who are NOT in activeRoster)
   const crossTeamAssistants = useMemo(
     () => currentAssistants.filter((a) => !activeRosterIds.has(a.assignee_id)),
     [currentAssistants, activeRosterIds]
@@ -283,12 +272,12 @@ export default function SquadAssignmentConfigurator({
   };
 
   return (
-    <div className="space-y-2.5">
+    <div className="w-full min-w-0 overflow-hidden space-y-2.5">
       {/* Step 1: Team Alpha / Team Beta / Unassigned Segmented Selector */}
-      <div>
-        <div className="flex items-center justify-between mb-1.5">
+      <div className="min-w-0">
+        <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
           <label className="text-[11px] text-slate-600 font-bold flex items-center gap-1.5">
-            <Users size={12} className="text-slate-500" />
+            <Users size={12} className="text-slate-500 shrink-0" />
             <span>ทีมรับผิดชอบงาน (Team Alpha / Beta)</span>
           </label>
           {isPMProject && (
@@ -302,21 +291,21 @@ export default function SquadAssignmentConfigurator({
           )}
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5 bg-white p-1 rounded-xl border border-slate-200/90 shadow-2xs">
+        <div className="grid grid-cols-3 gap-1 bg-white p-1 rounded-xl border border-slate-200/90 shadow-2xs">
           <button
             type="button"
             disabled={disabled}
             onClick={() => handleSelectSquadTab("alpha")}
-            className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+            className={`py-1.5 px-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer min-w-0 ${
               resolvedSquad === "alpha"
                 ? "bg-blue-600 text-white shadow-xs"
                 : "text-slate-600 hover:bg-blue-50 hover:text-blue-700"
             }`}
           >
-            <span className={`w-2 h-2 rounded-full ${resolvedSquad === "alpha" ? "bg-white" : "bg-blue-500"}`} />
-            <span>ทีม Alpha</span>
+            <span className={`w-2 h-2 rounded-full shrink-0 ${resolvedSquad === "alpha" ? "bg-white" : "bg-blue-500"}`} />
+            <span className="truncate">ทีม Alpha</span>
             <span
-              className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
+              className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full shrink-0 ${
                 resolvedSquad === "alpha" ? "bg-blue-500/80 text-white" : "bg-slate-100 text-slate-500"
               }`}
             >
@@ -328,16 +317,16 @@ export default function SquadAssignmentConfigurator({
             type="button"
             disabled={disabled}
             onClick={() => handleSelectSquadTab("beta")}
-            className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+            className={`py-1.5 px-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer min-w-0 ${
               resolvedSquad === "beta"
                 ? "bg-violet-600 text-white shadow-xs"
                 : "text-slate-600 hover:bg-violet-50 hover:text-violet-700"
             }`}
           >
-            <span className={`w-2 h-2 rounded-full ${resolvedSquad === "beta" ? "bg-white" : "bg-violet-500"}`} />
-            <span>ทีม Beta</span>
+            <span className={`w-2 h-2 rounded-full shrink-0 ${resolvedSquad === "beta" ? "bg-white" : "bg-violet-500"}`} />
+            <span className="truncate">ทีม Beta</span>
             <span
-              className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
+              className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full shrink-0 ${
                 resolvedSquad === "beta" ? "bg-violet-500/80 text-white" : "bg-slate-100 text-slate-500"
               }`}
             >
@@ -349,42 +338,46 @@ export default function SquadAssignmentConfigurator({
             type="button"
             disabled={disabled}
             onClick={() => handleSelectSquadTab(null)}
-            className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all flex items-center justify-center gap-1 cursor-pointer ${
+            className={`py-1.5 px-1.5 rounded-lg text-[11px] font-bold transition-all flex items-center justify-center gap-1 cursor-pointer min-w-0 ${
               resolvedSquad === null
                 ? "bg-slate-800 text-white shadow-xs"
                 : "text-slate-500 hover:bg-slate-100 hover:text-slate-700"
             }`}
           >
-            <span>รอมอบหมาย</span>
+            <span className="truncate">รอมอบหมาย</span>
           </button>
         </div>
 
-        {/* Optional Central Team Switcher (for Management / Specialist Leads: จ๊อบ, วา, ก้อง) */}
-        {centralMembers.length > 0 && (
-          <div className="mt-1.5 flex items-center justify-between px-1">
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => handleSelectSquadTab("central")}
-              className={`text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full border transition-all cursor-pointer flex items-center gap-1 ${
-                resolvedSquad === "central"
-                  ? "bg-amber-600 text-white border-amber-700 font-bold"
-                  : "bg-white text-slate-500 border-slate-200 hover:border-amber-300 hover:text-amber-700"
-              }`}
-            >
-              <ShieldCheck size={11} />
-              <span>ทีมส่วนกลาง / หัวหน้าสายงาน ({centralMembers.length})</span>
-            </button>
+        {/* Central Team Switcher & 1-Click Equal Split */}
+        {(centralMembers.length > 0 || currentAssistants.length >= 1) && (
+          <div className="mt-1.5 flex items-center justify-between gap-1.5 flex-wrap">
+            {centralMembers.length > 0 ? (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => handleSelectSquadTab("central")}
+                className={`text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full border transition-all cursor-pointer flex items-center gap-1 ${
+                  resolvedSquad === "central"
+                    ? "bg-amber-600 text-white border-amber-700 font-bold"
+                    : "bg-white text-slate-500 border-slate-200 hover:border-amber-300 hover:text-amber-700"
+                }`}
+              >
+                <ShieldCheck size={11} className="shrink-0" />
+                <span>ทีมส่วนกลาง / หัวหน้าสายงาน ({centralMembers.length})</span>
+              </button>
+            ) : (
+              <span />
+            )}
 
             {(currentHeaderId || currentAssistants.length > 0) && currentAssistants.length >= 1 && (
               <button
                 type="button"
                 disabled={disabled}
                 onClick={handleDistributeEqual}
-                className="text-[10.5px] font-bold text-indigo-700 hover:text-white bg-indigo-50 hover:bg-indigo-600 border border-indigo-200 px-2.5 py-0.5 rounded-full transition-all cursor-pointer flex items-center gap-1"
+                className="text-[10.5px] font-bold text-indigo-700 hover:text-white bg-indigo-50 hover:bg-indigo-600 border border-indigo-200 px-2.5 py-0.5 rounded-full transition-all cursor-pointer flex items-center gap-1 ml-auto"
                 title="เฉลี่ยสัดส่วน % ความรับผิดชอบเท่ากันเฉพาะคนที่ร่วมงานนี้"
               >
-                <Sparkles size={10} />
+                <Sparkles size={10} className="shrink-0" />
                 <span>เฉลี่ย % เท่ากัน</span>
               </button>
             )}
@@ -401,7 +394,7 @@ export default function SquadAssignmentConfigurator({
         </div>
       ) : (
         <div
-          className={`rounded-xl border p-2.5 space-y-2 ${
+          className={`w-full min-w-0 overflow-hidden rounded-xl border p-2.5 space-y-2 ${
             resolvedSquad === "alpha"
               ? "bg-blue-50/40 border-blue-200/80"
               : resolvedSquad === "beta"
@@ -411,9 +404,9 @@ export default function SquadAssignmentConfigurator({
         >
           {/* Squad Header Bar */}
           <div className="flex items-center justify-between gap-2 px-0.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-slate-700">
+            <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-slate-700 min-w-0">
               <span
-                className={`px-2 py-0.5 rounded-md text-[10px] font-mono uppercase tracking-wider text-white ${
+                className={`px-2 py-0.5 rounded-md text-[10px] font-mono uppercase tracking-wider text-white shrink-0 ${
                   resolvedSquad === "alpha"
                     ? "bg-blue-600"
                     : resolvedSquad === "beta"
@@ -427,29 +420,21 @@ export default function SquadAssignmentConfigurator({
                   ? "TEAM BETA"
                   : "CENTRAL LEAD"}
               </span>
-              <span>เลือกบทบาทสมาชิกในโปรเจกต์ ({activeRoster.length} คน)</span>
+              <span className="truncate">เลือกบทบาทสมาชิก ({activeRoster.length} คน)</span>
             </div>
-            {centralMembers.length === 0 && currentAssistants.length >= 1 && (
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={handleDistributeEqual}
-                className="text-[10.5px] font-bold text-indigo-700 hover:text-white bg-indigo-50 hover:bg-indigo-600 border border-indigo-200 px-2 py-0.5 rounded-full transition-all cursor-pointer flex items-center gap-1"
-              >
-                <Sparkles size={10} />
-                <span>เฉลี่ย % เท่ากัน</span>
-              </button>
-            )}
+            <span className="text-[10px] text-slate-400 shrink-0 hidden sm:inline">
+              คลิกปุ่มซ้ำเพื่อยกเลิก
+            </span>
           </div>
 
           {!currentHeaderId && (
             <div className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
               <Crown size={12} className="text-amber-600 shrink-0" />
-              <span>กรุณาคลิกปุ่ม <strong>Header</strong> เพื่อระบุหัวหน้ารับผิดชอบหลักของโปรเจกต์นี้ 1 คน</span>
+              <span>กรุณาคลิกปุ่ม <strong>Header</strong> เพื่อระบุหัวหน้ารับผิดชอบหลัก 1 คน</span>
             </div>
           )}
 
-          {/* Squad Roster Rows */}
+          {/* Squad Roster Cards (Zero-Overflow 2-Tier Active Card Design) */}
           <div className="space-y-1.5">
             {activeRoster.map((member) => {
               const isHeader = currentHeaderId === member.id;
@@ -467,116 +452,150 @@ export default function SquadAssignmentConfigurator({
               return (
                 <div
                   key={member.id}
-                  className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl border transition-all ${
+                  className={`w-full min-w-0 overflow-hidden px-2.5 py-2 rounded-xl border transition-all ${
                     isHeader
                       ? "bg-white border-amber-300 shadow-xs ring-1 ring-amber-200/70"
                       : isAdminRole
                       ? "bg-white border-teal-300 shadow-2xs"
                       : isSupporter
                       ? "bg-white border-indigo-200 shadow-2xs"
-                      : "bg-white/60 border-slate-200/70 opacity-80 hover:opacity-100"
+                      : "bg-white/65 border-slate-200/75 hover:bg-white"
                   }`}
                 >
-                  {/* Member Avatar + Name */}
-                  <div className="flex items-center gap-2 min-w-[105px] flex-1 truncate">
-                    <Assignee3DAvatarBadge name={member.name} size={compact ? 20 : 22} showBorder />
-                    <div className="min-w-0 truncate">
-                      <div className="flex items-center gap-1">
-                        <span className="text-xs font-bold text-slate-800 truncate">{member.name}</span>
-                        {isSharedBoth && (
+                  {/* Top Row: Avatar + Name (Left) & Aligned 3-Role Switcher (Right) */}
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <Assignee3DAvatarBadge name={member.name} size={compact ? 22 : 24} showBorder />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1 min-w-0">
                           <span
-                            className="text-[9px] font-mono font-bold px-1 py-0.1 rounded bg-slate-100 text-slate-500 border border-slate-200 shrink-0"
-                            title="สังกัดทั้งทีม Alpha และ Beta"
+                            className={`text-xs truncate ${
+                              isActiveInProject ? "font-extrabold text-slate-900" : "font-semibold text-slate-600"
+                            }`}
                           >
-                            A+B
+                            {member.name}
                           </span>
+                          {isSharedBoth && (
+                            <span
+                              className="text-[8.5px] font-mono font-bold px-1 py-0.1 rounded bg-slate-100 text-slate-500 border border-slate-200 shrink-0"
+                              title="สังกัดทั้งทีม Alpha และ Beta"
+                            >
+                              A+B
+                            </span>
+                          )}
+                        </div>
+                        {isDefaultAdmin && !isActiveInProject && (
+                          <div className="text-[9.5px] text-teal-600 font-semibold leading-tight">
+                            Admin ประจำทีม
+                          </div>
                         )}
                       </div>
-                      {isDefaultAdmin && !isActiveInProject && (
-                        <div className="text-[9.5px] text-teal-600 font-semibold leading-none">
-                          Admin ประจำทีม
-                        </div>
-                      )}
+                    </div>
+
+                    {/* Unified Segmented Role Control */}
+                    <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100/90 border border-slate-200/80 shrink-0 gap-0.5">
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => handleSetHeader(member.id)}
+                        className={`px-2 py-1 rounded-md text-[10.5px] font-bold transition-all flex items-center gap-1 cursor-pointer ${
+                          isHeader
+                            ? "bg-amber-500 text-white shadow-2xs"
+                            : "text-slate-500 hover:text-amber-700 hover:bg-white"
+                        }`}
+                        title="ตั้งเป็น Header หลักของโปรเจกต์นี้"
+                      >
+                        <Crown size={10} className={isHeader ? "text-white" : "text-amber-500"} />
+                        <span>Header</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() =>
+                          handleToggleParticipantRole(
+                            member.id,
+                            "supporter",
+                            resolvedSquad === "alpha" || resolvedSquad === "beta" ? resolvedSquad : "central"
+                          )
+                        }
+                        className={`px-2 py-1 rounded-md text-[10.5px] font-bold transition-all cursor-pointer ${
+                          isSupporter
+                            ? "bg-indigo-600 text-white shadow-2xs"
+                            : "text-slate-500 hover:text-indigo-700 hover:bg-white"
+                        }`}
+                        title="ร่วมเป็น Supporter แบ่ง % งาน (คลิกซ้ำเพื่อนำออก)"
+                      >
+                        Supporter
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() =>
+                          handleToggleParticipantRole(
+                            member.id,
+                            "admin",
+                            resolvedSquad === "alpha" || resolvedSquad === "beta" ? resolvedSquad : "central"
+                          )
+                        }
+                        className={`px-2 py-1 rounded-md text-[10.5px] font-bold transition-all cursor-pointer ${
+                          isAdminRole
+                            ? "bg-teal-600 text-white shadow-2xs"
+                            : isDefaultAdmin
+                            ? "bg-teal-50 text-teal-700 hover:bg-teal-100"
+                            : "text-slate-500 hover:text-teal-700 hover:bg-white"
+                        }`}
+                        title="รับผิดชอบงาน Admin ประจำโปรเจกต์และแบ่ง % งาน (คลิกซ้ำเพื่อนำออก)"
+                      >
+                        Admin
+                      </button>
                     </div>
                   </div>
 
-                  {/* Role Pills: Header | Supporter | Admin */}
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => handleSetHeader(member.id)}
-                      className={`px-2 py-1 rounded-lg text-[10.5px] font-bold transition-all flex items-center gap-1 cursor-pointer border ${
-                        isHeader
-                          ? "bg-amber-500 text-white border-amber-600 shadow-2xs"
-                          : "bg-slate-50 text-slate-500 border-slate-200 hover:border-amber-300 hover:text-amber-700 hover:bg-amber-50"
-                      }`}
-                      title="ตั้งเป็น Header หลักของโปรเจกต์นี้"
-                    >
-                      <Crown size={10} className={isHeader ? "text-white" : "text-amber-500"} />
-                      <span>Header</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      onClick={() =>
-                        handleToggleParticipantRole(
-                          member.id,
-                          "supporter",
-                          resolvedSquad === "alpha" || resolvedSquad === "beta" ? resolvedSquad : "central"
-                        )
-                      }
-                      className={`px-2 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer border ${
-                        isSupporter
-                          ? "bg-indigo-600 text-white border-indigo-700 shadow-2xs"
-                          : "bg-slate-50 text-slate-500 border-slate-200 hover:border-indigo-300 hover:text-indigo-700 hover:bg-indigo-50"
-                      }`}
-                      title="ร่วมเป็น Supporter แบ่ง % งาน"
-                    >
-                      Supporter
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      onClick={() =>
-                        handleToggleParticipantRole(
-                          member.id,
-                          "admin",
-                          resolvedSquad === "alpha" || resolvedSquad === "beta" ? resolvedSquad : "central"
-                        )
-                      }
-                      className={`px-2 py-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer border ${
-                        isAdminRole
-                          ? "bg-teal-600 text-white border-teal-700 shadow-2xs"
-                          : isDefaultAdmin
-                          ? "bg-teal-50/70 text-teal-700 border-teal-200 hover:bg-teal-100"
-                          : "bg-slate-50 text-slate-500 border-slate-200 hover:border-teal-300 hover:text-teal-700 hover:bg-teal-50"
-                      }`}
-                      title="รับผิดชอบงาน Admin ประจำโปรเจกต์และแบ่ง % งาน"
-                    >
-                      Admin
-                    </button>
-                  </div>
-
-                  {/* % Share Input / Header Auto-% + Live Baht */}
-                  <div className="flex items-center justify-end gap-1.5 min-w-[126px] shrink-0 ml-auto">
-                    {isHeader ? (
-                      <>
-                        <div
-                          className="w-[56px] h-[28px] rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-mono font-extrabold text-[11px] flex items-center justify-center"
-                          title="สัดส่วน % ของ Header (คำนวณอัตโนมัติจาก 100% หักลบ Supporter และ Admin)"
-                        >
+                  {/* Bottom Control Strip (Only shown inside card when active in project!) */}
+                  {isHeader && (
+                    <div className="mt-1.5 pt-1.5 border-t border-amber-100 flex items-center justify-between gap-2">
+                      <span className="text-[10.5px] font-semibold text-amber-800 truncate">
+                        สัดส่วนหัวหน้าโปรเจกต์ (คำนวณอัตโนมัติ)
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 font-mono font-extrabold text-[11px]">
                           {headerPct}%
-                        </div>
-                        <div className="min-w-[64px] h-[28px] px-2 rounded-lg bg-emerald-50 border border-emerald-200/80 text-emerald-700 font-mono font-bold text-[11px] flex items-center justify-end">
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200/80 text-emerald-700 font-mono font-bold text-[11px]">
                           ฿{headerBaht.toLocaleString()}
-                        </div>
-                      </>
-                    ) : astEntry ? (
-                      <>
-                        <div className="w-[56px] h-[28px] relative flex items-center bg-white border border-slate-300 focus-within:border-indigo-500 rounded-lg px-1.5">
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {!isHeader && astEntry && (
+                    <div className="mt-1.5 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1.5 flex-wrap">
+                      {/* 1-Click Quick % Presets */}
+                      <div className="flex items-center gap-1">
+                        {QUICK_PCT_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => handleChangePercentage(member.id, preset)}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors cursor-pointer border ${
+                              astEntry.percentage === preset
+                                ? isAdminRole
+                                  ? "bg-teal-600 text-white border-teal-700"
+                                  : "bg-indigo-600 text-white border-indigo-700"
+                                : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
+                            }`}
+                          >
+                            {preset}%
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Manual % Input + Baht Value */}
+                      <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                        <div className="w-[54px] h-[26px] relative flex items-center bg-slate-50 border border-slate-300 focus-within:border-indigo-500 focus-within:bg-white rounded-md px-1.5">
                           <input
                             type="number"
                             min={1}
@@ -591,14 +610,12 @@ export default function SquadAssignmentConfigurator({
                             %
                           </span>
                         </div>
-                        <div className="min-w-[64px] h-[28px] px-2 rounded-lg bg-emerald-50 border border-emerald-200/80 text-emerald-700 font-mono font-bold text-[11px] flex items-center justify-end">
+                        <span className="px-2 h-[26px] rounded-md bg-emerald-50 border border-emerald-200/80 text-emerald-700 font-mono font-bold text-[11px] inline-flex items-center justify-end">
                           ฿{memberBaht.toLocaleString()}
-                        </div>
-                      </>
-                    ) : (
-                      <span className="text-[10.5px] text-slate-400 italic pr-1">ไม่ได้ร่วมงานนี้</span>
-                    )}
-                  </div>
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -609,7 +626,7 @@ export default function SquadAssignmentConfigurator({
             {crossTeamAssistants.length > 0 && (
               <div className="space-y-1.5">
                 <div className="text-[10.5px] font-bold text-slate-600 flex items-center gap-1 px-0.5">
-                  <UserCheck size={11} className="text-indigo-600" />
+                  <UserCheck size={11} className="text-indigo-600 shrink-0" />
                   <span>ผู้ช่วยข้ามทีม (Cross-Team Supporters)</span>
                 </div>
                 {crossTeamAssistants.map((ast) => {
@@ -629,95 +646,123 @@ export default function SquadAssignmentConfigurator({
                   return (
                     <div
                       key={ast.assignee_id}
-                      className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl bg-white border border-dashed border-indigo-300 shadow-2xs"
+                      className="w-full min-w-0 overflow-hidden px-2.5 py-2 rounded-xl bg-white border border-dashed border-indigo-300 shadow-2xs space-y-1.5"
                     >
-                      <div className="flex items-center gap-1.5 min-w-[110px] flex-1 truncate">
-                        <Assignee3DAvatarBadge name={mName} size={20} showBorder />
-                        <span className="text-xs font-bold text-slate-800 truncate">{mName}</span>
-                        <span
-                          className={`text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-full uppercase shrink-0 ${
-                            badgeSquad === "beta"
-                              ? "bg-violet-100 text-violet-700 border border-violet-200"
-                              : badgeSquad === "alpha"
-                              ? "bg-blue-100 text-blue-700 border border-blue-200"
-                              : "bg-amber-100 text-amber-700 border border-amber-200"
-                          }`}
-                        >
-                          +{badgeSquad}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => {
-                            if (!guardChange()) return;
-                            const next = currentAssistants.map((item) =>
-                              item.assignee_id === ast.assignee_id
-                                ? { ...item, squad_role: "supporter" as const }
-                                : item
-                            );
-                            emit(currentHeaderId || null, resolvedSquad, next);
-                          }}
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer border ${
-                            !isAstAdmin
-                              ? "bg-indigo-600 text-white border-indigo-700"
-                              : "bg-slate-50 text-slate-500 border-slate-200"
-                          }`}
-                        >
-                          Supporter
-                        </button>
-                        <button
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => {
-                            if (!guardChange()) return;
-                            const next = currentAssistants.map((item) =>
-                              item.assignee_id === ast.assignee_id
-                                ? { ...item, squad_role: "admin" as const }
-                                : item
-                            );
-                            emit(currentHeaderId || null, resolvedSquad, next);
-                          }}
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer border ${
-                            isAstAdmin
-                              ? "bg-teal-600 text-white border-teal-700"
-                              : "bg-slate-50 text-slate-500 border-slate-200"
-                          }`}
-                        >
-                          Admin
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-                        <div className="w-[54px] h-[28px] relative flex items-center bg-white border border-slate-300 focus-within:border-indigo-500 rounded-lg px-1.5">
-                          <input
-                            type="number"
-                            min={1}
-                            max={100}
-                            disabled={disabled}
-                            value={ast.percentage === 0 ? "" : ast.percentage}
-                            onChange={(e) => handleChangePercentage(ast.assignee_id, e.target.value)}
-                            onBlur={() => handleBlurPercentage(ast.assignee_id)}
-                            className="w-full bg-transparent pr-3 text-[11px] text-center font-mono font-bold text-slate-800 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                          />
-                          <span className="absolute right-1.5 text-[10px] font-bold text-slate-400 pointer-events-none">
-                            %
+                      {/* Cross-Team Row 1: Name + Squad Badge | Role Switcher + Remove */}
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                          <Assignee3DAvatarBadge name={mName} size={22} showBorder />
+                          <span className="text-xs font-extrabold text-slate-800 truncate">{mName}</span>
+                          <span
+                            className={`text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-full uppercase shrink-0 ${
+                              badgeSquad === "beta"
+                                ? "bg-violet-100 text-violet-700 border border-violet-200"
+                                : badgeSquad === "alpha"
+                                ? "bg-blue-100 text-blue-700 border border-blue-200"
+                                : "bg-amber-100 text-amber-700 border border-amber-200"
+                            }`}
+                          >
+                            +{badgeSquad}
                           </span>
                         </div>
-                        <div className="min-w-[62px] h-[28px] px-2 rounded-lg bg-emerald-50 border border-emerald-200/80 text-emerald-700 font-mono font-bold text-[11px] flex items-center justify-end">
-                          ฿{astBaht.toLocaleString()}
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200 gap-0.5">
+                            <button
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => {
+                                if (!guardChange()) return;
+                                const next = currentAssistants.map((item) =>
+                                  item.assignee_id === ast.assignee_id
+                                    ? { ...item, squad_role: "supporter" as const }
+                                    : item
+                                );
+                                emit(currentHeaderId || null, resolvedSquad, next);
+                              }}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${
+                                !isAstAdmin
+                                  ? "bg-indigo-600 text-white shadow-2xs"
+                                  : "text-slate-500 hover:text-indigo-700"
+                              }`}
+                            >
+                              Supporter
+                            </button>
+                            <button
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => {
+                                if (!guardChange()) return;
+                                const next = currentAssistants.map((item) =>
+                                  item.assignee_id === ast.assignee_id
+                                    ? { ...item, squad_role: "admin" as const }
+                                    : item
+                                );
+                                emit(currentHeaderId || null, resolvedSquad, next);
+                              }}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${
+                                isAstAdmin
+                                  ? "bg-teal-600 text-white shadow-2xs"
+                                  : "text-slate-500 hover:text-teal-700"
+                              }`}
+                            >
+                              Admin
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => handleRemoveParticipant(ast.assignee_id)}
+                            className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition-colors cursor-pointer"
+                            title="นำผู้ช่วยข้ามทีมออก"
+                          >
+                            <X size={14} />
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => handleRemoveParticipant(ast.assignee_id)}
-                          className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition-colors cursor-pointer"
-                          title="นำผู้ช่วยข้ามทีมออก"
-                        >
-                          <X size={13} />
-                        </button>
+                      </div>
+
+                      {/* Cross-Team Row 2: Quick % Presets | Manual % Input + Baht */}
+                      <div className="pt-1 border-t border-slate-100 flex items-center justify-between gap-1.5 flex-wrap">
+                        <div className="flex items-center gap-1">
+                          {QUICK_PCT_PRESETS.map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => handleChangePercentage(ast.assignee_id, preset)}
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors cursor-pointer border ${
+                                ast.percentage === preset
+                                  ? isAstAdmin
+                                    ? "bg-teal-600 text-white border-teal-700"
+                                    : "bg-indigo-600 text-white border-indigo-700"
+                                  : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
+                              }`}
+                            >
+                              {preset}%
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                          <div className="w-[54px] h-[26px] relative flex items-center bg-slate-50 border border-slate-300 focus-within:border-indigo-500 focus-within:bg-white rounded-md px-1.5">
+                            <input
+                              type="number"
+                              min={1}
+                              max={100}
+                              disabled={disabled}
+                              value={ast.percentage === 0 ? "" : ast.percentage}
+                              onChange={(e) => handleChangePercentage(ast.assignee_id, e.target.value)}
+                              onBlur={() => handleBlurPercentage(ast.assignee_id)}
+                              className="w-full bg-transparent pr-3 text-[11px] text-center font-mono font-bold text-slate-800 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            />
+                            <span className="absolute right-1.5 text-[10px] font-bold text-slate-400 pointer-events-none">
+                              %
+                            </span>
+                          </div>
+                          <span className="px-2 h-[26px] rounded-md bg-emerald-50 border border-emerald-200/80 text-emerald-700 font-mono font-bold text-[11px] inline-flex items-center justify-end">
+                            ฿{astBaht.toLocaleString()}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   );
@@ -725,84 +770,82 @@ export default function SquadAssignmentConfigurator({
               </div>
             )}
 
-            {/* Cross-Team Action Buttons (+ Beta / + Alpha / + ส่วนกลาง) */}
-            <div className="flex items-center justify-between gap-1.5 flex-wrap pt-0.5">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {otherSquadId && otherSquadMembers.length > 0 && (
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() =>
-                      setCrossPickerMode((prev) => (prev === otherSquadId ? null : otherSquadId))
-                    }
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all cursor-pointer shadow-2xs ${
-                      otherSquadId === "beta"
-                        ? "bg-violet-50 hover:bg-violet-600 text-violet-700 hover:text-white border-violet-200 hover:border-violet-600"
-                        : "bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border-blue-200 hover:border-blue-600"
-                    }`}
-                  >
-                    <Plus size={11} strokeWidth={2.5} />
-                    <span>
-                      {otherSquadId === "beta"
-                        ? "+ Beta (ดึงคนช่วยทีม Beta)"
-                        : "+ Alpha (ดึงคนช่วยทีม Alpha)"}
-                    </span>
-                  </button>
-                )}
+            {/* Cross-Team Action Buttons (Single Clean + Icon) */}
+            <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+              {otherSquadId && otherSquadMembers.length > 0 && (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() =>
+                    setCrossPickerMode((prev) => (prev === otherSquadId ? null : otherSquadId))
+                  }
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all cursor-pointer shadow-2xs ${
+                    otherSquadId === "beta"
+                      ? "bg-violet-50 hover:bg-violet-600 text-violet-700 hover:text-white border-violet-200 hover:border-violet-600"
+                      : "bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border-blue-200 hover:border-blue-600"
+                  }`}
+                >
+                  <Plus size={12} strokeWidth={2.5} className="shrink-0" />
+                  <span>
+                    {otherSquadId === "beta"
+                      ? "Beta (ดึงคนช่วยทีม Beta)"
+                      : "Alpha (ดึงคนช่วยทีม Alpha)"}
+                  </span>
+                </button>
+              )}
 
-                {resolvedSquad !== "central" && availableCentralCrossMembers.length > 0 && (
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() =>
-                      setCrossPickerMode((prev) => (prev === "central" ? null : "central"))
-                    }
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white hover:bg-amber-50 text-slate-600 hover:text-amber-800 border border-slate-200 hover:border-amber-300 transition-all cursor-pointer"
-                  >
-                    <Plus size={11} />
-                    <span>+ ส่วนกลาง</span>
-                  </button>
-                )}
+              {resolvedSquad !== "central" && availableCentralCrossMembers.length > 0 && (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() =>
+                    setCrossPickerMode((prev) => (prev === "central" ? null : "central"))
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white hover:bg-amber-50 text-slate-600 hover:text-amber-800 border border-slate-200 hover:border-amber-300 transition-all cursor-pointer"
+                >
+                  <Plus size={12} strokeWidth={2.5} className="shrink-0" />
+                  <span>ส่วนกลาง</span>
+                </button>
+              )}
 
-                {resolvedSquad === "central" && (
-                  <>
-                    {alphaMembers.length > 0 && (
-                      <button
-                        type="button"
-                        disabled={disabled}
-                        onClick={() =>
-                          setCrossPickerMode((prev) => (prev === "alpha" ? null : "alpha"))
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 transition-all cursor-pointer"
-                      >
-                        <Plus size={11} />
-                        <span>+ Alpha</span>
-                      </button>
-                    )}
-                    {betaMembers.length > 0 && (
-                      <button
-                        type="button"
-                        disabled={disabled}
-                        onClick={() =>
-                          setCrossPickerMode((prev) => (prev === "beta" ? null : "beta"))
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-violet-50 hover:bg-violet-600 text-violet-700 hover:text-white border border-violet-200 transition-all cursor-pointer"
-                      >
-                        <Plus size={11} />
-                        <span>+ Beta</span>
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
+              {resolvedSquad === "central" && (
+                <>
+                  {alphaMembers.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() =>
+                        setCrossPickerMode((prev) => (prev === "alpha" ? null : "alpha"))
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 transition-all cursor-pointer"
+                    >
+                      <Plus size={12} strokeWidth={2.5} className="shrink-0" />
+                      <span>Alpha</span>
+                    </button>
+                  )}
+                  {betaMembers.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() =>
+                        setCrossPickerMode((prev) => (prev === "beta" ? null : "beta"))
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-violet-50 hover:bg-violet-600 text-violet-700 hover:text-white border border-violet-200 transition-all cursor-pointer"
+                    >
+                      <Plus size={12} strokeWidth={2.5} className="shrink-0" />
+                      <span>Beta</span>
+                    </button>
+                  )}
+                </>
+              )}
             </div>
 
             {/* Inline Cross-Team Member Picker */}
             {crossPickerMode && (
-              <div className="p-2 rounded-xl bg-white border border-slate-200 shadow-xs space-y-1.5 animate-in fade-in duration-100">
+              <div className="p-2.5 rounded-xl bg-white border border-slate-200 shadow-xs space-y-1.5 animate-in fade-in duration-100">
                 <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-600">
                   <span>
-                    เลือกสมาชิกจาก{" "}
+                    คลิกเลือกสมาชิกจาก{" "}
                     {crossPickerMode === "beta"
                       ? "ทีม Beta"
                       : crossPickerMode === "alpha"
@@ -842,7 +885,7 @@ export default function SquadAssignmentConfigurator({
                         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-xs font-semibold text-slate-700 hover:text-indigo-800 transition-all cursor-pointer"
                       >
                         <Assignee3DAvatarBadge name={m.name} size={16} showBorder />
-                        <span>+ {m.name}</span>
+                        <span>{m.name}</span>
                       </button>
                     ))}
                 </div>

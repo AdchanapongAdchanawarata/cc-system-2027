@@ -273,25 +273,43 @@ export default function SquadAssignmentConfigurator({
 
   return (
     <div className="w-full min-w-0 overflow-hidden space-y-2.5">
-      {/* Step 1: Team Alpha / Team Beta / Unassigned Segmented Selector */}
+      {/* Step 1: Team Alpha | Team Beta | Team Central Segmented Selector */}
       <div className="min-w-0">
         <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
           <label className="text-[11px] text-slate-600 font-bold flex items-center gap-1.5">
             <Users size={12} className="text-slate-500 shrink-0" />
             <span>ทีมรับผิดชอบงาน (Team Alpha / Beta)</span>
           </label>
-          {isPMProject && (
-            <span
-              className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200/90 px-2 py-0.5 rounded-full"
-              title="สัดส่วน % สะท้อนเข้าทั้งรายได้ (TR01) และกำไรสุทธิ (TR03)"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-              คิดจาก % รายได้ & กำไร PM
-            </span>
-          )}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {isPMProject && (
+              <span
+                className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200/90 px-2 py-0.5 rounded-full"
+                title="สัดส่วน % สะท้อนเข้าทั้งรายได้ (TR01) และกำไรสุทธิ (TR03)"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                คิดจาก % รายได้ & กำไร PM
+              </span>
+            )}
+            {(currentHeaderId || currentAssistants.length > 0) && currentAssistants.length >= 1 && (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={handleDistributeEqual}
+                className="text-[10.5px] font-bold text-indigo-700 hover:text-white bg-indigo-50 hover:bg-indigo-600 border border-indigo-200 px-2.5 py-0.5 rounded-full transition-all cursor-pointer flex items-center gap-1"
+                title="เฉลี่ยสัดส่วน % ความรับผิดชอบเท่ากันเฉพาะคนที่ร่วมงานนี้"
+              >
+                <Sparkles size={10} className="shrink-0" />
+                <span>เฉลี่ย % เท่ากัน</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-1 bg-white p-1 rounded-xl border border-slate-200/90 shadow-2xs">
+        <div
+          className={`grid ${
+            centralMembers.length > 0 ? "grid-cols-3" : "grid-cols-2"
+          } gap-1 bg-white p-1 rounded-xl border border-slate-200/90 shadow-2xs`}
+        >
           <button
             type="button"
             disabled={disabled}
@@ -334,62 +352,37 @@ export default function SquadAssignmentConfigurator({
             </span>
           </button>
 
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => handleSelectSquadTab(null)}
-            className={`py-1.5 px-1.5 rounded-lg text-[11px] font-bold transition-all flex items-center justify-center gap-1 cursor-pointer min-w-0 ${
-              resolvedSquad === null
-                ? "bg-slate-800 text-white shadow-xs"
-                : "text-slate-500 hover:bg-slate-100 hover:text-slate-700"
-            }`}
-          >
-            <span className="truncate">รอมอบหมาย</span>
-          </button>
-        </div>
-
-        {/* Central Team Switcher & 1-Click Equal Split */}
-        {(centralMembers.length > 0 || currentAssistants.length >= 1) && (
-          <div className="mt-1.5 flex items-center justify-between gap-1.5 flex-wrap">
-            {centralMembers.length > 0 ? (
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => handleSelectSquadTab("central")}
-                className={`text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full border transition-all cursor-pointer flex items-center gap-1 ${
-                  resolvedSquad === "central"
-                    ? "bg-amber-600 text-white border-amber-700 font-bold"
-                    : "bg-white text-slate-500 border-slate-200 hover:border-amber-300 hover:text-amber-700"
+          {centralMembers.length > 0 && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => handleSelectSquadTab("central")}
+              className={`py-1.5 px-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer min-w-0 ${
+                resolvedSquad === "central"
+                  ? "bg-amber-600 text-white shadow-xs"
+                  : "text-slate-600 hover:bg-amber-50 hover:text-amber-700"
+              }`}
+            >
+              <span className={`w-2 h-2 rounded-full shrink-0 ${resolvedSquad === "central" ? "bg-white" : "bg-amber-500"}`} />
+              <span className="truncate">ทีมส่วนกลาง</span>
+              <span
+                className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full shrink-0 ${
+                  resolvedSquad === "central" ? "bg-amber-500/80 text-white" : "bg-slate-100 text-slate-500"
                 }`}
               >
-                <ShieldCheck size={11} className="shrink-0" />
-                <span>ทีมส่วนกลาง / หัวหน้าสายงาน ({centralMembers.length})</span>
-              </button>
-            ) : (
-              <span />
-            )}
-
-            {(currentHeaderId || currentAssistants.length > 0) && currentAssistants.length >= 1 && (
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={handleDistributeEqual}
-                className="text-[10.5px] font-bold text-indigo-700 hover:text-white bg-indigo-50 hover:bg-indigo-600 border border-indigo-200 px-2.5 py-0.5 rounded-full transition-all cursor-pointer flex items-center gap-1 ml-auto"
-                title="เฉลี่ยสัดส่วน % ความรับผิดชอบเท่ากันเฉพาะคนที่ร่วมงานนี้"
-              >
-                <Sparkles size={10} className="shrink-0" />
-                <span>เฉลี่ย % เท่ากัน</span>
-              </button>
-            )}
-          </div>
-        )}
+                {centralMembers.length}
+              </span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Step 2: Unassigned Empty State OR Active Squad Member Matrix */}
       {resolvedSquad === null ? (
         <div className="rounded-xl border border-dashed border-slate-200 bg-white/70 px-3 py-3 text-center text-[11px] text-slate-500">
-          คลิกเลือก <strong className="text-blue-600">ทีม Alpha</strong> หรือ{" "}
-          <strong className="text-violet-600">ทีม Beta</strong> ด้านบน เพื่อกำหนด{" "}
+          คลิกเลือก <strong className="text-blue-600">ทีม Alpha</strong>,{" "}
+          <strong className="text-violet-600">ทีม Beta</strong> หรือ{" "}
+          <strong className="text-amber-600">ทีมส่วนกลาง</strong> ด้านบน เพื่อกำหนด{" "}
           <strong>Header</strong>, <strong>Supporter</strong> และ <strong>Admin</strong> พร้อมแบ่ง % ความรับผิดชอบ
         </div>
       ) : (

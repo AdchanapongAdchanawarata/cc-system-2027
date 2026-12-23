@@ -138,14 +138,21 @@ export async function GET(req: Request) {
     const projectName = searchParams.get('p') || searchParams.get('project');
     const requesterParam = (searchParams.get('requester') || '').trim();
     const teamParam = (searchParams.get('team') || '').trim();
+    const idsParam = (searchParams.get('ids') || '').trim();
+    const requestedIdTokens = idsParam
+      ? idsParam
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter((s) => s.length >= 6)
+      : [];
 
     const supabase = getSupabase();
     if (!supabase) {
       return NextResponse.json({ success: false, error: 'Database unconfigured' }, { status: 500 });
     }
 
-    // Bundle Survey Mode: Load all completed tasks belonging to a specific requester + team
-    if (requesterParam && !briefId && !token) {
+    // Bundle Survey Mode: Load exact selected tasks (via `ids`) or all completed tasks belonging to a specific requester + team
+    if ((requesterParam || requestedIdTokens.length > 0) && !briefId && !token) {
       const { data: completedRows } = await supabase
         .from('briefs')
         .select('id, project_name, decision_maker, coordinator_nickname, details, status, completed_at, created_at')
@@ -154,47 +161,62 @@ export async function GET(req: Request) {
 
       const normReq = requesterParam.toLowerCase();
       const normTeam = teamParam.toLowerCase();
-      const matchedTasks = (completedRows || [])
-        .filter((b: any) => {
-          const d = b.details || {};
-          if (d.is_deleted || d.is_permanently_deleted || d.is_test || d.is_quotation || d.quotation) {
-            return false;
-          }
-          const reqName = (b.coordinator_nickname || d.client_name || 'ไม่ระบุผู้สั่ง').toString().trim().toLowerCase();
-          const bTeam = (b.decision_maker || d.team || 'STeP').toString().trim().toLowerCase();
-          if (reqName !== normReq) return false;
-          if (normTeam && bTeam !== normTeam) return false;
-          return true;
-        })
-        .map((b: any) => {
-          const d = b.details || {};
-          const code =
-            d.task_code ||
-            d.rsp_code ||
-            d.idc_code ||
-            d.project_code ||
-            `CC-${String(b.id).slice(0, 4).toUpperCase()}`;
-          const alreadyEvaluated = Boolean(
-            Number(d.satisfaction_scores?.averagePercent || 0) > 0 || d.survey_status === 'completed'
-          );
-          return {
-            id: b.id,
-            taskCode: code,
-            projectName: b.project_name || '',
-            team: b.decision_maker || d.team || teamParam || 'STeP',
-            requester: b.coordinator_nickname || d.client_name || requesterParam,
-            alreadyEvaluated,
-          };
+      const filteredRows = (completedRows || []).filter((b: any) => {
+        const d = b.details || {};
+        if (d.is_deleted || d.is_permanently_deleted || d.is_test || d.is_quotation || d.quotation) {
+          return false;
+        }
+        if (requestedIdTokens.length > 0) {
+          const bId = String(b.id || '').toLowerCase();
+          return requestedIdTokens.some((tok) => bId === tok || bId.startsWith(tok));
+        }
+        const reqName = (b.coordinator_nickname || d.client_name || 'ไม่ระบุผู้สั่ง').toString().trim().toLowerCase();
+        const bTeam = (b.decision_maker || d.team || 'STeP').toString().trim().toLowerCase();
+        if (reqName !== normReq) return false;
+        if (normTeam && bTeam !== normTeam) return false;
+        return true;
+      });
+
+      if (requestedIdTokens.length > 0) {
+        filteredRows.sort((a: any, b: any) => {
+          const aId = String(a.id || '').toLowerCase();
+          const bId = String(b.id || '').toLowerCase();
+          const aIdx = requestedIdTokens.findIndex((tok) => aId === tok || aId.startsWith(tok));
+          const bIdx = requestedIdTokens.findIndex((tok) => bId === tok || bId.startsWith(tok));
+          return (aIdx === -1 ? 9999 : aIdx) - (bIdx === -1 ? 9999 : bIdx);
         });
+      }
+
+      const matchedTasks = filteredRows.map((b: any) => {
+        const d = b.details || {};
+        const code =
+          d.task_code ||
+          d.rsp_code ||
+          d.idc_code ||
+          d.project_code ||
+          `CC-${String(b.id).slice(0, 4).toUpperCase()}`;
+        const alreadyEvaluated = Boolean(
+          Number(d.satisfaction_scores?.averagePercent || 0) > 0 || d.survey_status === 'completed'
+        );
+        return {
+          id: b.id,
+          taskCode: code,
+          projectName: b.project_name || '',
+          team: b.decision_maker || d.team || teamParam || 'STeP',
+          requester: b.coordinator_nickname || d.client_name || requesterParam || 'ผู้รับบริการ',
+          alreadyEvaluated,
+        };
+      });
 
       const firstPending = matchedTasks.find((t: any) => !t.alreadyEvaluated) || matchedTasks[0];
+      const displayRequester = requesterParam || firstPending?.requester || 'ผู้รับบริการ';
       return NextResponse.json({
         success: true,
         data: {
           briefId: firstPending?.id || '',
           projectName: firstPending?.projectName || '',
           team: firstPending?.team || teamParam || '',
-          evaluatedBy: `PM / คุณ${requesterParam}`,
+          evaluatedBy: `PM / คุณ${displayRequester}`,
           alreadyEvaluated: matchedTasks.length > 0 && matchedTasks.every((t: any) => t.alreadyEvaluated),
           existingScores: null,
           bundleTasks: matchedTasks,

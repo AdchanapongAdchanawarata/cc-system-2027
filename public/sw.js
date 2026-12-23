@@ -1,5 +1,5 @@
 // CC System Service Worker - Fresh Network First & Legacy Cache Cleaner
-const CACHE_NAME = 'cc-system-v33-universal-mobile-responsive-layout-20261222';
+const CACHE_NAME = 'cc-system-v34-survey-hub-assignee-batch-select-20261223';
 const STATIC_ASSETS = [
   '/favicon.ico',
   '/manifest.webmanifest',

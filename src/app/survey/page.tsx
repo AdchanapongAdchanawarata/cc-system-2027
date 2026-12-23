@@ -200,6 +200,7 @@ function SurveyContent() {
   const token = searchParams.get("t") || searchParams.get("token") || "";
   const initialBriefId = searchParams.get("b") || searchParams.get("briefId") || "";
   const requesterParam = searchParams.get("requester") || "";
+  const idsParam = searchParams.get("ids") || "";
   const paramProject = searchParams.get("p") || searchParams.get("project") || "";
   const paramTeam = searchParams.get("team") || searchParams.get("dept") || "";
   const paramBy = searchParams.get("by") || searchParams.get("evaluator") || "";
@@ -230,7 +231,7 @@ function SurveyContent() {
   const [companyName, setCompanyName] = useState(companyParam);
   const [serviceName, setServiceName] = useState(serviceParam);
   const [evaluatedBy, setEvaluatedBy] = useState(paramBy || (isIdc ? clientParam || "ผู้ประกอบการผู้รับบริการ" : ""));
-  const [isPrefilled, setIsPrefilled] = useState(Boolean(paramProject || initialBriefId || requesterParam || clientParam));
+  const [isPrefilled, setIsPrefilled] = useState(Boolean(paramProject || initialBriefId || requesterParam || idsParam || clientParam));
 
   // Google Form Fields
   // ส่วนที่ 1 ข้อมูลทั่วไป
@@ -278,7 +279,7 @@ function SurveyContent() {
     }
 
     async function loadInfo() {
-      if (!initialBriefId && !token && !requesterParam) {
+      if (!initialBriefId && !token && !requesterParam && !idsParam) {
         setIsLoading(false);
         return;
       }
@@ -286,9 +287,10 @@ function SurveyContent() {
         const query = new URLSearchParams();
         if (initialBriefId) query.set("b", initialBriefId);
         if (token) query.set("t", token);
-        if (requesterParam && !initialBriefId && !token) {
-          query.set("requester", requesterParam);
+        if ((requesterParam || idsParam) && !initialBriefId && !token) {
+          if (requesterParam) query.set("requester", requesterParam);
           if (paramTeam) query.set("team", paramTeam);
+          if (idsParam) query.set("ids", idsParam);
         }
 
         const res = await fetch(`/api/survey?${query.toString()}`);
@@ -338,7 +340,7 @@ function SurveyContent() {
       }
     }
     loadInfo();
-  }, [initialBriefId, token, requesterParam, paramTeam]);
+  }, [initialBriefId, token, requesterParam, idsParam, paramTeam]);
 
   const totalPoints = scores.accuracy + scores.timeliness + scores.quality + scores.attentiveness + scores.ownership;
   const maxPoints = 25;

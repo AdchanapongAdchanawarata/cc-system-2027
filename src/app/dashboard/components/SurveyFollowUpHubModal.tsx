@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { createPortal } from "react-dom";
 import {
   X,
@@ -17,10 +17,20 @@ import {
   Mail,
   LayoutList,
   Sparkles,
+  CheckSquare,
+  Square,
+  RotateCcw,
+  Link2,
 } from "lucide-react";
 import { getPendingSurveyTasks, buildSurveyFollowUpMessage } from "@/utils/dataIntegrityGuard";
 import { isR3Task, isCcPmProject } from "@/utils/okrSettings";
 import { openSafeGmailCompose } from "@/utils/gmailComposeHelper";
+import {
+  ensureCoreOperationalAssignees,
+  sortMembersByCanonicalOrder,
+  getHistoricalMemberName,
+  resolveTaskSquad,
+} from "@/utils/memberProfile";
 
 interface SurveyFollowUpHubModalProps {
   isOpen: boolean;
@@ -28,6 +38,23 @@ interface SurveyFollowUpHubModalProps {
   briefs: any[];
   assignees: any[];
   onSelectBrief?: (brief: any) => void;
+}
+
+function getBriefCode(b: any): string {
+  return (
+    b?.details?.task_code ||
+    b?.details?.rsp_code ||
+    b?.details?.idc_code ||
+    b?.details?.project_code ||
+    `CC-${String(b?.id || "").slice(0, 4).toUpperCase()}`
+  );
+}
+
+function encodeSelectedShortIds(tasks: any[]): string {
+  return tasks
+    .map((b) => String(b?.id || "").trim().slice(0, 8))
+    .filter((s) => s.length >= 6)
+    .join(",");
 }
 
 export default function SurveyFollowUpHubModal({
@@ -39,18 +66,45 @@ export default function SurveyFollowUpHubModal({
 }: SurveyFollowUpHubModalProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [unitFilter, setUnitFilter] = useState<string>("all");
+  const [assigneeFilter, setAssigneeFilter] = useState<string>("all");
+  const [includeAssistantTasks, setIncludeAssistantTasks] = useState<boolean>(false);
+  const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const [viewMode, setViewMode] = useState<"grouped" | "list">("grouped");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedLinkOnlyId, setCopiedLinkOnlyId] = useState<string | null>(null);
   const [gmailSentId, setGmailSentId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setSelectedTaskIds([]);
+    }
+  }, [isOpen]);
+
+  const operationalAssignees = useMemo(
+    () => sortMembersByCanonicalOrder(ensureCoreOperationalAssignees(assignees || [])),
+    [assignees]
+  );
 
   const assigneeMap = useMemo(() => {
     const map: Record<string, string> = {};
     (assignees || []).forEach((a: any) => {
       if (a?.id) map[a.id] = a.name || "ทีม CC";
     });
+    operationalAssignees.forEach((a: any) => {
+      if (a?.id && !map[a.id]) map[a.id] = a.name || "ทีม CC";
+    });
     return map;
-  }, [assignees]);
+  }, [assignees, operationalAssignees]);
+
+  const resolveOwnerName = (brief: any): string => {
+    if (!brief) return "ทีม CC";
+    if (brief.assignee_id) {
+      if (assigneeMap[brief.assignee_id]) return assigneeMap[brief.assignee_id];
+      const hist = getHistoricalMemberName(brief.assignee_id);
+      if (hist) return hist;
+    }
+    return brief.details?.assignee_name || "ยังไม่ระบุ";
+  };
 
   const completedTasksStats = useMemo(() => {
     const validCompleted = (briefs || []).filter((b) => {
@@ -69,18 +123,126 @@ export default function SurveyFollowUpHubModal({
     };
   }, [briefs]);
 
-  const filteredPending = useMemo(() => {
+  // Unit-scoped pending tasks (used to show live counts inside the Assignee dropdown)
+  const unitScopedPending = useMemo(() => {
     return completedTasksStats.pendingList.filter((b) => {
       if (unitFilter !== "all" && (b.unit || "").toLowerCase() !== unitFilter) {
         return false;
       }
+      return true;
+    });
+  }, [completedTasksStats.pendingList, unitFilter]);
+
+  // Assignee filter options with live counts (Squads + Canonical Operational Members + Historical/Unassigned)
+  const assigneeFilterMeta = useMemo(() => {
+    let alphaCount = 0;
+    let betaCount = 0;
+    let deltaCount = 0;
+    let unassignedCount = 0;
+
+    const ownerCountById: Record<string, number> = {};
+    const assistantOnlyCountById: Record<string, number> = {};
+    const extraMembers = new Map<string, string>();
+
+    const knownIds = new Set(operationalAssignees.map((a: any) => String(a.id)));
+
+    for (const b of unitScopedPending) {
+      const sq = resolveTaskSquad(b, operationalAssignees);
+      if (sq === "alpha") alphaCount++;
+      else if (sq === "beta") betaCount++;
+      else if (sq === "central") deltaCount++;
+
+      if (!b.assignee_id) {
+        unassignedCount++;
+      } else {
+        const ownerId = String(b.assignee_id);
+        ownerCountById[ownerId] = (ownerCountById[ownerId] || 0) + 1;
+        if (!knownIds.has(ownerId) && !extraMembers.has(ownerId)) {
+          const fallbackName =
+            assigneeMap[ownerId] ||
+            getHistoricalMemberName(ownerId) ||
+            b.details?.assignee_name ||
+            "อดีตสมาชิก";
+          extraMembers.set(ownerId, fallbackName);
+        }
+      }
+
+      const asts = Array.isArray(b.details?.assistants) ? b.details.assistants : [];
+      for (const ast of asts) {
+        const astId = ast?.assignee_id ? String(ast.assignee_id) : "";
+        if (astId && Number(ast?.percentage) > 0 && astId !== String(b.assignee_id || "")) {
+          assistantOnlyCountById[astId] = (assistantOnlyCountById[astId] || 0) + 1;
+        }
+      }
+    }
+
+    const memberOptions = [
+      ...operationalAssignees.map((a: any) => ({
+        id: String(a.id),
+        name: String(a.name || "สมาชิก"),
+        ownerCount: ownerCountById[String(a.id)] || 0,
+        assistantCount: assistantOnlyCountById[String(a.id)] || 0,
+      })),
+      ...Array.from(extraMembers.entries()).map(([id, name]) => ({
+        id,
+        name,
+        ownerCount: ownerCountById[id] || 0,
+        assistantCount: assistantOnlyCountById[id] || 0,
+      })),
+    ];
+
+    return {
+      alphaCount,
+      betaCount,
+      deltaCount,
+      unassignedCount,
+      memberOptions,
+      assistantOnlyCountById,
+    };
+  }, [unitScopedPending, operationalAssignees, assigneeMap]);
+
+  const activeMemberAssistantCount = useMemo(() => {
+    if (
+      assigneeFilter === "all" ||
+      assigneeFilter === "unassigned" ||
+      assigneeFilter.startsWith("squad:")
+    ) {
+      return 0;
+    }
+    return assigneeFilterMeta.assistantOnlyCountById[assigneeFilter] || 0;
+  }, [assigneeFilter, assigneeFilterMeta]);
+
+  const filteredPending = useMemo(() => {
+    return unitScopedPending.filter((b) => {
+      if (assigneeFilter !== "all") {
+        if (assigneeFilter === "squad:alpha") {
+          if (resolveTaskSquad(b, operationalAssignees) !== "alpha") return false;
+        } else if (assigneeFilter === "squad:beta") {
+          if (resolveTaskSquad(b, operationalAssignees) !== "beta") return false;
+        } else if (assigneeFilter === "squad:delta") {
+          if (resolveTaskSquad(b, operationalAssignees) !== "central") return false;
+        } else if (assigneeFilter === "unassigned") {
+          if (b.assignee_id) return false;
+        } else {
+          const isPrimaryOwner = String(b.assignee_id || "") === assigneeFilter;
+          const isAssistant =
+            includeAssistantTasks &&
+            Array.isArray(b.details?.assistants) &&
+            b.details.assistants.some(
+              (ast: any) =>
+                String(ast?.assignee_id || "") === assigneeFilter && Number(ast?.percentage) > 0
+            );
+          if (!isPrimaryOwner && !isAssistant) return false;
+        }
+      }
+
       if (!searchQuery.trim()) return true;
       const q = searchQuery.trim().toLowerCase();
-      const code = (b.details?.task_code || b.details?.project_code || "").toLowerCase();
+      const code = getBriefCode(b).toLowerCase();
       const name = (b.project_name || "").toLowerCase();
-      const requester = (b.coordinator_nickname || "").toLowerCase();
+      const requester = (b.coordinator_nickname || b.details?.client_name || "").toLowerCase();
       const team = (b.decision_maker || b.details?.team || "").toLowerCase();
-      const owner = (assigneeMap[b.assignee_id] || b.details?.assignee_name || "").toLowerCase();
+      const owner = resolveOwnerName(b).toLowerCase();
       return (
         code.includes(q) ||
         name.includes(q) ||
@@ -89,7 +251,14 @@ export default function SurveyFollowUpHubModal({
         owner.includes(q)
       );
     });
-  }, [completedTasksStats.pendingList, unitFilter, searchQuery, assigneeMap]);
+  }, [
+    unitScopedPending,
+    assigneeFilter,
+    includeAssistantTasks,
+    operationalAssignees,
+    searchQuery,
+    assigneeMap,
+  ]);
 
   const groupedByRequester = useMemo(() => {
     const groups = new Map<
@@ -104,7 +273,13 @@ export default function SurveyFollowUpHubModal({
     >();
 
     for (const b of filteredPending) {
-      const rawRequester = (b.coordinator_nickname || b.details?.client_name || "ไม่ระบุผู้สั่ง").toString().trim();
+      const rawRequester = (
+        b.coordinator_nickname ||
+        b.details?.client_name ||
+        "ไม่ระบุผู้สั่ง"
+      )
+        .toString()
+        .trim();
       const rawTeam = (b.decision_maker || b.details?.team || "STeP").toString().trim();
       const rawEmail = (b.requester_email || b.details?.email || "").toString().trim();
       const normKey = `${rawRequester.toLowerCase()}__${rawTeam.toLowerCase()}`;
@@ -126,7 +301,108 @@ export default function SurveyFollowUpHubModal({
     return Array.from(groups.values()).sort((a, b) => b.tasks.length - a.tasks.length);
   }, [filteredPending]);
 
+  const selectedIdSet = useMemo(() => new Set(selectedTaskIds), [selectedTaskIds]);
+
+  const pendingByIdMap = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const b of completedTasksStats.pendingList) {
+      if (b?.id) map.set(String(b.id), b);
+    }
+    return map;
+  }, [completedTasksStats.pendingList]);
+
+  const selectedTasksList = useMemo(() => {
+    const list: any[] = [];
+    for (const id of selectedTaskIds) {
+      const b = pendingByIdMap.get(id);
+      if (b) list.push(b);
+    }
+    return list;
+  }, [selectedTaskIds, pendingByIdMap]);
+
+  const visibleSelectedCount = useMemo(
+    () => filteredPending.filter((b) => selectedIdSet.has(String(b.id))).length,
+    [filteredPending, selectedIdSet]
+  );
+
+  const allVisibleSelected =
+    filteredPending.length > 0 && visibleSelectedCount === filteredPending.length;
+
+  const selectedRequesterGroups = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        key: string;
+        requesterName: string;
+        teamName: string;
+        email: string;
+        tasks: any[];
+      }
+    >();
+    for (const b of selectedTasksList) {
+      const rawRequester = (
+        b.coordinator_nickname ||
+        b.details?.client_name ||
+        "ไม่ระบุผู้สั่ง"
+      )
+        .toString()
+        .trim();
+      const rawTeam = (b.decision_maker || b.details?.team || "STeP").toString().trim();
+      const rawEmail = (b.requester_email || b.details?.email || "").toString().trim();
+      const normKey = `${rawRequester.toLowerCase()}__${rawTeam.toLowerCase()}`;
+      if (!groups.has(normKey)) {
+        groups.set(normKey, {
+          key: normKey,
+          requesterName: rawRequester,
+          teamName: rawTeam,
+          email: rawEmail,
+          tasks: [],
+        });
+      }
+      const entry = groups.get(normKey)!;
+      if (!entry.email && rawEmail) entry.email = rawEmail;
+      entry.tasks.push(b);
+    }
+    return Array.from(groups.values());
+  }, [selectedTasksList]);
+
   if (!isOpen || typeof document === "undefined") return null;
+
+  const toggleSelectTask = (briefId: string) => {
+    const normId = String(briefId);
+    setSelectedTaskIds((prev) =>
+      prev.includes(normId) ? prev.filter((id) => id !== normId) : [...prev, normId]
+    );
+  };
+
+  const toggleSelectGroupTasks = (tasks: any[]) => {
+    const groupIds = tasks.map((b) => String(b.id));
+    const everySelected = groupIds.length > 0 && groupIds.every((id) => selectedIdSet.has(id));
+    if (everySelected) {
+      const removeSet = new Set(groupIds);
+      setSelectedTaskIds((prev) => prev.filter((id) => !removeSet.has(id)));
+    } else {
+      setSelectedTaskIds((prev) => {
+        const next = new Set(prev);
+        groupIds.forEach((id) => next.add(id));
+        return Array.from(next);
+      });
+    }
+  };
+
+  const toggleSelectAllVisible = () => {
+    const visibleIds = filteredPending.map((b) => String(b.id));
+    if (allVisibleSelected) {
+      const removeSet = new Set(visibleIds);
+      setSelectedTaskIds((prev) => prev.filter((id) => !removeSet.has(id)));
+    } else {
+      setSelectedTaskIds((prev) => {
+        const next = new Set(prev);
+        visibleIds.forEach((id) => next.add(id));
+        return Array.from(next);
+      });
+    }
+  };
 
   const buildBundledFollowUpMessage = (group: {
     requesterName: string;
@@ -138,32 +414,26 @@ export default function SurveyFollowUpHubModal({
         ? window.location.origin
         : "https://cc-system-2027.vercel.app";
 
+    const shortIds = encodeSelectedShortIds(group.tasks);
+
     const bundleSurveyUrl =
       group.tasks.length === 1
         ? buildSurveyFollowUpMessage(group.tasks[0]).surveyUrl
         : `${origin}/survey?requester=${encodeURIComponent(
             group.requesterName
-          )}&team=${encodeURIComponent(group.teamName)}`;
+          )}&team=${encodeURIComponent(group.teamName)}${
+            shortIds ? `&ids=${encodeURIComponent(shortIds)}` : ""
+          }`;
 
     const lines = group.tasks.map((b, idx) => {
-      const code =
-        b.details?.task_code ||
-        b.details?.rsp_code ||
-        b.details?.idc_code ||
-        b.details?.project_code ||
-        `CC-${String(b.id).slice(0, 4).toUpperCase()}`;
+      const code = getBriefCode(b);
       const { surveyUrl } = buildSurveyFollowUpMessage(b);
       return `${idx + 1}. [${code}] ${b.project_name}\n   👉 ประเมินงานนี้: ${surveyUrl}`;
     });
 
     const previewLimit = 3;
     const shortTaskPreview = group.tasks.slice(0, previewLimit).map((b, idx) => {
-      const code =
-        b.details?.task_code ||
-        b.details?.rsp_code ||
-        b.details?.idc_code ||
-        b.details?.project_code ||
-        `CC-${String(b.id).slice(0, 4).toUpperCase()}`;
+      const code = getBriefCode(b);
       const shortTitle =
         String(b.project_name || "").length > 52
           ? `${String(b.project_name).slice(0, 52)}...`
@@ -187,7 +457,7 @@ export default function SurveyFollowUpHubModal({
       lines.join("\n\n") +
       `\n\nทุกความคิดเห็นของท่านมีความสำคัญต่อการยกระดับบริการของทีม CC ตามมาตรฐาน ISO 9001:2015 ขอขอบพระคุณเป็นอย่างยิ่งครับ/ค่ะ ❤️`;
 
-    // Compact Gmail body guaranteed to stay well under Google's 3,200-byte URL limit (eliminates 502 error 100%)
+    // Compact Gmail body guaranteed to stay well under Google's 3,200-byte URL limit
     const gmailCompactBody =
       `เรียน คุณ${group.requesterName} (${group.teamName})\n\n` +
       `ทีมสร้างสรรค์และการสื่อสาร (CC TEAM - STeP) ขอความอนุเคราะห์ประเมินความพึงพอใจผลงานที่ส่งมอบแล้ว จำนวน ${group.tasks.length} รายการ\n\n` +
@@ -203,13 +473,149 @@ export default function SurveyFollowUpHubModal({
     return { subject, message, gmailCompactBody, bundleSurveyUrl };
   };
 
-  const handleCopyBundledGroupMessage = (group: {
-    key: string;
-    requesterName: string;
-    teamName: string;
-    tasks: any[];
-  }) => {
-    const { message } = buildBundledFollowUpMessage(group);
+  // Builds payload for arbitrary multi-selected tasks (1 requester OR multiple requesters)
+  const buildSelectedBatchPayload = () => {
+    const origin =
+      typeof window !== "undefined"
+        ? window.location.origin
+        : "https://cc-system-2027.vercel.app";
+
+    if (selectedRequesterGroups.length === 1) {
+      const onlyGroup = selectedRequesterGroups[0];
+      const built = buildBundledFollowUpMessage(onlyGroup);
+      return {
+        toEmails: onlyGroup.email || "",
+        subject: built.subject,
+        message: built.message,
+        gmailCompactBody: built.gmailCompactBody,
+        bundleSurveyUrl: built.bundleSurveyUrl,
+      };
+    }
+
+    const shortIds = encodeSelectedShortIds(selectedTasksList);
+    const combinedSurveyUrl =
+      selectedTasksList.length === 1
+        ? buildSurveyFollowUpMessage(selectedTasksList[0]).surveyUrl
+        : `${origin}/survey?ids=${encodeURIComponent(shortIds)}`;
+
+    const sections = selectedRequesterGroups.map((grp) => {
+      const grpShortIds = encodeSelectedShortIds(grp.tasks);
+      const grpUrl =
+        grp.tasks.length === 1
+          ? buildSurveyFollowUpMessage(grp.tasks[0]).surveyUrl
+          : `${origin}/survey?requester=${encodeURIComponent(
+              grp.requesterName
+            )}&team=${encodeURIComponent(grp.teamName)}&ids=${encodeURIComponent(grpShortIds)}`;
+
+      const taskLines = grp.tasks.map((b, idx) => {
+        const code = getBriefCode(b);
+        const { surveyUrl } = buildSurveyFollowUpMessage(b);
+        return `   ${idx + 1}. [${code}] ${b.project_name}\n      👉 ${surveyUrl}`;
+      });
+
+      return (
+        `📌 คุณ${grp.requesterName} (${grp.teamName}) — ${grp.tasks.length} รายการ` +
+        (grp.tasks.length > 1 ? `\n   ⭐ ประเมินรวดเดียว: ${grpUrl}` : "") +
+        `\n` +
+        taskLines.join("\n")
+      );
+    });
+
+    const uniqueEmails = Array.from(
+      new Set(
+        selectedTasksList
+          .map((b) => String(b.requester_email || b.details?.email || "").trim())
+          .filter(Boolean)
+      )
+    );
+
+    const subject = `[ทีม CC STeP] ขอความอนุเคราะห์ประเมินความพึงพอใจผลงานที่ส่งมอบแล้ว (${selectedTasksList.length} รายการ)`;
+
+    const message =
+      `สวัสดีครับ/ค่ะ 🙏✨\n` +
+      `ทีมสร้างสรรค์และการสื่อสาร (CC TEAM - CMU STeP) ขอความอนุเคราะห์ประเมินความพึงพอใจผลงานที่ส่งมอบเรียบร้อยแล้ว รวม ${selectedTasksList.length} รายการ ดังนี้ครับ/ค่ะ\n\n` +
+      sections.join("\n\n") +
+      `\n\nทุกความคิดเห็นของท่านมีความสำคัญต่อการยกระดับบริการของทีม CC ตามมาตรฐาน ISO 9001:2015 ขอขอบพระคุณเป็นอย่างยิ่งครับ/ค่ะ ❤️`;
+
+    const shortPreview = selectedTasksList.slice(0, 4).map((b, idx) => {
+      const code = getBriefCode(b);
+      const req = b.coordinator_nickname || b.details?.client_name || "ผู้สั่งงาน";
+      const shortTitle =
+        String(b.project_name || "").length > 44
+          ? `${String(b.project_name).slice(0, 44)}...`
+          : b.project_name;
+      return `${idx + 1}. [${code}] ${shortTitle} (คุณ${req})`;
+    });
+    const rem = Math.max(0, selectedTasksList.length - 4);
+
+    const gmailCompactBody =
+      `เรียน ผู้รับบริการทุกท่าน\n\n` +
+      `ทีมสร้างสรรค์และการสื่อสาร (CC TEAM - STeP) ขอความอนุเคราะห์ประเมินความพึงพอใจผลงานที่ส่งมอบแล้ว จำนวน ${selectedTasksList.length} รายการ\n\n` +
+      `⭐ คลิกประเมินผลงานที่เลือกได้ในลิงก์เดียว:\n` +
+      `${combinedSurveyUrl}\n\n` +
+      `รายการผลงาน:\n` +
+      shortPreview.join("\n") +
+      (rem > 0 ? `\n...และอีก ${rem} รายการ` : "") +
+      `\n\nขอขอบพระคุณเป็นอย่างยิ่งครับ/ค่ะ\nทีมสร้างสรรค์และการสื่อสาร (CC TEAM - CMU STeP)`;
+
+    return {
+      toEmails: uniqueEmails.join(", "),
+      subject,
+      message,
+      gmailCompactBody,
+      bundleSurveyUrl: combinedSurveyUrl,
+    };
+  };
+
+  const handleCopySelectedBatchLine = () => {
+    if (selectedTasksList.length === 0) return;
+    const { message } = buildSelectedBatchPayload();
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(message);
+      setCopiedId("batch_selected_line");
+      setTimeout(() => setCopiedId(null), 2500);
+    }
+  };
+
+  const handleCopySelectedBatchUrlOnly = () => {
+    if (selectedTasksList.length === 0) return;
+    const { bundleSurveyUrl } = buildSelectedBatchPayload();
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(bundleSurveyUrl);
+      setCopiedLinkOnlyId("batch_selected_url");
+      setTimeout(() => setCopiedLinkOnlyId(null), 2500);
+    }
+  };
+
+  const handleSendSelectedBatchGmail = () => {
+    if (selectedTasksList.length === 0) return;
+    const { toEmails, subject, message, gmailCompactBody } = buildSelectedBatchPayload();
+    openSafeGmailCompose({
+      to: toEmails,
+      subject,
+      body: selectedTasksList.length <= 2 ? message : gmailCompactBody,
+      fallbackShortBody: gmailCompactBody,
+      fullClipboardText: message,
+    });
+    setGmailSentId("batch_selected_gmail");
+    setTimeout(() => setGmailSentId(null), 3000);
+  };
+
+  const handleCopyBundledGroupMessage = (
+    group: {
+      key: string;
+      requesterName: string;
+      teamName: string;
+      tasks: any[];
+    },
+    overrideTasks?: any[]
+  ) => {
+    const targetTasks = overrideTasks && overrideTasks.length > 0 ? overrideTasks : group.tasks;
+    const { message } = buildBundledFollowUpMessage({
+      requesterName: group.requesterName,
+      teamName: group.teamName,
+      tasks: targetTasks,
+    });
     if (navigator.clipboard) {
       navigator.clipboard.writeText(message);
       setCopiedId(`group_${group.key}`);
@@ -217,18 +623,26 @@ export default function SurveyFollowUpHubModal({
     }
   };
 
-  const handleSendBundledGmail = (group: {
-    key: string;
-    requesterName: string;
-    teamName: string;
-    email: string;
-    tasks: any[];
-  }) => {
-    const { subject, message, gmailCompactBody } = buildBundledFollowUpMessage(group);
+  const handleSendBundledGmail = (
+    group: {
+      key: string;
+      requesterName: string;
+      teamName: string;
+      email: string;
+      tasks: any[];
+    },
+    overrideTasks?: any[]
+  ) => {
+    const targetTasks = overrideTasks && overrideTasks.length > 0 ? overrideTasks : group.tasks;
+    const { subject, message, gmailCompactBody } = buildBundledFollowUpMessage({
+      requesterName: group.requesterName,
+      teamName: group.teamName,
+      tasks: targetTasks,
+    });
     openSafeGmailCompose({
       to: group.email || "",
       subject,
-      body: group.tasks.length <= 2 ? message : gmailCompactBody,
+      body: targetTasks.length <= 2 ? message : gmailCompactBody,
       fallbackShortBody: gmailCompactBody,
       fullClipboardText: message,
     });
@@ -239,11 +653,7 @@ export default function SurveyFollowUpHubModal({
   const handleSendSingleTaskGmail = (brief: any) => {
     const { message, surveyUrl } = buildSurveyFollowUpMessage(brief);
     const requester = brief.coordinator_nickname || brief.details?.client_name || "ผู้รับบริการ";
-    const code =
-      brief.details?.task_code ||
-      brief.details?.rsp_code ||
-      brief.details?.idc_code ||
-      `CC-${String(brief.id).slice(0, 4).toUpperCase()}`;
+    const code = getBriefCode(brief);
     const subject = `[ทีม CC STeP] ขอความอนุเคราะห์ประเมินความพึงพอใจผลงาน [${code}] ${brief.project_name}`;
     const shortFallback =
       `เรียน คุณ${requester}\n\n` +
@@ -281,97 +691,117 @@ export default function SurveyFollowUpHubModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[120] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+      className="fixed inset-0 z-[120] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
-        className="bg-white w-full max-w-4xl max-h-[88vh] rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+        className="bg-white w-full max-w-4xl max-h-[90vh] rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-6 py-4 bg-gradient-to-r from-amber-50 via-orange-50/70 to-white border-b border-amber-200/70 flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-md shadow-amber-500/20 shrink-0">
-              <Star size={22} className="fill-white" />
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-gradient-to-r from-amber-50 via-orange-50/70 to-white border-b border-amber-200/70 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-md shadow-amber-500/20 shrink-0">
+              <Star size={20} className="fill-white" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm sm:text-lg font-black text-slate-900 tracking-tight">
                   ศูนย์ติดตามผลประเมินความพึงพอใจ (Survey Follow-up Hub)
                 </h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 font-mono">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 font-mono whitespace-nowrap shrink-0">
                   คุณภาพบริการ 5 มิติ • ISO
                 </span>
               </div>
               <p className="text-xs text-slate-600 mt-0.5">
-                คัดลอกข้อความพร้อมลิงก์แบบประเมินส่งให้ผู้สั่งงานทาง LINE หรือ Email ได้ในคลิกเดียว เพื่อเพิ่มจำนวนฐานงานที่ประเมินจริง
+                กรองผู้รับผิดชอบ (Assignee) แล้วติ๊กเลือกชิ้นงานทีละรายการเพื่อส่งแบบกลุ่มทาง LINE หรือ Email ได้ทันที
               </p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+            className="p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
           >
             <X size={20} />
           </button>
         </div>
 
         {/* Summary Bar & Filters */}
-        <div className="px-6 py-3.5 bg-slate-50 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-            <div className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 flex items-center gap-2 shadow-2xs">
-              <CheckCircle2 size={14} className="text-emerald-600" />
-              <span className="text-xs text-slate-600 font-medium">ส่งมอบแล้วทั้งหมด:</span>
-              <span className="text-xs font-mono font-black text-slate-900">
-                {completedTasksStats.totalCompleted} งาน
-              </span>
+        <div className="px-4 sm:px-6 py-3 bg-slate-50 border-b border-slate-200/80 space-y-2.5 shrink-0">
+          {/* Top KPI Summary Pills */}
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-white border border-slate-200 flex items-center gap-1.5 shadow-2xs">
+                <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
+                <span className="text-xs text-slate-600 font-medium">ส่งมอบแล้วทั้งหมด:</span>
+                <span className="text-xs font-mono font-black text-slate-900">
+                  {completedTasksStats.totalCompleted} งาน
+                </span>
+              </div>
+              <div className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-1.5">
+                <Star size={14} className="text-emerald-600 fill-emerald-500 shrink-0" />
+                <span className="text-xs text-emerald-800 font-medium">ประเมินแล้ว:</span>
+                <span className="text-xs font-mono font-black text-emerald-700">
+                  {completedTasksStats.evaluatedCount} งาน
+                </span>
+              </div>
+              <div className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 flex items-center gap-1.5">
+                <Clock size={14} className="text-amber-600 shrink-0" />
+                <span className="text-xs text-amber-900 font-semibold">รอผลประเมิน:</span>
+                <span className="text-xs font-mono font-black text-amber-700">
+                  {completedTasksStats.pendingList.length} งาน
+                </span>
+              </div>
             </div>
-            <div className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2">
-              <Star size={14} className="text-emerald-600 fill-emerald-500" />
-              <span className="text-xs text-emerald-800 font-medium">ประเมินแล้ว:</span>
-              <span className="text-xs font-mono font-black text-emerald-700">
-                {completedTasksStats.evaluatedCount} งาน
-              </span>
-            </div>
-            <div className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 flex items-center gap-2">
-              <Clock size={14} className="text-amber-600" />
-              <span className="text-xs text-amber-900 font-semibold">รอผลประเมิน:</span>
-              <span className="text-xs font-mono font-black text-amber-700">
-                {completedTasksStats.pendingList.length} งาน
-              </span>
-            </div>
+
+            {(unitFilter !== "all" || assigneeFilter !== "all" || searchQuery.trim() !== "") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setUnitFilter("all");
+                  setAssigneeFilter("all");
+                  setIncludeAssistantTasks(false);
+                  setSearchQuery("");
+                }}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-rose-600 hover:bg-rose-50 border border-rose-200/80 bg-white flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <RotateCcw size={11} />
+                <span>ล้างตัวกรอง</span>
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end flex-wrap">
-            <div className="inline-flex bg-slate-200/80 p-0.5 rounded-xl border border-slate-300/60">
+          {/* Filter Controls Row: View Mode + Search + Unit + Assignee */}
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="inline-flex bg-slate-200/80 p-0.5 rounded-xl border border-slate-300/60 shrink-0">
               <button
                 type="button"
                 onClick={() => setViewMode("grouped")}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                   viewMode === "grouped"
                     ? "bg-white text-slate-900 shadow-2xs"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                <Users size={13} className="text-amber-600" />
+                <Users size={13} className="text-amber-600 shrink-0" />
                 <span>จัดกลุ่มผู้สั่ง ({groupedByRequester.length} คน)</span>
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode("list")}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                   viewMode === "list"
                     ? "bg-white text-slate-900 shadow-2xs"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                <LayoutList size={13} />
+                <LayoutList size={13} className="shrink-0" />
                 <span>รายใบงาน ({filteredPending.length})</span>
               </button>
             </div>
 
-            <div className="relative w-44 sm:w-52">
+            <div className="relative flex-1 min-w-[160px] sm:min-w-[190px]">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -385,45 +815,287 @@ export default function SurveyFollowUpHubModal({
             <select
               value={unitFilter}
               onChange={(e) => setUnitFilter(e.target.value)}
-              className="px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:border-amber-400"
+              className={`px-2.5 py-1.5 text-xs font-semibold border rounded-xl focus:outline-none focus:border-amber-400 cursor-pointer ${
+                unitFilter !== "all"
+                  ? "bg-slate-900 text-white border-slate-900"
+                  : "bg-white border-slate-200 text-slate-700"
+              }`}
             >
-              <option value="all">ทุก Unit ({completedTasksStats.pendingList.length})</option>
-              <option value="creative">Creative Design</option>
-              <option value="content">Content</option>
-              <option value="pr">PR</option>
-              <option value="internal">Internal / PM</option>
+              <option value="all" className="bg-white text-slate-800">
+                ทุก Unit ({completedTasksStats.pendingList.length})
+              </option>
+              <option value="creative" className="bg-white text-slate-800">
+                Creative Design
+              </option>
+              <option value="content" className="bg-white text-slate-800">
+                Content
+              </option>
+              <option value="pr" className="bg-white text-slate-800">
+                PR
+              </option>
+              <option value="internal" className="bg-white text-slate-800">
+                Internal / PM
+              </option>
             </select>
+
+            {/* NEW: Assignee / Squad Filter */}
+            <select
+              value={assigneeFilter}
+              onChange={(e) => {
+                setAssigneeFilter(e.target.value);
+                setIncludeAssistantTasks(false);
+              }}
+              aria-label="กรองตามผู้รับผิดชอบ (Assignee)"
+              className={`px-2.5 py-1.5 text-xs font-bold border rounded-xl focus:outline-none focus:border-amber-400 cursor-pointer max-w-full sm:max-w-[220px] ${
+                assigneeFilter !== "all"
+                  ? "bg-amber-500 text-white border-amber-600 shadow-2xs"
+                  : "bg-white border-slate-200 text-slate-700 hover:border-amber-300"
+              }`}
+            >
+              <option value="all" className="bg-white text-slate-800 font-semibold">
+                👤 ทุกผู้รับผิดชอบ ({unitScopedPending.length})
+              </option>
+              <optgroup label="กรองตามทีม (Squad)" className="bg-white text-slate-800">
+                <option value="squad:alpha" className="bg-white text-slate-800">
+                  🔵 ทีม Alpha ({assigneeFilterMeta.alphaCount} งาน)
+                </option>
+                <option value="squad:beta" className="bg-white text-slate-800">
+                  🟣 ทีม Beta ({assigneeFilterMeta.betaCount} งาน)
+                </option>
+                <option value="squad:delta" className="bg-white text-slate-800">
+                  🟠 ทีม Delta ({assigneeFilterMeta.deltaCount} งาน)
+                </option>
+              </optgroup>
+              <optgroup label="กรองรายบุคคล (Assignee)" className="bg-white text-slate-800">
+                {assigneeFilterMeta.memberOptions.map((m) => (
+                  <option key={m.id} value={m.id} className="bg-white text-slate-800">
+                    {m.name} ({m.ownerCount} งาน
+                    {m.assistantCount > 0 ? ` • ช่วย +${m.assistantCount}` : ""})
+                  </option>
+                ))}
+                {assigneeFilterMeta.unassignedCount > 0 && (
+                  <option value="unassigned" className="bg-white text-slate-800">
+                    ยังไม่ระบุผู้รับผิดชอบ ({assigneeFilterMeta.unassignedCount} งาน)
+                  </option>
+                )}
+              </optgroup>
+            </select>
+
+            {activeMemberAssistantCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setIncludeAssistantTasks((prev) => !prev)}
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer whitespace-nowrap ${
+                  includeAssistantTasks
+                    ? "bg-indigo-600 text-white border-indigo-700"
+                    : "bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50"
+                }`}
+                title="รวมงานที่สมาชิกท่านนี้ร่วมเป็นผู้ช่วย (Supporter / Admin)"
+              >
+                {includeAssistantTasks ? "✓ " : "+ "}รวมงานช่วย ({activeMemberAssistantCount})
+              </button>
+            )}
+          </div>
+
+          {/* Multi-Select & Group Send Action Bar */}
+          <div
+            className={`px-3 py-2 rounded-xl border transition-all flex flex-wrap items-center justify-between gap-2 ${
+              selectedTasksList.length > 0
+                ? "bg-amber-50/90 border-amber-300 shadow-2xs"
+                : "bg-white/90 border-slate-200/80"
+            }`}
+          >
+            <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+              <button
+                type="button"
+                onClick={toggleSelectAllVisible}
+                disabled={filteredPending.length === 0}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold border flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  allVisibleSelected
+                    ? "bg-slate-900 text-white border-slate-900"
+                    : "bg-white hover:bg-slate-100 text-slate-700 border-slate-300"
+                }`}
+              >
+                {allVisibleSelected ? (
+                  <CheckSquare size={13} className="text-amber-400 shrink-0" />
+                ) : (
+                  <Square size={13} className="text-slate-400 shrink-0" />
+                )}
+                <span>
+                  {allVisibleSelected
+                    ? `ยกเลิกเลือกทั้งหมด (${filteredPending.length})`
+                    : `เลือกทั้งหมดที่แสดง (${filteredPending.length})`}
+                </span>
+              </button>
+
+              {selectedTasksList.length > 0 ? (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-amber-500 text-white font-mono">
+                    เลือกแล้ว {selectedTasksList.length} งาน
+                  </span>
+                  <span className="text-xs font-semibold text-amber-950">
+                    ({selectedRequesterGroups.length === 1
+                      ? `คุณ${selectedRequesterGroups[0].requesterName} • ${selectedRequesterGroups[0].teamName}`
+                      : `${selectedRequesterGroups.length} ผู้สั่งงาน`}
+                    {visibleSelectedCount < selectedTasksList.length
+                      ? ` • นอกตัวกรอง ${selectedTasksList.length - visibleSelectedCount} งาน`
+                      : ""}
+                    )
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTaskIds([])}
+                    className="text-[11px] font-bold text-rose-600 hover:text-rose-700 hover:underline cursor-pointer"
+                  >
+                    ล้างที่เลือก
+                  </button>
+                </div>
+              ) : (
+                <span className="text-[11px] text-slate-500">
+                  ติ๊กเลือกชิ้นงานด้านล่างทีละรายการ เพื่อส่งแบบกลุ่มเฉพาะงานที่ต้องการ
+                </span>
+              )}
+            </div>
+
+            {selectedTasksList.length > 0 && (
+              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleCopySelectedBatchLine}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs ${
+                    copiedId === "batch_selected_line"
+                      ? "bg-emerald-600 text-white"
+                      : "bg-[#FF6200] hover:bg-[#e55800] text-white"
+                  }`}
+                  title="คัดลอกข้อความพร้อมลิงก์ประเมินแบบกลุ่มเฉพาะรายการที่ติ๊กเลือก"
+                >
+                  {copiedId === "batch_selected_line" ? (
+                    <>
+                      <Check size={13} />
+                      <span>คัดลอกกลุ่มที่เลือกแล้ว!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send size={12} />
+                      <span>คัดลอกส่ง LINE แบบกลุ่ม ({selectedTasksList.length} งาน)</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSendSelectedBatchGmail}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-all cursor-pointer ${
+                    gmailSentId === "batch_selected_gmail"
+                      ? "bg-emerald-50 border-emerald-300 text-emerald-700 font-bold"
+                      : "bg-white hover:bg-slate-50 border-slate-300 text-slate-800"
+                  }`}
+                  title="เปิด Gmail ส่งแบบประเมินแบบกลุ่มเฉพาะรายการที่ติ๊กเลือก"
+                >
+                  {gmailSentId === "batch_selected_gmail" ? (
+                    <>
+                      <Check size={13} className="text-emerald-600" />
+                      <span>เปิด Gmail แล้ว!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mail size={13} className="text-rose-600" />
+                      <span>ส่ง Gmail แบบกลุ่ม</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCopySelectedBatchUrlOnly}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1 transition-all cursor-pointer ${
+                    copiedLinkOnlyId === "batch_selected_url"
+                      ? "bg-emerald-50 border-emerald-300 text-emerald-700 font-bold"
+                      : "bg-white hover:bg-slate-50 border-slate-300 text-slate-700"
+                  }`}
+                  title="คัดลอกลิงก์ประเมินรวดเดียวเฉพาะรายการที่ติ๊กเลือก"
+                >
+                  {copiedLinkOnlyId === "batch_selected_url" ? (
+                    <>
+                      <Check size={12} className="text-emerald-600" />
+                      <span>คัดลอกลิงก์รวมแล้ว!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Link2 size={12} />
+                      <span>ลิงก์รวม</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
         {/* List Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-2.5">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-2.5">
           {filteredPending.length === 0 ? (
             <div className="py-14 text-center">
               <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto mb-3">
                 <Sparkles size={22} />
               </div>
               <p className="text-sm font-bold text-slate-800">
-                ไม่มีรายการค้างประเมินในหมวดที่เลือก!
+                ไม่มีรายการค้างประเมินในตัวกรองที่เลือก!
               </p>
               <p className="text-xs text-slate-500 mt-1">
-                งานที่ส่งมอบแล้วได้รับผลประเมินความพึงพอใจครบถ้วน
+                งานที่ส่งมอบแล้วในหมวดนี้ได้รับผลประเมินความพึงพอใจครบถ้วนแล้ว
               </p>
             </div>
           ) : viewMode === "grouped" ? (
             groupedByRequester.map((group) => {
               const isGroupCopied = copiedId === `group_${group.key}`;
+              const selectedInGroup = group.tasks.filter((b) => selectedIdSet.has(String(b.id)));
+              const hasGroupPartialOrFullSelection = selectedInGroup.length > 0;
+              const isAllGroupSelected =
+                group.tasks.length > 0 && selectedInGroup.length === group.tasks.length;
+              const effectiveTasksCount = hasGroupPartialOrFullSelection
+                ? selectedInGroup.length
+                : group.tasks.length;
+
               return (
                 <div
                   key={group.key}
-                  className="p-4 rounded-2xl border border-slate-200 bg-white hover:border-amber-300 transition-all space-y-3 shadow-2xs"
+                  className={`p-3.5 sm:p-4 rounded-2xl border transition-all space-y-3 shadow-2xs ${
+                    hasGroupPartialOrFullSelection
+                      ? "border-amber-400 bg-amber-50/20"
+                      : "border-slate-200 bg-white hover:border-amber-300"
+                  }`}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-amber-100 text-amber-900 border border-amber-300 font-mono">
+                    <div className="min-w-0 flex items-start sm:items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleSelectGroupTasks(group.tasks)}
+                        className="mt-0.5 sm:mt-0 text-slate-500 hover:text-amber-600 transition-colors cursor-pointer shrink-0"
+                        title={
+                          isAllGroupSelected
+                            ? `ยกเลิกเลือกทั้งหมดของ คุณ${group.requesterName}`
+                            : `เลือกทั้งหมดของ คุณ${group.requesterName} (${group.tasks.length} งาน)`
+                        }
+                      >
+                        {isAllGroupSelected ? (
+                          <CheckSquare size={18} className="text-amber-600" />
+                        ) : hasGroupPartialOrFullSelection ? (
+                          <CheckSquare size={18} className="text-amber-400" />
+                        ) : (
+                          <Square size={18} className="text-slate-300 hover:text-slate-500" />
+                        )}
+                      </button>
+
+                      <div className="flex items-center gap-2 flex-wrap min-w-0">
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-amber-100 text-amber-900 border border-amber-300 font-mono whitespace-nowrap">
                           รอประเมิน {group.tasks.length} งาน
                         </span>
+                        {hasGroupPartialOrFullSelection && (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-black bg-amber-500 text-white font-mono whitespace-nowrap">
+                            เลือก {selectedInGroup.length}/{group.tasks.length}
+                          </span>
+                        )}
                         <h4 className="text-sm sm:text-base font-black text-slate-900">
                           คุณ{group.requesterName}
                         </h4>
@@ -441,23 +1113,36 @@ export default function SurveyFollowUpHubModal({
                     <div className="flex items-center gap-2 shrink-0 flex-wrap">
                       <button
                         type="button"
-                        onClick={() => handleCopyBundledGroupMessage(group)}
+                        onClick={() =>
+                          handleCopyBundledGroupMessage(
+                            group,
+                            hasGroupPartialOrFullSelection ? selectedInGroup : undefined
+                          )
+                        }
                         className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs ${
                           isGroupCopied
                             ? "bg-emerald-600 text-white"
                             : "bg-[#FF6200] hover:bg-[#e55800] text-white"
                         }`}
-                        title="คัดลอกข้อความติดตามรวมทุกงานของผู้สั่งรายนี้สำหรับส่ง LINE"
+                        title={
+                          hasGroupPartialOrFullSelection
+                            ? `คัดลอกข้อความติดตามเฉพาะ ${selectedInGroup.length} งานที่ติ๊กเลือกของ คุณ${group.requesterName}`
+                            : "คัดลอกข้อความติดตามรวมทุกงานที่แสดงของผู้สั่งรายนี้สำหรับส่ง LINE"
+                        }
                       >
                         {isGroupCopied ? (
                           <>
                             <Check size={14} />
-                            <span>คัดลอกชุดข้อความรวมแล้ว!</span>
+                            <span>คัดลอกชุดข้อความแล้ว!</span>
                           </>
                         ) : (
                           <>
                             <Send size={13} />
-                            <span>คัดลอกส่ง LINE รวบยอด ({group.tasks.length} งาน)</span>
+                            <span>
+                              {hasGroupPartialOrFullSelection
+                                ? `คัดลอกส่ง LINE ที่เลือก (${effectiveTasksCount} งาน)`
+                                : `คัดลอกส่ง LINE รวบยอด (${effectiveTasksCount} งาน)`}
+                            </span>
                           </>
                         )}
                       </button>
@@ -465,7 +1150,12 @@ export default function SurveyFollowUpHubModal({
                       {group.email && (
                         <button
                           type="button"
-                          onClick={() => handleSendBundledGmail(group)}
+                          onClick={() =>
+                            handleSendBundledGmail(
+                              group,
+                              hasGroupPartialOrFullSelection ? selectedInGroup : undefined
+                            )
+                          }
                           className={`px-3 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-all cursor-pointer ${
                             gmailSentId === `group_${group.key}`
                               ? "bg-emerald-50 border-emerald-300 text-emerald-700 font-bold"
@@ -481,7 +1171,11 @@ export default function SurveyFollowUpHubModal({
                           ) : (
                             <>
                               <Mail size={13} className="text-rose-600" />
-                              <span>ส่ง Gmail รวม</span>
+                              <span>
+                                {hasGroupPartialOrFullSelection
+                                  ? `ส่ง Gmail ที่เลือก (${effectiveTasksCount})`
+                                  : "ส่ง Gmail รวม"}
+                              </span>
                             </>
                           )}
                         </button>
@@ -489,16 +1183,11 @@ export default function SurveyFollowUpHubModal({
                     </div>
                   </div>
 
-                  <div className="bg-slate-50/90 rounded-xl border border-slate-200/70 divide-y divide-slate-200/60">
+                  <div className="bg-slate-50/90 rounded-xl border border-slate-200/70 divide-y divide-slate-200/60 overflow-hidden">
                     {group.tasks.map((brief) => {
-                      const code =
-                        brief.details?.task_code ||
-                        brief.details?.rsp_code ||
-                        brief.details?.idc_code ||
-                        brief.details?.project_code ||
-                        `CC-${String(brief.id).slice(0, 4).toUpperCase()}`;
-                      const ownerName =
-                        assigneeMap[brief.assignee_id] || brief.details?.assignee_name || "ทีม CC";
+                      const code = getBriefCode(brief);
+                      const ownerName = resolveOwnerName(brief);
+                      const isChecked = selectedIdSet.has(String(brief.id));
                       const completedDateStr = brief.completed_at
                         ? new Date(brief.completed_at).toLocaleDateString("th-TH", {
                             day: "numeric",
@@ -509,31 +1198,53 @@ export default function SurveyFollowUpHubModal({
                       return (
                         <div
                           key={brief.id}
-                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                          onClick={() => toggleSelectTask(String(brief.id))}
+                          className={`px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                            isChecked ? "bg-amber-100/60" : "hover:bg-slate-100/80"
+                          }`}
                         >
                           <div className="min-w-0 flex items-center gap-2 flex-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleSelectTask(String(brief.id));
+                              }}
+                              className="text-slate-500 hover:text-amber-600 shrink-0 cursor-pointer"
+                              aria-label={`เลือกงาน ${code}`}
+                            >
+                              {isChecked ? (
+                                <CheckSquare size={16} className="text-amber-600" />
+                              ) : (
+                                <Square size={16} className="text-slate-300 hover:text-slate-500" />
+                              )}
+                            </button>
                             <span className="px-1.5 py-0.5 rounded bg-slate-800 text-white font-mono font-bold text-[10px] shrink-0">
                               {code}
                             </span>
                             <span
-                              onClick={() => {
+                              onClick={(e) => {
                                 if (onSelectBrief) {
+                                  e.stopPropagation();
                                   onSelectBrief(brief);
                                   onClose();
                                 }
                               }}
                               className={`font-semibold text-slate-800 truncate ${
-                                onSelectBrief ? "hover:text-amber-600 cursor-pointer" : ""
+                                onSelectBrief ? "hover:text-amber-600 hover:underline cursor-pointer" : ""
                               }`}
                               title={brief.project_name}
                             >
                               {brief.project_name}
                             </span>
-                            <span className="text-[11px] text-slate-400 shrink-0 hidden md:inline">
+                            <span className="text-[11px] text-slate-500 shrink-0 whitespace-nowrap">
                               ({ownerName} • {completedDateStr})
                             </span>
                           </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div
+                            className="flex items-center gap-1.5 shrink-0"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <button
                               type="button"
                               onClick={() => handleCopyUrlOnly(brief)}
@@ -565,13 +1276,18 @@ export default function SurveyFollowUpHubModal({
             })
           ) : (
             filteredPending.map((brief) => {
-              const code = brief.details?.task_code || brief.details?.project_code || `CC-${brief.id.slice(0, 4).toUpperCase()}`;
-              const ownerName = assigneeMap[brief.assignee_id] || brief.details?.assignee_name || "ทีม CC";
+              const code = getBriefCode(brief);
+              const ownerName = resolveOwnerName(brief);
               const requester = brief.coordinator_nickname || brief.details?.client_name || "-";
               const team = brief.decision_maker || brief.details?.team || "STeP";
               const isR3 = isR3Task(brief);
               const isPM = isCcPmProject(brief);
-              const rBadge = isPM ? "TR01 • TR03 (PM)" : isR3 ? "TR02 • R05 (CMU/RSP)" : "TR02 • R04 (STeP)";
+              const rBadge = isPM
+                ? "TR01 • TR03 (PM)"
+                : isR3
+                ? "TR02 • R05 (CMU/RSP)"
+                : "TR02 • R04 (STeP)";
+              const isChecked = selectedIdSet.has(String(brief.id));
               const completedDateStr = brief.completed_at
                 ? new Date(brief.completed_at).toLocaleDateString("th-TH", {
                     day: "numeric",
@@ -583,59 +1299,86 @@ export default function SurveyFollowUpHubModal({
               return (
                 <div
                   key={brief.id}
-                  className="p-3.5 rounded-2xl border border-slate-200/90 hover:border-amber-300 bg-white hover:bg-amber-50/20 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
+                  onClick={() => toggleSelectTask(String(brief.id))}
+                  className={`p-3.5 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs cursor-pointer ${
+                    isChecked
+                      ? "border-amber-400 bg-amber-50/40"
+                      : "border-slate-200/90 hover:border-amber-300 bg-white hover:bg-amber-50/20"
+                  }`}
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap mb-1">
-                      <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white font-mono font-bold text-[11px]">
-                        {code}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono ${
-                          isR3
-                            ? "bg-orange-100 text-orange-800 border border-orange-200"
-                            : "bg-blue-50 text-blue-700 border border-blue-200"
-                        }`}
-                      >
-                        {rBadge}
-                      </span>
-                      <span className="text-[11px] text-slate-500 flex items-center gap-1">
-                        <User size={11} className="text-slate-400" />
-                        ผู้รับผิดชอบ: <strong className="text-slate-700">{ownerName}</strong>
-                      </span>
-                      <span className="text-[11px] text-slate-400 font-mono">
-                        • ส่งมอบเมื่อ {completedDateStr}
-                      </span>
-                    </div>
-
-                    <h4
-                      onClick={() => {
-                        if (onSelectBrief) {
-                          onSelectBrief(brief);
-                          onClose();
-                        }
+                  <div className="min-w-0 flex items-start gap-2.5 flex-1">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleSelectTask(String(brief.id));
                       }}
-                      className={`text-sm font-bold text-slate-900 truncate ${
-                        onSelectBrief ? "hover:text-amber-600 cursor-pointer" : ""
-                      }`}
-                      title={brief.project_name}
+                      className="mt-0.5 text-slate-500 hover:text-amber-600 shrink-0 cursor-pointer"
+                      aria-label={`เลือกงาน ${code}`}
                     >
-                      {brief.project_name}
-                    </h4>
-
-                    <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
-                      <span>
-                        ผู้สั่งงาน: <strong className="text-slate-800">คุณ{requester}</strong> ({team})
-                      </span>
-                      {brief.requester_email && (
-                        <span className="text-[11px] text-slate-400 font-mono">
-                          • {brief.requester_email}
-                        </span>
+                      {isChecked ? (
+                        <CheckSquare size={18} className="text-amber-600" />
+                      ) : (
+                        <Square size={18} className="text-slate-300 hover:text-slate-500" />
                       )}
+                    </button>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap mb-1">
+                        <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white font-mono font-bold text-[11px]">
+                          {code}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono ${
+                            isR3
+                              ? "bg-orange-100 text-orange-800 border border-orange-200"
+                              : "bg-blue-50 text-blue-700 border border-blue-200"
+                          }`}
+                        >
+                          {rBadge}
+                        </span>
+                        <span className="text-[11px] text-slate-500 flex items-center gap-1">
+                          <User size={11} className="text-slate-400" />
+                          ผู้รับผิดชอบ: <strong className="text-slate-700">{ownerName}</strong>
+                        </span>
+                        <span className="text-[11px] text-slate-400 font-mono">
+                          • ส่งมอบเมื่อ {completedDateStr}
+                        </span>
+                      </div>
+
+                      <h4
+                        onClick={(e) => {
+                          if (onSelectBrief) {
+                            e.stopPropagation();
+                            onSelectBrief(brief);
+                            onClose();
+                          }
+                        }}
+                        className={`text-sm font-bold text-slate-900 truncate ${
+                          onSelectBrief ? "hover:text-amber-600 hover:underline cursor-pointer" : ""
+                        }`}
+                        title={brief.project_name}
+                      >
+                        {brief.project_name}
+                      </h4>
+
+                      <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
+                        <span>
+                          ผู้สั่งงาน: <strong className="text-slate-800">คุณ{requester}</strong> ({team})
+                        </span>
+                        {brief.requester_email && (
+                          <span className="text-[11px] text-slate-400 font-mono">
+                            • {brief.requester_email}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div
+                    className="flex items-center gap-2 shrink-0 flex-wrap"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <button
                       type="button"
                       onClick={() => handleCopyFullMessage(brief)}
@@ -710,14 +1453,14 @@ export default function SurveyFollowUpHubModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500 shrink-0">
-          <span>
+        <div className="px-4 sm:px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3 text-xs text-slate-500 shrink-0">
+          <span className="min-w-0">
             💡 ทิป: เมื่อผู้สั่งงานกดส่งแบบประเมิน คะแนนจะซิงค์เข้าดัชนีคุณภาพบริการ 5 มิติของทีมและรายบุคคลโดยอัตโนมัติทันที
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 rounded-full bg-slate-900 text-white font-semibold hover:bg-slate-800 transition-colors cursor-pointer"
+            className="px-4 py-1.5 rounded-full bg-slate-900 text-white font-semibold hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
           >
             ปิดหน้าต่าง
           </button>

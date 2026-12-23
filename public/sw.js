@@ -1,5 +1,5 @@
 // CC System Service Worker - Fresh Network First & Legacy Cache Cleaner
-const CACHE_NAME = 'cc-system-v37-survey-audit-line-severity-nohallucination-20261223';
+const CACHE_NAME = 'cc-system-v38-nong-cc-khunthong-vision-flex-20261223';
 const STATIC_ASSETS = [
   '/favicon.ico',
   '/manifest.webmanifest',

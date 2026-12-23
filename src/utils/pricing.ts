@@ -458,6 +458,18 @@ export function isRspTask(brief: {
   const source = (details.source || '').toString().toLowerCase();
   const category = (details.category || details.service_category || '').toString().toLowerCase();
 
+  // กฎเหล็ก: หากเป็นงานภายในรหัส IT70-* ที่ไม่ได้มาจากฟอร์มข่าว RSP และไม่มี rsp_code
+  // ห้ามตีความเป็นงานข่าวเครือข่าย RSP เพียงเพราะชื่อหมวดย่อยมีคำว่า "STeP + RSP"
+  if (
+    taskCode.startsWith('IT') &&
+    !details.rsp_code &&
+    source !== 'rsp_press_form' &&
+    source !== 'rsp-press-form' &&
+    !projectName.startsWith('[RSP]')
+  ) {
+    return false;
+  }
+
   return (
     Boolean(details.rsp_code) ||
     taskCode.startsWith('RSP') ||
@@ -465,7 +477,6 @@ export function isRspTask(brief: {
     projectName.startsWith('RSP') ||
     source === 'rsp_press_form' ||
     source === 'rsp-press-form' ||
-    category.includes('rsp') ||
     category.includes('press release')
   );
 }

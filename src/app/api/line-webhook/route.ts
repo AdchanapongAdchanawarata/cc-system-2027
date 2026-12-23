@@ -89,27 +89,21 @@ async function handleLineEvent(
     // c) Registration commands (allowed in groups and 1-on-1)
     const isRegistration = lowerRaw.includes("ลงทะเบียน noty") || lowerRaw.includes("ลงทะเบียน cc") || lowerRaw.includes("bind noty") || lowerRaw.includes("bind cc") || lowerRaw === "id" || lowerRaw === "เช็ค id";
     
-    // d) LINE Quote Reply: Checked via persisted message IDs or active conversation window
+    // d) LINE Quote Reply: Strictly match persisted bot message IDs ONLY!
+    // NEVER guess based on recent group activity — otherwise quoting a colleague's human message (e.g. drink order) falsely triggers the bot!
     const quotedMessageId = event.message?.quotedMessageId;
     let isReplyingToBotMessage = false;
     if (quotedMessageId) {
       isReplyingToBotMessage = await isBotMessageId(quotedMessageId);
-      if (!isReplyingToBotMessage && groupId) {
-        // Fallback: If quoted message ID was not captured (e.g. serverless cold start), check if bot spoke within 15 minutes
-        const lastActivity = await getLastBotActivity(groupId);
-        if (lastActivity && (Date.now() - lastActivity.timestamp) < 15 * 60 * 1000) {
-          isReplyingToBotMessage = true;
-        }
-      }
     }
 
-    // e) Direct short answer/continuation within 3 minutes of bot speaking in group
+    // e) Direct system command follow-up within 2 minutes of bot speaking (ONLY strict system keywords, never casual chat words)
     let isConversationContinuation = false;
     if (groupId && !quotedMessageId && !isNameCalled && !isMentioned) {
       const lastActivity = await getLastBotActivity(groupId);
-      if (lastActivity && (Date.now() - lastActivity.timestamp) < 3 * 60 * 1000) {
-        const isDirectAnswer = /^(kr\s*\/?\s*r|okr|ขอ\s*ลิงก์|ขอ\s*ลิ้งค์|ขอลบิงก์|ลิงก์|ลิ้งค์|ok|โอเค|ครับ|ค่ะ|ขอบคุณ|อันนี้คือ|ตรวจสอบ)/i.test(rawText.trim());
-        if (isDirectAnswer) {
+      if (lastActivity && (Date.now() - lastActivity.timestamp) < 2 * 60 * 1000) {
+        const isStrictSystemFollowUp = /^(tr\s*\/?\s*r|kr\s*\/?\s*r|okr|ขอ\s*ลิงก์ระบบ|ขอ\s*ลิ้งค์ระบบ|ขอลิงก์บรีฟ)/i.test(rawText.trim());
+        if (isStrictSystemFollowUp) {
           isConversationContinuation = true;
         }
       }
@@ -306,14 +300,18 @@ async function handleLineEvent(
           if (replyRes.ok) {
             sent = true;
             console.log("[LINE REPLY SUCCESS]");
-            if (groupId) recordBotActivity(groupId, finalMessage);
             try {
               const data = await replyRes.json().catch(() => ({}));
+              const persistPromises: Promise<any>[] = [];
+              if (groupId) persistPromises.push(recordBotActivity(groupId, finalMessage));
               if (data?.sentMessages && Array.isArray(data.sentMessages)) {
-                data.sentMessages.forEach((m: any) => {
-                  if (m?.id) recordBotMessageId(m.id, groupId, finalMessage);
-                });
+                for (const m of data.sentMessages) {
+                  if (m?.id) {
+                    await recordBotMessageId(m.id, groupId, finalMessage);
+                  }
+                }
               }
+              await Promise.allSettled(persistPromises);
             } catch (e) {}
           } else {
             const errText = await replyRes.text();

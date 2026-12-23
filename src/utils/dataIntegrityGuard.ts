@@ -540,6 +540,18 @@ export function getSlaPreOverdueStatus(brief: any): SlaWarningStatus {
 // FEATURE 3: PENDING SURVEY FOLLOW-UP HUB HELPERS
 // ============================================================================
 
+export function isBriefAlreadyEvaluated(brief: any): boolean {
+  if (!brief) return false;
+  const d = brief.details || {};
+  if (d.survey_status === "completed") return true;
+  if (Number(d.satisfaction_scores?.averagePercent || 0) > 0) return true;
+  if (Number(d.satisfaction_rate || 0) > 0) return true;
+  if (Number(d.satisfaction_score || 0) > 0) return true;
+  if (Number(d.satisfaction_scores?.accuracy || 0) > 0) return true;
+  if (Boolean(d.satisfaction_evaluated_at || d.satisfaction_scores?.evaluatedAt)) return true;
+  return false;
+}
+
 export function getPendingSurveyTasks(briefs: any[]): any[] {
   if (!Array.isArray(briefs)) return [];
   return briefs
@@ -547,9 +559,16 @@ export function getPendingSurveyTasks(briefs: any[]): any[] {
       if (!b || b.status !== "completed") return false;
       const d = b.details || {};
       if (d.is_deleted || d.is_permanently_deleted || d.is_test) return false;
-      if (d.survey_status === "declined" || shouldInternalTaskSkipEmail(b)) return false;
-      const score = Number(d.satisfaction_scores?.averagePercent || d.satisfaction_rate || 0);
-      return score <= 0;
+      if (
+        d.survey_status === "declined" ||
+        d.skip_survey === true ||
+        d.no_evaluation_needed === true ||
+        isQuotationTask(b) ||
+        shouldInternalTaskSkipEmail(b, "completed")
+      ) {
+        return false;
+      }
+      return !isBriefAlreadyEvaluated(b);
     })
     .sort((a, b) => {
       const tA = new Date(a.completed_at || a.created_at || 0).getTime();

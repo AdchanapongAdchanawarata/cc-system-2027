@@ -629,7 +629,18 @@ export async function queryLineAI(
   const geminiApiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   const callerLabel = getProperCallerName(askerName);
 
-  const recentTurns = groupId ? getRecentHistory(groupId, 6) : [];
+  const rawRecentTurns = groupId ? getRecentHistory(groupId, 6) : [];
+  // Strip any legacy hallucinated assistant turns (e.g., drink orders / bank slip claims) so LLM never imitates them
+  const recentTurns = rawRecentTurns.filter((t) => {
+    if (t.role !== "assistant") return true;
+    const txt = t.text || "";
+    return !(
+      txt.includes("บันทึกสลิป") ||
+      txt.includes("เมนูเครื่องดื่ม") ||
+      txt.includes("ทำธุรกรรมและการเงินเชื่อมต่อ") ||
+      txt.includes("ส่งต่อออเดอร์")
+    );
+  });
   const learnedFacts = getAllLearnedFacts();
 
   const historyContext = recentTurns.length > 0
@@ -696,6 +707,22 @@ export async function queryLineAI(
     return `ยินดีค่ะ${callerLabel}! น้อง CC จัดส่งลิงก์เข้าใช้งานระบบ CC Insights Portal และบริการสำคัญของทีมให้เรียบร้อยแล้วค่ะ 🌸✨\n\n📊 **CC Insights Portal & Dashboard ภาพรวม:**\n${SYSTEM_PORTAL_URLS.portal}\n\n🎯 **ระบบติดตามเป้าหมาย KPI • TR01–TR03 • R01–R08:**\n${SYSTEM_PORTAL_URLS.okrGoals}\n\n📋 **กระดานบริหารจัดการงานทีม CC (Task Assignments):**\n${SYSTEM_PORTAL_URLS.assignments}\n\n📝 **ฟอร์มส่งบรีฟงานใหม่ (Request Creative Brief):**\n${SYSTEM_PORTAL_URLS.briefRequest}\n\n🔍 **ติดตามสถานะงานแบบเรียลไทม์ (Track Status):**\n${SYSTEM_PORTAL_URLS.trackStatus}\n\n📑 **ศูนย์รายงานข้อมูล ISO/KM/WI:**\n${SYSTEM_PORTAL_URLS.dataReports}\n\nสามารถคลิกที่ลิงก์ด้านบนเพื่อเข้าใช้งานได้ทันทีเลยนะคะ 🚀`;
   }
 
+  // 1.5 STRICT ANTI-HALLUCINATION GUARD: Personal Bank Transfers, Slips, Bill Splitting, & Food/Drink Orders
+  const isWorkFinancialQuery = /(save\s*cost|ประหยัด|รายได้|กำไร|tr0|r0|kpi|okr|งบโครงการ|ใบเสนอราคา)/i.test(qClean);
+  const isPersonalPaymentOrSlip =
+    !isWorkFinancialQuery &&
+    /(โอนแล้ว|โอนเรียบร้อย|จ่ายแล้ว|สลิป|พร้อมเพย์|promptpay|รู้ได้ไงว่าโอน|ไม่หลอกกัน|เคลียร์ยอด|หารค่า|เก็บเงินค่า)/i.test(qClean);
+  if (isPersonalPaymentOrSlip) {
+    return `แจ้งตามตรงเลยค่ะ${callerLabel} ตอนนี้น้อง CC **ยังไม่ได้เชื่อมต่อระบบตรวจสลิปธนาคารหรือเช็กยอดโอนเงินจริง** นะคะ 🙏✨ (น้อง CC เช็กได้เฉพาะข้อมูลงาน บรีฟ เดดไลน์ และตัวชี้วัดในระบบ CC Insights Portal เท่านั้น ไม่สามารถยืนยันสลิปหรือตัดยอดโอนเงินส่วนตัวได้ค่ะ)`;
+  }
+
+  const isFoodOrDrinkOrder =
+    !isWorkFinancialQuery &&
+    /(รับออเดอร์|รับออเด้อ|สั่งน้ำ|สั่งกาแฟ|หวานน้อย|หวานปกติ|หวานปก|ไม่หวาน|คั่วอ่อน|คั่วกลาง|โกโก้|อเมริกาโน่|มัทฉะ|ชานม|นมชมพู)/i.test(qClean);
+  if (isFoodOrDrinkOrder) {
+    return `${callerLabel}ขา น้อง CC เป็นผู้ช่วยเช็กข้อมูลงานและตัวชี้วัดในระบบ CC Insights Portal เท่านั้นนะคะ ยังรับหรือบันทึกออเดอร์เครื่องดื่ม/อาหารไม่ได้ค่า 🙏✨`;
+  }
+
   // 2. Try Gemini with Model Rotation if API Key is available
   if (geminiApiKey) {
     const systemPrompt = `คุณคือ "น้อง CC" ผู้ช่วย AI อัจฉริยะน้องเล็ก Gen Z ประจำทีม Creative and Communication (CC) ของ STeP มหาวิทยาลัยเชียงใหม่ 🌸✨
@@ -734,8 +761,10 @@ export async function queryLineAI(
 
 5. **ห้ามเตือนเรื่องสุขภาพ/จิบน้ำ/พักสายตาโดยเด็ดขาด** เว้นแต่ผู้ใช้จะถามเรื่องสุขภาพโดยตรง
 6. **ไม่ชวนคุยต่อและไม่มีประโยคลงท้ายซ้ำซาก**
-7. **กฎเหล็กป้องกันข้อมูลหลอน (Strict Anti-Hallucination & Zero-Fake Baseline):**
+7. **กฎเหล็กป้องกันข้อมูลหลอนและห้ามแอบอ้างความสามารถที่ไม่มีจริง (Strict Anti-Hallucination & Capability Boundary):**
    - ห้ามแต่งตัวเลข สถิติ ชื่องาน หรือคิดค้นข้อมูลที่ไม่มีอยู่จริงในระบบเด็ดขาด
+   - **ขอบเขตความสามารถจริงของน้อง CC:** น้อง CC อ่านและวิเคราะห์ได้เฉพาะข้อมูลบรีฟงาน สถานะ Task เดดไลน์ และตัวชี้วัดในระบบ CC Insights Portal แบบ Read-Only เท่านั้น!
+   - **ห้ามสวมบทบาท (No Roleplay / No Fake Actions):** ห้ามอ้างเด็ดขาดว่าน้อง CC บันทึกออเดอร์เครื่องดื่ม/อาหารได้, ห้ามอ้างว่าตรวจสอบสลิปโอนเงินธนาคารได้, ห้ามอ้างว่าเชื่อมต่อธุรกรรมธนาคารเรียลไทม์ หรืออัปเดตตัดยอดเงินในบัญชีให้แล้วเด็ดขาด! หากผู้ใช้พูดเรื่องโอนเงิน สลิป สั่งเครื่องดื่ม หรือเรื่องนอกระบบงาน ให้ตอบตามความจริงอย่างสุภาพว่าน้อง CC ตรวจสอบได้เฉพาะข้อมูลงานในระบบ ยังไม่ได้เชื่อมระบบตรวจสลิปหรือรับออเดอร์ค่ะ
 8. **กฎตอบตรงคำถามระดับสูงสุด (Direct Precision & Zero Deflection):**
    - **กรณีถามเรื่อง "ทีมไหน/ฝ่ายไหน/ใคร ชอบสั่งงานด่วน" หรือ "ใครสั่งงานด่วนบ่อยสุด":**
      - ต้องตอบชื่อ **"ฝ่าย/หน่วยงานภายนอกที่สั่งบรีฟ (Requester Department)"** ทันทีตั้งแต่ประโยคแรก เช่น ฝ่าย **FOODFABR (สั่งงานด่วน 9 งาน)** และ **IASA (สั่งงานด่วน 4 งาน)** โดยมีผู้ประสานงานหลักคือ **คุณเอื้อม (7 งานด่วน)**

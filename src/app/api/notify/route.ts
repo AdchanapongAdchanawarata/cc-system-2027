@@ -35,6 +35,20 @@ function getSupabase() {
 
 const formatTag = formatMemberTag;
 
+/**
+ * เลือกรูปแบบประโยคแบบแปรผันตามวันและบริบท เพื่อไม่ให้ข้อความแจ้งเตือน LINE ซ้ำซากจำเจ
+ * และปรับระดับน้ำเสียงตามความรุนแรงของสถานการณ์จริง (Severity-Scaled & Non-Repetitive Copy)
+ * โดยไม่ระบุชื่อตัวบุคคลในการมอบหมายงาน (ใช้ระบบทีมรับผิดชอบร่วมกัน)
+ */
+function pickDailyVariant<T>(variants: T[], seedOffset: number = 0): T {
+  const bkkStr = getBangkokDateStr(); // YYYY-MM-DD
+  let hash = seedOffset;
+  for (let i = 0; i < bkkStr.length; i++) {
+    hash = (hash * 31 + bkkStr.charCodeAt(i)) >>> 0;
+  }
+  return variants[hash % variants.length];
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json();
@@ -52,17 +66,13 @@ export async function POST(request: Request) {
 
       const u = (unit || '').toLowerCase();
       let unitName = 'CC';
-      let assignLead = 'พี่วา หรือ พี่จ๊อบ';
 
       if (u.includes('creative') || u.includes('design')) {
         unitName = 'Design';
-        assignLead = 'พี่วา (ผู้รับผิดชอบ Unit Design)';
       } else if (u.includes('content')) {
         unitName = 'Content';
-        assignLead = 'พี่จ๊อบ (หัวหน้าทีม CC & ผู้ดูแล Content)';
       } else if (u.includes('pr')) {
         unitName = 'PR & Comm';
-        assignLead = 'พี่จ๊อบ (หัวหน้าทีม CC & ผู้ดูแล PR & Comm)';
       }
 
       // Check timeline urgency against objective Lead Time standard (e.g., Poster >= 5 days, PR >= 3 days)
@@ -141,13 +151,17 @@ export async function POST(request: Request) {
         }
       }
 
-      const urgentBadge = isUrgent 
-        ? '🚨 [มีบรีฟงานใหม่เข้ามา - ด่วนพิเศษ!]' 
-        : '📥 [มีบรีฟงานใหม่ส่งเข้ามา - แจ้งเตือนทันที]';
+      const urgentBadge = isUrgent
+        ? '🚨 [บรีฟงานใหม่ระดับด่วนพิเศษ]'
+        : isTightTimeline
+        ? '⚡ [บรีฟงานใหม่กำหนดส่งกระชั้นชิด]'
+        : '📥 [บรีฟงานใหม่เข้าสู่ระบบ]';
 
-      const assignAction = (isUrgent || isTightTimeline)
-        ? `👉 **การดำเนินการ:** ขอให้ **${assignLead}** รีบ Assign ผู้รับผิดชอบงานนี้อย่างเร่งด่วนครับ!`
-        : `👉 **การดำเนินการ:** ขอให้ **${assignLead}** ตรวจรับบรีฟและ Assign ผู้รับผิดชอบงานนี้ในระบบครับ`;
+      const assignAction = isUrgent
+        ? `👉 **การดำเนินการ:** งานนี้ระบุความเร่งด่วนพิเศษ แนะนำให้เร่งตรวจรับบรีฟและจัดสรรเข้าทีมรับผิดชอบ (Team Alpha / Beta) ทันทีครับ`
+        : isTightTimeline
+        ? `👉 **การดำเนินการ:** กรอบเวลาค่อนข้างกระชั้นชิด แนะนำให้จัดสรรทีมรับผิดชอบโดยเร็วเพื่อให้เริ่มผลิตได้ทันกำหนดครับ`
+        : `👉 **การดำเนินการ:** สามารถตรวจสอบรายละเอียดบรีฟและจัดสรรเข้าทีมรับผิดชอบตามสมดุลภาระงานในระบบได้เลยครับ`;
 
       const lineMsg = `${urgentBadge}
 โครงการ: **${projectName || 'ไม่ระบุชื่อ'}**
@@ -279,28 +293,127 @@ ${targetUrl}
       };
 
       const todayThai = new Date().toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-      let lineMsg = `☀️ [Morning Brief ประจำวัน • ${todayThai}]\nสวัสดีตอนเช้าพี่ๆ ทีมสร้างสรรค์และการสื่อสาร (CC) ครับ! 🌸✨\n`;
+      const greetingLine = pickDailyVariant([
+        `สวัสดีตอนเช้าพี่ๆ ทีมสร้างสรรค์และการสื่อสาร (CC) ครับ 🌸✨`,
+        `อรุณสวัสดิ์ครับทีม CC ทุกคน ขอสรุปภาพรวมคิวงานเช้านี้ครับ ☀️✨`,
+        `สวัสดีเช้าวันทำงานครับพี่ๆ ทีม CC อัปเดตสถานะงานประจำวันกันครับ 🚀`,
+        `สวัสดีตอนเช้าครับทีม CC สรุปความเคลื่อนไหวและลำดับความสำคัญของงานวันนี้ครับ 🌿✨`,
+      ], 1);
+      let lineMsg = `☀️ [Morning Brief ประจำวัน • ${todayThai}]\n${greetingLine}\n`;
 
-      const unassignedCreative = unassignedTasks.filter(t => (t.unit || '').toLowerCase().includes('creative') || (t.unit || '').toLowerCase().includes('design'));
-
-      // เรียงลำดับความสำคัญความเสี่ยงของงาน Design: งานเกินกำหนดส่ง (Overdue) ก่อน -> งานใกล้ถึงกำหนดส่ง -> งานอื่นๆ
-      unassignedCreative.sort((a, b) => {
+      // เรียงลำดับงานรอมอบหมายทั้งหมดตามความเร่งด่วนของกำหนดส่ง
+      unassignedTasks.sort((a, b) => {
         const dateA = a.details?.publish_date || a.deadline || a.details?.usage_date || '9999-99-99';
         const dateB = b.details?.publish_date || b.deadline || b.details?.usage_date || '9999-99-99';
         return new Date(dateA).getTime() - new Date(dateB).getTime();
       });
 
-      // พาดหัวคำเตือนงานค้างสำหรับกลุ่ม NOTY (ตรงไปตรงมา ชัดเจน ไม่อ้อมค้อม เพื่อกระตุ้นให้งานเดินทันที)
-      if (unassignedCreative.length > 0) {
-        lineMsg += `\n━━━━━━━━━━━━━━━━━━━━\n🚨🚨 **[คำเตือนงานค้าง: พี่วา รีบมอบหมายงาน Design ด่วน!]** 🚨🚨\n━━━━━━━━━━━━━━━━━━━━\n`;
-        lineMsg += `⚠️ **มีงาน Design รอมอบหมายค้างอยู่ในระบบถึง ${unassignedCreative.length} งาน** หากไม่รีบจ่ายงาน น้องๆ นักออกแบบจะรู้ตัวช้าและทำงานไม่ทันกำหนดแน่นอนครับ!\n\n`;
-        lineMsg += `👉 **สิ่งที่ต้องทำทันที:** ขอ **พี่วา (ผู้รับผิดชอบ Unit Design)** เข้าไปเคาะจ่ายงานในระบบให้เสร็จสิ้นภายในช่วงเช้านี้ เพื่อให้งานเริ่มเดินได้ทันทีครับ\n━━━━━━━━━━━━━━━━━━━━\n`;
+      const overdueUnassignedCount = unassignedTasks.filter((t) => {
+        const dStr = t.details?.publish_date || t.deadline || t.details?.usage_date;
+        const dPart = dStr ? String(dStr).slice(0, 10) : '';
+        return Boolean(dPart && dPart < todayStr);
+      }).length;
+
+      const tightUnassignedCount = unassignedTasks.filter((t) => {
+        const dStr = t.details?.publish_date || t.deadline || t.details?.usage_date;
+        if (!dStr) return false;
+        const diff = (new Date(dStr).getTime() - now) / (1000 * 60 * 60 * 24);
+        return diff <= 2;
+      }).length;
+
+      // 1. ส่วนแจ้งเตือนงานรอมอบหมาย (ปรับระดับความรุนแรงตามจำนวนและความเร่งด่วน • ไม่ระบุชื่อตัวบุคคลในการมอบหมาย)
+      if (unassignedTasks.length > 0) {
+        const uCount = unassignedTasks.length;
+        const isCriticalUnassigned = uCount >= 4 || overdueUnassignedCount > 0 || tightUnassignedCount >= 2;
+        const isModerateUnassigned = !isCriticalUnassigned && (uCount >= 2 || tightUnassignedCount === 1);
+
+        if (isCriticalUnassigned) {
+          const header = pickDailyVariant([
+            `🚨 **[แจ้งเตือนเร่งด่วน: มีงานรอมอบหมายสะสม ${uCount} งาน${overdueUnassignedCount > 0 ? ` • เลยกำหนดแล้ว ${overdueUnassignedCount} งาน` : ''}]**`,
+            `🚨 **[ระดับความเสี่ยงสูง: พบงานค้างรอจัดสรรทีมรับผิดชอบ ${uCount} งาน]**`,
+            `🚨 **[ต้องดำเนินการด่วน: บรีฟรอมอบหมายค้างในระบบ ${uCount} รายการ]**`,
+            `🚨 **[เตือนภัยไทม์ไลน์: งานรอจัดสรร ${uCount} งาน ใกล้/เลยกำหนดส่งมอบ]**`,
+          ], uCount + 11);
+          const bodyCopy = pickDailyVariant([
+            `พบงานที่ยังไม่ได้จัดสรรเข้าทีมรับผิดชอบสะสม ${uCount} งาน ซึ่งอาจทำให้เวลาผลิตจริงเหลือน้อยกว่ามาตรฐาน แนะนำให้เร่งกระจายงานเข้า Team Alpha / Beta ตามสมดุลภาระงานในช่วงเช้านี้ครับ`,
+            `ขณะนี้มีบรีฟค้างอยู่ในช่อง UNASSIGNED ${uCount} รายการ (มีงานเร่งด่วน/กระชั้นชิดรวมอยู่ด้วย) ขอให้เร่งเคาะจัดสรรทีมรับผิดชอบในระบบเพื่อให้ทีมผลิตเริ่มเดินงานได้ทันเวลาครับ`,
+            `มีคิวงานรอจ่ายเข้าทีมสะสม ${uCount} งาน หากชะลอการจัดสรรจะกระทบเวลาเตรียมงานของทีมปฏิบัติการ แนะนำให้เข้าตรวจรับบรีฟและแบ่งทีมรับผิดชอบทันทีครับ`,
+            `ตรวจพบงานรอจัดสรร ${uCount} งานที่มีความเสี่ยงด้านกรอบเวลา ขอให้เร่งพิจารณาจ่ายงานเข้าทีมรับผิดชอบเพื่อลดโอกาสเกิดงาน Overdue สะสมครับ`,
+          ], uCount + 17);
+          lineMsg += `\n━━━━━━━━━━━━━━━━━━━━\n${header}\n━━━━━━━━━━━━━━━━━━━━\n⚠️ ${bodyCopy}\n━━━━━━━━━━━━━━━━━━━━\n`;
+        } else if (isModerateUnassigned) {
+          const header = pickDailyVariant([
+            `📌 **[ติดตามการจัดสรรงาน: มีบรีฟรอมอบหมาย ${uCount} งาน]**`,
+            `📌 **[เฝ้าระวังคิวบรีฟใหม่: รอจัดสรรทีมรับผิดชอบ ${uCount} รายการ]**`,
+            `⚡ **[อัปเดตคิวรอจ่ายงาน: พบงานรอมอบหมาย ${uCount} งาน]**`,
+            `📋 **[แจ้งเตือนการจัดสรรคิว: มีงานรอระบุทีม ${uCount} งาน]**`,
+          ], uCount + 23);
+          const bodyCopy = pickDailyVariant([
+            `มีบรีฟงานรอจัดสรรเข้าทีมรับผิดชอบ ${uCount} งาน แนะนำให้ตรวจสอบสมดุลภาระงานและมอบหมายเข้า Team Alpha / Beta เพื่อวางแผนคิวผลิตล่วงหน้าครับ`,
+            `พบงานใหม่รอระบุทีมรับผิดชอบ ${uCount} รายการ สามารถเข้าไปตรวจรับบรีฟและจัดสรรทีมในระบบเพื่อให้งานเดินต่อเนื่องตามแผนได้เลยครับ`,
+            `มีรายการงานในช่อง UNASSIGNED ${uCount} งาน แนะนำให้ทยอยจัดสรรทีมผู้รับผิดชอบภายในวันนี้เพื่อรักษาเวลานำส่งตามมาตรฐาน SLA ครับ`,
+            `คิวบรีฟใหม่รอจัดสรร ${uCount} งาน ขอให้ตรวจสอบรายละเอียดและกระจายงานเข้าทีมรับผิดชอบตามความเหมาะสมของภาระงานครับ`,
+          ], uCount + 29);
+          lineMsg += `\n━━━━━━━━━━━━━━━━━━━━\n${header}\n${bodyCopy}\n━━━━━━━━━━━━━━━━━━━━\n`;
+        } else {
+          const bodyCopy = pickDailyVariant([
+            `📥 **แจ้งเพื่อทราบ:** มีบรีฟงานใหม่รอมอบหมาย 1 งาน สามารถเข้าไปตรวจสอบรายละเอียดและจัดสรรทีมรับผิดชอบในระบบได้ตามรอบเวลาครับ`,
+            `📥 **บรีฟใหม่รอจัดสรร (1 งาน):** มีงานเข้าใหม่ 1 รายการในช่อง UNASSIGNED พร้อมให้ตรวจสอบและเลือกทีมรับผิดชอบครับ`,
+            `📥 **อัปเดตคิวเข้าใหม่:** พบบรีฟรอมอบหมาย 1 งาน แนะนำให้ตรวจรับและจัดสรรเข้าทีมเพื่อเริ่มวางแผนดำเนินงานครับ`,
+            `📥 **สถานะบรีฟเข้าใหม่:** มีงานรอระบุทีมรับผิดชอบ 1 รายการในระบบ สามารถจัดสรรตามสมดุลทีมได้เลยครับ`,
+          ], 37);
+          lineMsg += `\n${bodyCopy}\n`;
+        }
       }
 
-      // พาดหัวคำเตือนงานเกินกำหนดส่ง (Overdue)
+      // 2. พาดหัวคำเตือนงานเกินกำหนดส่ง (Overdue — ปรับระดับภาษาตามความรุนแรง 1–3 / 4–9 / 10+ งาน)
       if (overdueTasks.length > 0) {
-        lineMsg += `\n━━━━━━━━━━━━━━━━━━━━\n⏰⏰ **[คำเตือนงานเกินกำหนด: พบงาน Overdue ${overdueTasks.length} งาน!]** ⏰⏰\n━━━━━━━━━━━━━━━━━━━━\n`;
-        lineMsg += `⚠️ มีงานที่เกินกำหนดส่งแล้วในระบบ ขอให้ผู้รับผิดชอบและหัวหน้ายูนิตเร่งเคลียร์ส่งมอบ หรือประสานผู้ขอเพื่อปรับขยายเวลาทันทีครับ!\n`;
+        const oCount = overdueTasks.length;
+        let overdueHeader = '';
+        let overdueIntro = '';
+
+        if (oCount >= 10) {
+          overdueHeader = pickDailyVariant([
+            `🚨⏰ **[ระดับวิกฤต: งานเกินกำหนดส่งสะสม ${oCount} งาน]**`,
+            `🚨⏰ **[แจ้งเตือนเร่งด่วน: พบงาน Overdue ค้างในระบบ ${oCount} รายการ]**`,
+            `🚨⏰ **[ต้องเร่งเคลียร์คิว: งานเลยกำหนดส่งสะสมถึง ${oCount} งาน]**`,
+            `🚨⏰ **[เฝ้าระวังระดับสูง: ยอดงานเกินกำหนดสะสม ${oCount} งาน]**`,
+          ], oCount + 41);
+          overdueIntro = pickDailyVariant([
+            `มียอดงานเลยกำหนดส่งสะสมค่อนข้างสูง ขอให้ผู้รับผิดชอบเร่งปิดสถานะงานที่ส่งมอบจริงไปแล้วในกระดาน และสำหรับงานที่ยังติดค้างให้เร่งประสานผู้สั่งงานเพื่อปรับกรอบเวลาใหม่ทันทีครับ`,
+            `พบงานค้างเกินกำหนดจำนวนมาก (${oCount} งาน) แนะนำให้แต่ละทีมไล่เคลียร์การ์ดงานที่ส่งแล้วให้เป็น Completed และเร่งส่งมอบรายการที่ค้างอยู่อันดับต้นๆ ก่อนครับ`,
+            `คิวงาน Overdue สะสมอยู่ที่ ${oCount} รายการ ขอให้เร่งตรวจสอบแยกงานที่ส่งจบแล้วออกจากงานที่ยังผลิตอยู่ พร้อมอัปเดตเดดไลน์จริงในระบบให้เป็นปัจจุบันครับ`,
+            `เพื่อไม่ให้กระทบดัชนีส่งมอบตรงเวลาของทีม ขอให้ผู้รับผิดชอบเร่งเคลียร์งานที่ค้างเกินกำหนดด้านล่างนี้ หรือแจ้งปรับแผนส่งมอบกับผู้ขอรับบริการโดยเร็วครับ`,
+          ], oCount + 47);
+        } else if (oCount >= 4) {
+          overdueHeader = pickDailyVariant([
+            `⚠️⏰ **[เฝ้าระวังงานเกินกำหนด: พบงาน Overdue ${oCount} งาน]**`,
+            `⚠️⏰ **[ติดตามคิวล่าช้า: มีงานเลยกำหนดส่ง ${oCount} รายการ]**`,
+            `⏰ **[แจ้งเตือนงานล่าช้า: รอเคลียร์ส่งมอบ ${oCount} งาน]**`,
+            `⚠️ **[เร่งรัดตามแผน: พบงานเกินกำหนดส่ง ${oCount} งาน]**`,
+          ], oCount + 53);
+          overdueIntro = pickDailyVariant([
+            `พบงานที่เลยวันกำหนดส่ง ${oCount} รายการ ขอให้ผู้รับผิดชอบตรวจสอบสถานะและเร่งส่งมอบ หรือประสานผู้สั่งงานหากมีการเลื่อนกำหนดใช้งานจริงครับ`,
+            `มีงานค้างเกินกำหนดปานกลาง (${oCount} งาน) แนะนำให้เร่งปิดงานที่เสร็จแล้วในระบบ และโฟกัสเคลียร์รายการที่ค้างนานที่สุดก่อนครับ`,
+            `ตรวจพบรายการเลยกำหนดส่ง ${oCount} งาน ขอให้ทีมที่ดูแลแต่ละรายการอัปเดตความคืบหน้าหรือปิดงานในกระดานให้เรียบร้อยครับ`,
+            `มีงานรอส่งมอบย้อนหลัง ${oCount} งาน แนะนำให้ทบทวนคิวและประสานยืนยันวันส่งมอบกับผู้ประสานงานโครงการครับ`,
+          ], oCount + 59);
+        } else {
+          overdueHeader = pickDailyVariant([
+            `⏰ **[ติดตามงานเลยกำหนดส่ง (${oCount} งาน)]**`,
+            `📌 **[เช็กสถานะงานครบกำหนดย้อนหลัง (${oCount} งาน)]**`,
+            `⏳ **[แจ้งเตือนเบาๆ: มีงานเลยกำหนดส่ง ${oCount} รายการ]**`,
+            `🔎 **[ตรวจสอบสถานะส่งมอบ: งานเลยกำหนด ${oCount} งาน]**`,
+          ], oCount + 61);
+          overdueIntro = pickDailyVariant([
+            `มีงานเลยกำหนดส่งเล็กน้อย ${oCount} งาน หากส่งมอบเรียบร้อยแล้วสามารถกดเปลี่ยนสถานะเป็น Completed ในระบบได้เลยครับ`,
+            `พบงานที่เกินวันครบกำหนด ${oCount} รายการ รบกวนผู้รับผิดชอบช่วยอัปเดตสถานะล่าสุดหรือปรับวันส่งมอบตามที่ตกลงกับผู้ขอครับ`,
+            `มีรายการค้างหลังกำหนดส่ง ${oCount} งาน แนะนำให้ตรวจสอบความเรียบร้อยและปิดงานเพื่อรักษาสถิติความตรงเวลาของทีมครับ`,
+            `ตรวจพบงานรอปิดส่งมอบย้อนหลัง ${oCount} รายการ สามารถเข้าไปอัปเดตสถานะในกระดาน Tasks ได้ทันทีครับ`,
+          ], oCount + 67);
+        }
+
+        lineMsg += `\n━━━━━━━━━━━━━━━━━━━━\n${overdueHeader}\n━━━━━━━━━━━━━━━━━━━━\n${overdueIntro}\n`;
         overdueTasks.slice(0, 4).forEach((t, i) => {
           const code = getTaskCodeDisplay(t, rawBriefsList);
           const rawAssignee = resolveTaskAssignee(t);
@@ -308,26 +421,38 @@ ${targetUrl}
           const dStr = formatDeadlineThai(t.details?.publish_date || t.deadline || t.details?.usage_date);
           lineMsg += `\n${i + 1}. [${formatUnit(t.unit)}] **${code}** : ${t.project_name}\n   └ ผู้รับผิดชอบ: **${assignee}** (ครบกำหนด: ${dStr})`;
         });
+        if (oCount > 4) {
+          lineMsg += `\n   *(และรายการอื่นๆ อีก ${oCount - 4} งาน ดูเพิ่มเติมในกระดาน Tasks)*`;
+        }
         lineMsg += `\n━━━━━━━━━━━━━━━━━━━━\n`;
       }
 
       // จุดเฝ้าระวังงานค้างใน To-Do นานเกิน 3 วัน
       if (stalledPendingTasks.length > 0) {
-        lineMsg += `\n⏳ **[เฝ้าระวัง: งานค้างใน To-Do list > 3 วัน (${stalledPendingTasks.length} งาน)]:** ค้างนานเกินไปแล้ว ขอให้ผู้รับผิดชอบและหัวหน้ายูนิตรีบตรวจรับบรีฟและเริ่มเป็น In Progress ครับ\n`;
+        const sCount = stalledPendingTasks.length;
+        const stalledCopy =
+          sCount >= 5
+            ? pickDailyVariant([
+                `⏳ **[เฝ้าระวังคิวรอเริ่มทำ: ค้างใน To-Do > 3 วัน จำนวน ${sCount} งาน]** แนะนำให้ผู้รับผิดชอบตรวจรับบรีฟและขยับสถานะเป็น In Progress เพื่อเริ่มเดินงานครับ`,
+                `⏳ **[คิวรอเริ่มสะสม (${sCount} งานค้างใน To-Do เกิน 3 วัน)]** ขอให้แต่ละทีมช่วยตรวจสอบการ์ดที่เริ่มทำแล้วและอัปเดตสถานะในกระดานให้ตรงความเป็นจริงครับ`,
+              ], sCount + 71)
+            : pickDailyVariant([
+                `⏳ **หมายเหตุคิวรอเริ่ม:** มีงานอยู่ใน To-Do เกิน 3 วัน จำนวน ${sCount} งาน หากเริ่มดำเนินการแล้วอย่าลืมขยับการ์ดเป็น In Progress นะครับ`,
+                `⏳ **ติดตาม To-Do (${sCount} งาน):** พบบรีฟที่รอเริ่มทำเกิน 3 วัน แนะนำให้ผู้รับผิดชอบเปิดตรวจรายละเอียดบรีฟล่วงหน้าครับ`,
+              ], sCount + 73);
+        lineMsg += `\n${stalledCopy}\n`;
       }
 
-      // ตารางที่ 1: งานที่รอ Assign ทั้งหมด
-      lineMsg += `\n━━━━━━━━━━━━━━━━━━━━\n📋 **ตารางงานรอ ASSIGN ทั้งหมด (${unassignedTasks.length} งาน):**\n━━━━━━━━━━━━━━━━━━━━`;
+      // ตารางที่ 1: งานที่รอ Assign ทั้งหมด (ไม่ระบุชื่อบุคคล)
+      lineMsg += `\n━━━━━━━━━━━━━━━━━━━━\n📋 **รายการงานรอมอบหมาย / UNASSIGNED (${unassignedTasks.length} งาน):**\n━━━━━━━━━━━━━━━━━━━━`;
       if (unassignedTasks.length === 0) {
-        lineMsg += `\n✨ ขณะนี้ไม่มีงานค้างรอจัดสรร — มอบหมายครบถ้วนทุกงานแล้วครับ 👍\n`;
+        lineMsg += `\n✨ ${pickDailyVariant([
+          `ไม่มีงานตกค้างในช่องรอมอบหมาย — จัดสรรเข้าทีมครบทุกงานแล้วครับ 👍`,
+          `คิว UNASSIGNED เคลียร์สะอาด 100% ทุกบรีฟมีทีมดูแลเรียบร้อยครับ ✨`,
+          `บรีฟทั้งหมดได้รับการจัดสรรเข้าทีมรับผิดชอบครบถ้วนแล้วครับ 🎯`,
+          `ไม่มีงานใหม่ค้างรอมอบหมายในเช้านี้ครับ 🌿`,
+        ], 79)}\n`;
       } else {
-        // เรียงลำดับงาน: งานเกินกำหนดส่งก่อน -> กำหนดส่งใกล้สุด
-        unassignedTasks.sort((a, b) => {
-          const dateA = a.details?.publish_date || a.deadline || a.details?.usage_date || '9999-99-99';
-          const dateB = b.details?.publish_date || b.deadline || b.details?.usage_date || '9999-99-99';
-          return new Date(dateA).getTime() - new Date(dateB).getTime();
-        });
-
         unassignedTasks.forEach((t, i) => {
           const code = getTaskCodeDisplay(t, rawBriefsList);
           const uName = formatUnit(t.unit);
@@ -336,12 +461,13 @@ ${targetUrl}
           lineMsg += `\n${i + 1}. [${uName}] **${code}** : ${t.project_name}\n   └ ⏰ กำหนดส่ง: ${dStr} | ผู้ขอ: ${req}`;
         });
 
-        const hasCreativeUnassigned = unassignedTasks.some(t => (t.unit || '').toLowerCase().includes('creative') || (t.unit || '').toLowerCase().includes('design'));
-        const hasOtherUnassigned = unassignedTasks.some(t => !(t.unit || '').toLowerCase().includes('creative') && !(t.unit || '').toLowerCase().includes('design'));
-        const assignDirectives = [];
-        if (hasCreativeUnassigned) assignDirectives.push(`ขอ **พี่วา (ผู้รับผิดชอบ Unit Design)** เร่งมอบหมายงาน Design`);
-        if (hasOtherUnassigned) assignDirectives.push(`ขอ **พี่จ๊อบ (หัวหน้าทีม CC)** เร่งมอบหมายงาน Content/PR`);
-        lineMsg += `\n\n👉 **สิ่งที่ต้องทำต่อ:** ${assignDirectives.join(' และ ')} ในระบบทันทีครับ\n`;
+        const nextStepUnassigned = pickDailyVariant([
+          `แนะนำให้ตรวจสอบสมดุลภาระงานและจัดสรรรายการด้านบนเข้าทีมรับผิดชอบ (Team Alpha / Beta / Delta) ในระบบครับ`,
+          `สามารถเปิดดูสัดส่วนภาระงานรายทีมในระบบเพื่อเคาะจ่ายงานเข้าทีมที่มีคิวว่างพร้อมรับงานได้ทันทีครับ`,
+          `ขอให้ดำเนินการจัดสรรทีมรับผิดชอบและหัวหน้าโปรเจกต์ (Header) ในกระดาน Tasks เพื่อเริ่มรันคิวงานครับ`,
+          `กรุณาตรวจรับบรีฟและกระจายงานเข้าทีมรับผิดชอบตามความเหมาะสมของกรอบเวลาส่งมอบครับ`,
+        ], unassignedTasks.length + 83);
+        lineMsg += `\n\n👉 **แนวทางดำเนินการ:** ${nextStepUnassigned}\n`;
       }
 
       // ตารางที่ 2: งาน TO-DO LIST ทั้งหมด พร้อมคนที่ได้รับมอบหมาย
@@ -349,7 +475,6 @@ ${targetUrl}
       if (todoTasks.length === 0) {
         lineMsg += `\n✨ ขณะนี้ไม่มีงานค้างใน To-Do list ครับ\n`;
       } else {
-        // จัดกลุ่มตามผู้รับผิดชอบ เพื่อให้เห็นชัดว่าใครรับผิดชอบอะไร เป็นงานของใคร ยูนิตไหน
         const groupedTodo: Record<string, any[]> = {};
         todoTasks.forEach(t => {
           const rawName = resolveTaskAssignee(t);
@@ -383,7 +508,11 @@ ${targetUrl}
       // ตาราง/รายการ: งานครบกำหนดส่งวันนี้ (Due Today)
       lineMsg += `\n━━━━━━━━━━━━━━━━━━━━\n🎯 **งานครบกำหนดส่งวันนี้ (${todayTasks.length} งาน):**\n━━━━━━━━━━━━━━━━━━━━`;
       if (todayTasks.length === 0) {
-        lineMsg += `\n• วันนี้ไม่มีงานครบกำหนดส่งมอบครับ จัดการงานตามแผนปกติได้ราบรื่นเลยครับ 👍`;
+        lineMsg += `\n• ${pickDailyVariant([
+          `วันนี้ไม่มีงานครบกำหนดส่งมอบ สามารถบริหารคิวงานล่วงหน้าได้ตามแผนครับ 👍`,
+          `ไม่มีเดดไลน์ส่งมอบตรงกับวันนี้ เดินหน้างานในมือได้อย่างราบรื่นครับ ✨`,
+          `คิวส่งมอบวันนี้ว่าง สามารถโฟกัสเคลียร์งานสำคัญของสัปดาห์นี้ได้เต็มที่ครับ 🎯`,
+        ], 89)}`;
       } else {
         todayTasks.forEach((t, i) => {
           const code = getTaskCodeDisplay(t, rawBriefsList);
@@ -392,12 +521,27 @@ ${targetUrl}
           lineMsg += `\n${i + 1}. [${formatUnit(t.unit)}] **${code}** : ${t.project_name}\n   └ ผู้รับผิดชอบ: **${assignee}**`;
         });
         const todayAssignees = getAssigneesText(todayTasks);
-        lineMsg += `\n👉 **สิ่งที่ต้องทำต่อ:** ขอให้ผู้รับผิดชอบ (**${todayAssignees}**) ตรวจทานความเรียบร้อยรอบสุดท้ายและส่งมอบงานภายในวันนี้ หากติดขัดปัญหาให้รีบแจ้งหัวหน้ายูนิตทันทีครับ`;
+        const dueTodayAction =
+          todayTasks.length >= 4
+            ? pickDailyVariant([
+                `วันนี้มีคิวส่งมอบหนาแน่น (${todayTasks.length} งาน) ขอให้ผู้รับผิดชอบ (**${todayAssignees}**) ตรวจความเรียบร้อยและทยอยปิดส่งมอบภายในวันนี้ หากรายการใดต้องปรับเวลาให้รีบประสานผู้ขอทันทีครับ`,
+                `คิวส่งมอบวันนี้ค่อนข้างมาก ขอให้ผู้รับผิดชอบ (**${todayAssignees}**) จัดลำดับส่งงานสำคัญก่อน และหากต้องการทีมซัพพอร์ตช่วยเก็บรายละเอียดสามารถแจ้งในทีมได้ทันทีครับ`,
+              ], todayTasks.length + 97)
+            : pickDailyVariant([
+                `ขอให้ผู้รับผิดชอบ (**${todayAssignees}**) ตรวจทานความเรียบร้อยรอบสุดท้ายเพื่อส่งมอบงานภายในวันนี้ครับ`,
+                `ฝากผู้รับผิดชอบ (**${todayAssignees}**) คอนเฟิร์มไฟนอลและปิดส่งมอบในระบบเมื่อส่งงานเรียบร้อยแล้วครับ`,
+                `ขอให้ผู้รับผิดชอบ (**${todayAssignees}**) เตรียมส่งมอบตามกำหนดวันนี้ หากติดข้อมูลจากผู้สั่งงานสามารถแจ้งประสานได้ทันทีครับ`,
+              ], todayTasks.length + 101);
+        lineMsg += `\n👉 **แนวทางวันนี้:** ${dueTodayAction}`;
       }
 
       // Section 3: งานด่วนเฝ้าระวัง 48 ชม. (Urgent 48h)
       if (urgentTasks.length > 0) {
-        lineMsg += `\n\n🚨 **งานด่วนเฝ้าระวัง 48 ชม. (${urgentTasks.length} งาน):**`;
+        const u48Title =
+          urgentTasks.length >= 5
+            ? `🚨 **คิวงานเร่งด่วนเฝ้าระวังใน 48 ชม. (${urgentTasks.length} งาน — คิวหนาแน่น):**`
+            : `⚡ **งานใกล้ครบกำหนดใน 48 ชม. (${urgentTasks.length} งาน):**`;
+        lineMsg += `\n\n${u48Title}`;
         urgentTasks.slice(0, 5).forEach((t) => {
           const code = getTaskCodeDisplay(t, rawBriefsList);
           const rawAssignee = resolveTaskAssignee(t);
@@ -405,7 +549,12 @@ ${targetUrl}
           const dStr = formatDeadlineThai(t.details?.publish_date || t.deadline || t.details?.usage_date);
           lineMsg += `\n• [${formatUnit(t.unit)}] **${code}** : ${t.project_name}\n   └ ผู้รับผิดชอบ: **${assignee}** | กำหนดส่ง: ${dStr}`;
         });
-        lineMsg += `\n👉 **สิ่งที่ต้องทำต่อ:** ขอให้ผู้รับผิดชอบเร่งมือตามไทม์ไลน์ และขอให้หัวหน้าแต่ละยูนิตช่วยติดตามอย่างใกล้ชิดครับ`;
+        const u48Action = pickDailyVariant([
+          `แนะนำให้ผู้รับผิดชอบเตรียมดราฟต์และเช็กสเปกล่วงหน้า เพื่อป้องกันงานกระจุกตัวในวันส่งจริงครับ`,
+          `ฝากแต่ละทีมวางแผนเวลาสำหรับรายการด้านบนล่วงหน้า เพื่อให้ส่งมอบได้ทันภายใน 1–2 วันข้างหน้าอย่างราบรื่นครับ`,
+          `หากรายการใดมีแนวโน้มติดขัดหรือรอข้อมูลจากผู้ขอ แนะนำให้ทักติดตามตั้งแต่วันนี้เพื่อไม่ให้กระทบเดดไลน์ครับ`,
+        ], urgentTasks.length + 107);
+        lineMsg += `\n👉 **ข้อแนะนำ:** ${u48Action}`;
       }
 
       // Section 4: สรุปภาพรวมสถานะงานในระบบ
@@ -417,11 +566,13 @@ ${targetUrl}
       lineMsg += `\n\n⚙️ **สรุปภาพรวมสถานะงานในระบบ:**\n• กำลังดำเนินการ (In Progress): รวม ${inProgressTasks.length} งาน (Design: ${creativeCount} | Content: ${contentCount} | PR: ${prCount}${internalCount > 0 ? ` | Internal: ${internalCount}` : ''})\n• รอดำเนินการ (To-Do): รวม ${todoTasks.length} งาน\n• รอมอบหมาย (Unassigned): รวม ${unassignedTasks.length} งาน`;
 
       lineMsg += `\n\n🔗 จัดการและดูรายละเอียดงานทั้งหมด:\n${process.env.NEXT_PUBLIC_APP_URL || 'https://ccteam.vercel.app'}/dashboard?view=dashboards`;
-      lineMsg += `\n\n💬 **มีข้อสงสัยหรือต้องการสอบถามข้อมูลงานเพิ่มเติม?**`;
-      lineMsg += `\n• กด **Reply (ตอบกลับ)** ที่ข้อความของน้อง CC นี้ได้เลยครับ`;
-      lineMsg += `\n• หรือพิมพ์ **"น้อง CC [คำถาม]"** หรือ **@น้อง CC** ในกลุ่ม (เช่น *"น้อง CC วันนี้มีงานของใครบ้าง"*)`;
-      lineMsg += `\n• หรือทักแชทเดี่ยวกับน้อง CC เพื่อเช็กข้อมูลงานส่วนตัวได้ตลอด 24 ชม. ครับ 🤖✨`;
-      lineMsg += `\n\nขอให้วันนี้เป็นวันที่ราบรื่นและเปี่ยมไปด้วยพลังสร้างสรรค์ครับ! 💪✨`;
+      lineMsg += `\n\n💬 **ต้องการเช็กข้อมูลงานเพิ่มเติม?** พิมพ์ **"น้อง CC [คำถาม]"** หรือกด **Reply** ข้อความนี้ได้ตลอดเวลาครับ 🤖✨`;
+      lineMsg += `\n\n${pickDailyVariant([
+        `ขอให้วันนี้เป็นวันที่ราบรื่นและเปี่ยมไปด้วยพลังสร้างสรรค์ครับ! 💪✨`,
+        `เป็นกำลังใจให้ทีม CC ทุกคนสร้างสรรค์ผลงานคุณภาพในวันนี้ครับ! 🌟`,
+        `ขอให้การทำงานวันนี้คล่องตัวและสำเร็จลุล่วงตามเป้าทุกชิ้นงานครับ! 🚀✨`,
+        `ส่งพลังบวกให้พี่ๆ น้องๆ ทีม CC ทุกคนสำหรับภารกิจวันนี้ครับ! 🧡✨`,
+      ], 113)}`;
 
       const mentionPayload = {
         mentionees: [
@@ -534,63 +685,88 @@ ${targetUrl}
       };
 
       const todayThai = new Date().toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-      let lineMsg = `⚠️ [รายงานสแกนความผิดปกติประจำวัน • ${todayThai}]\nตรวจพบจุดเฝ้าระวังที่ต้องดำเนินการแก้ไขในระบบ:\n`;
+      const totalIssues = unassignedList.length + stalledPendingList.length + overdueList.length;
+      const scanHeader =
+        totalIssues >= 10
+          ? pickDailyVariant([
+              `🚨 [รายงานสแกนความเสี่ยงระบบระดับเร่งด่วน • ${todayThai}]`,
+              `🚨 [แจ้งเตือนจุดเฝ้าระวังสำคัญประจำวัน • ${todayThai}]`,
+            ], totalIssues + 5)
+          : totalIssues >= 4
+          ? pickDailyVariant([
+              `⚠️ [รายงานสแกนจุดเฝ้าระวังประจำวัน • ${todayThai}]`,
+              `📌 [สรุปรายการรอดำเนินการในระบบ • ${todayThai}]`,
+            ], totalIssues + 9)
+          : `🔎 [แจ้งเพื่อทราบ: รายการรอติดตามประจำวัน • ${todayThai}]`;
 
-      // 1. งานที่ยังไม่มีผู้รับผิดชอบ (Unassigned) + แนวทางแก้ไข
+      let lineMsg = `${scanHeader}\n`;
+
+      // 1. งานที่ยังไม่มีผู้รับผิดชอบ (Unassigned) — ไม่ระบุตัวบุคคลในการมอบหมาย และปรับภาษาตามระดับความรุนแรง
       if (unassignedList.length > 0) {
-        const unassignedCreative = unassignedList.filter(t => (t.unit || '').toLowerCase().includes('creative') || (t.unit || '').toLowerCase().includes('design'));
-        const unassignedOther = unassignedList.filter(t => !(t.unit || '').toLowerCase().includes('creative') && !(t.unit || '').toLowerCase().includes('design'));
-
-        // เรียงลำดับความสำคัญความเสี่ยงของงาน Design: งานเกินกำหนดส่ง (Overdue) ก่อน -> งานใกล้ถึงกำหนดส่ง -> งานอื่นๆ
-        unassignedCreative.sort((a, b) => {
+        unassignedList.sort((a, b) => {
           const dateA = a.details?.publish_date || a.deadline || a.details?.usage_date || '9999-99-99';
           const dateB = b.details?.publish_date || b.deadline || b.details?.usage_date || '9999-99-99';
           return new Date(dateA).getTime() - new Date(dateB).getTime();
         });
 
-        if (unassignedCreative.length > 0) {
-          lineMsg += `\n━━━━━━━━━━━━━━━━━━━━\n🚨🚨 **[คำเตือนความเสี่ยงสูง: พี่วา รีบมอบหมายงานด่วน!]** 🚨🚨\n━━━━━━━━━━━━━━━━━━━━\n`;
-          lineMsg += `⚠️ **มีงานค้างเป็นเวลาหลายวันจำนวนมาก (${unassignedCreative.length} งาน) อาจส่งผลให้นักออกแบบทำงานไม่ทันและเกิดความกดดันในการทำงานเนื่องจากรู้ตัวช้า!**\n`;
-          lineMsg += `\n🚨 **รายละเอียดงาน Design ค้างที่ UNASSIGNED (${unassignedCreative.length} งาน) เรียงตามลำดับความเร่งด่วน:**`;
-          unassignedCreative.forEach((t, i) => {
-            const dStr = (t.details?.publish_date || t.deadline || t.details?.usage_date || 'ไม่ระบุกำหนดส่ง').split('T')[0];
-            const isPast = dStr !== 'ไม่ระบุกำหนดส่ง' && new Date(dStr).getTime() < now;
-            const badge = isPast ? '⚡ [เกินกำหนดส่ง]' : '⏳ [รอมอบหมาย]';
-            lineMsg += `\n   ${i + 1}. ${badge} **${t.project_name}** (กำหนดส่ง: ${dStr} | ผู้ขอ: ${t.coordinator_nickname || 'ไม่ระบุ'})`;
-          });
-          lineMsg += `\n   👉 **ความรับผิดชอบและการแก้ไข:** แนะนำ **พี่วา (ผู้รับผิดชอบ Unit Design)** โดยตรง ในการเร่งดำเนินการมอบหมายงานแก่นักออกแบบในระบบทันทีครับ`;
-          lineMsg += `\n   ⚠️ **เหตุผลความเสี่ยง:** มีงานค้างเป็นเวลาหลายวันจำนวนมาก (${unassignedCreative.length} งาน) หาก **พี่วา** ไม่รีบดำเนินการมอบหมาย จะส่งผลให้นักออกแบบทำงานไม่ทันและเกิดความกดดันในการทำงานเนื่องจากรู้ตัวช้า ทำให้ประสิทธิภาพและความประณีตของงานลดลง อีกทั้งยังส่งผลกระทบต่อการประเมินการทำงานของ PM แนะนำให้ **พี่วา** ในฐานะผู้กำกับดูแล ควรเข้ามาตรวจตรา ควบคุม และแจกแจงงานอย่างสม่ำเสมอครับ\n━━━━━━━━━━━━━━━━━━━━\n`;
+        const uCount = unassignedList.length;
+        const pastUnassigned = unassignedList.filter((t) => {
+          const dStr = (t.details?.publish_date || t.deadline || t.details?.usage_date || '').split('T')[0];
+          return Boolean(dStr && new Date(dStr).getTime() < now);
+        }).length;
+
+        if (uCount >= 4 || pastUnassigned > 0) {
+          lineMsg += `\n━━━━━━━━━━━━━━━━━━━━\n🚨 **[ระดับเร่งด่วน: งานรอมอบหมายสะสม ${uCount} งาน]**\n━━━━━━━━━━━━━━━━━━━━`;
+          lineMsg += `\n⚠️ ${pickDailyVariant([
+            `มีงานค้างในช่อง UNASSIGNED ${uCount} งาน หากยังไม่จัดสรรทีมรับผิดชอบอาจทำให้เวลาผลิตกระชั้นชิดเกินมาตรฐาน:`,
+            `พบคิวรอมอบหมายสะสม ${uCount} รายการ แนะนำให้เร่งกระจายงานเข้า Team Alpha / Beta เพื่อให้ทีมผลิตเริ่มงานได้ทันกำหนด:`,
+          ], uCount + 13)}`;
+        } else {
+          lineMsg += `\n📌 **1. งานรอมอบหมายเข้าทีมรับผิดชอบ (${uCount} งาน):**`;
         }
 
-        if (unassignedOther.length > 0) {
-          lineMsg += `\n\n📌 **งาน Content / PR ที่ยังไม่ได้มอบหมาย (${unassignedOther.length} งาน):**`;
-          unassignedOther.slice(0, 3).forEach((t, i) => {
-            lineMsg += `\n   • **${t.project_name}** [ยูนิต: ${formatUnit(t.unit)}]`;
-          });
-          lineMsg += `\n   👉 **ความรับผิดชอบ:** ขอให้ **พี่จ๊อบ (หัวหน้าทีม CC & ผู้ดูแล Content/PR)** เร่งตรวจรับและมอบหมายผู้รับผิดชอบในระบบครับ`;
-        }
+        unassignedList.slice(0, 6).forEach((t, i) => {
+          const dStr = (t.details?.publish_date || t.deadline || t.details?.usage_date || 'ไม่ระบุกำหนดส่ง').split('T')[0];
+          const isPast = dStr !== 'ไม่ระบุกำหนดส่ง' && new Date(dStr).getTime() < now;
+          const badge = isPast ? '⚡ [เลยกำหนด]' : '⏳ [รอจัดสรร]';
+          lineMsg += `\n   ${i + 1}. ${badge} [${formatUnit(t.unit)}] **${t.project_name}** (กำหนดส่ง: ${dStr} | ผู้ขอ: ${t.coordinator_nickname || 'ไม่ระบุ'})`;
+        });
+        lineMsg += `\n   👉 **แนวทางดำเนินการ:** ${pickDailyVariant([
+          `ตรวจสอบสมดุลภาระงานรายทีมและจัดสรรเข้า Team Alpha / Beta / Delta ในระบบ`,
+          `เปิดตรวจรับบรีฟและกำหนดทีมผู้รับผิดชอบในกระดาน Tasks เพื่อเริ่มรันคิวงาน`,
+        ], uCount + 19)}\n`;
       }
 
       // 2. งานค้างในสถานะ Pending เกิน 3 วัน + แนวทางแก้ไข
       if (stalledPendingList.length > 0) {
-        lineMsg += `\n\n📌 **2. งานค้างในสถานะ Pending > 3 วัน (${stalledPendingList.length} งาน):**`;
-        stalledPendingList.slice(0, 3).forEach((t, i) => {
+        lineMsg += `\n📌 **งานรอเริ่มทำใน To-Do > 3 วัน (${stalledPendingList.length} งาน):**`;
+        stalledPendingList.slice(0, 3).forEach((t) => {
           const rawAssignee = t.assignees?.name || t.details?.assignee || 'ยังไม่มีคนรับ';
           const assignee = formatMemberTag(rawAssignee);
-          lineMsg += `\n• **${t.project_name}** [ยูนิต: ${formatUnit(t.unit)}] (ผู้รับผิดชอบ: ${assignee})`;
+          lineMsg += `\n• **${t.project_name}** [${formatUnit(t.unit)}] (ผู้รับผิดชอบ: ${assignee})`;
         });
-        lineMsg += `\n👉 **แนวทางแก้ไข:** ขอให้ผู้ดูแลยูนิตหรือผู้ประสานงานเร่งตรวจรับบรีฟและขยับสถานะเป็น In Progress ทันที`;
+        lineMsg += `\n👉 **แนวทางแก้ไข:** ${pickDailyVariant([
+          `หากเริ่มดำเนินงานแล้ว แนะนำให้ขยับสถานะเป็น In Progress ให้ตรงกับความคืบหน้าจริง`,
+          `ขอให้ผู้รับผิดชอบตรวจรับรายละเอียดบรีฟและเริ่มขยับคิวผลิตตามลำดับความสำคัญ`,
+        ], stalledPendingList.length + 23)}`;
       }
 
-      // 3. งานเกินกำหนดส่ง (Overdue) + แนวทางแก้ไข
+      // 3. งานเกินกำหนดส่ง (Overdue) + แนวทางแก้ไข (ไม่ระบุชื่อตัวบุคคลผู้บังคับบัญชา)
       if (overdueList.length > 0) {
-        lineMsg += `\n\n📌 **3. งานเกินกำหนดส่ง Overdue (${overdueList.length} งาน):**`;
-        overdueList.slice(0, 4).forEach((t, i) => {
+        const oTitle =
+          overdueList.length >= 10
+            ? `🚨 **งานเกินกำหนดส่งสะสม (${overdueList.length} งาน — ควรเร่งเคลียร์สถานะ):**`
+            : `⏰ **งานเกินกำหนดส่ง Overdue (${overdueList.length} งาน):**`;
+        lineMsg += `\n\n${oTitle}`;
+        overdueList.slice(0, 4).forEach((t) => {
           const rawAssignee = t.assignees?.name || t.details?.assignee || 'ยังไม่ระบุ';
           const assignee = formatMemberTag(rawAssignee);
-          lineMsg += `\n• **${t.project_name}** [ยูนิต: ${formatUnit(t.unit)}] • ผู้รับผิดชอบ: ${assignee}`;
+          lineMsg += `\n• **${t.project_name}** [${formatUnit(t.unit)}] • ผู้รับผิดชอบ: ${assignee}`;
         });
-        lineMsg += `\n👉 **แนวทางแก้ไข:** ขอให้ **พี่วา หรือ พี่จ๊อบ** ติดตามงานอย่างเร่งด่วนกับผู้รับผิดชอบเพื่อเคลียร์ส่งมอบ หรือประสานผู้ขอเพื่อปรับขยายเวลาในระบบ`;
+        lineMsg += `\n👉 **แนวทางแก้ไข:** ${pickDailyVariant([
+          `ปิดสถานะงานที่ส่งมอบจริงแล้วเป็น Completed หรือประสานผู้สั่งงานเพื่ออัปเดตกำหนดส่งใหม่ในระบบ`,
+          `ขอให้ทีมที่ดูแลแต่ละรายการเร่งเคลียร์ส่งมอบรายการที่ค้างนานที่สุดก่อน และอัปเดตไทม์ไลน์ให้เป็นปัจจุบัน`,
+        ], overdueList.length + 31)}`;
       }
 
       lineMsg += `\n\n🔗 จัดการและอัปเดตสถานะงานได้ที่:\n${process.env.NEXT_PUBLIC_APP_URL || 'https://cc-insights.step.cmu.ac.th'}/dashboard?view=dashboards`;

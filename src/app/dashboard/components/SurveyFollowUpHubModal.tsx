@@ -20,9 +20,15 @@ import {
   RotateCcw,
   Link2,
   Layers,
+  RefreshCw,
 } from "lucide-react";
 import ModernSelect, { ModernSelectOption } from "@/components/ModernSelect";
-import { getPendingSurveyTasks, buildSurveyFollowUpMessage } from "@/utils/dataIntegrityGuard";
+import { createClient } from "@/utils/supabase/client";
+import {
+  getPendingSurveyTasks,
+  buildSurveyFollowUpMessage,
+  isBriefAlreadyEvaluated,
+} from "@/utils/dataIntegrityGuard";
 import { isR3Task, isCcPmProject } from "@/utils/okrSettings";
 import { openSafeGmailCompose } from "@/utils/gmailComposeHelper";
 import {
@@ -109,12 +115,54 @@ export default function SurveyFollowUpHubModal({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedLinkOnlyId, setCopiedLinkOnlyId] = useState<string | null>(null);
   const [gmailSentId, setGmailSentId] = useState<string | null>(null);
+  const [liveBriefPatches, setLiveBriefPatches] = useState<Record<string, any>>({});
+  const [isSyncingLive, setIsSyncingLive] = useState<boolean>(false);
+
+  // Live Real-time Anti-Duplicate Guard: Sync latest survey statuses directly from Supabase whenever modal opens
+  const refreshLiveSurveyStatuses = React.useCallback(async () => {
+    setIsSyncingLive(true);
+    try {
+      const supabase = createClient();
+      const { data } = await supabase
+        .from("briefs")
+        .select("id, status, completed_at, details")
+        .eq("status", "completed");
+      if (Array.isArray(data)) {
+        const patchMap: Record<string, any> = {};
+        for (const row of data) {
+          if (row?.id) patchMap[String(row.id)] = row;
+        }
+        setLiveBriefPatches(patchMap);
+      }
+    } catch {
+      // Keep prop snapshot on network error
+    } finally {
+      setIsSyncingLive(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!isOpen) {
       setSelectedTaskIds([]);
+    } else {
+      refreshLiveSurveyStatuses();
     }
-  }, [isOpen]);
+  }, [isOpen, refreshLiveSurveyStatuses]);
+
+  const syncedBriefs = useMemo(() => {
+    if (!Array.isArray(briefs)) return [];
+    if (Object.keys(liveBriefPatches).length === 0) return briefs;
+    return briefs.map((b) => {
+      const patch = b?.id ? liveBriefPatches[String(b.id)] : undefined;
+      if (!patch) return b;
+      return {
+        ...b,
+        status: patch.status || b.status,
+        completed_at: patch.completed_at || b.completed_at,
+        details: patch.details || b.details,
+      };
+    });
+  }, [briefs, liveBriefPatches]);
 
   const operationalAssignees = useMemo(
     () => sortMembersByCanonicalOrder(ensureCoreOperationalAssignees(assignees || [])),
@@ -143,21 +191,21 @@ export default function SurveyFollowUpHubModal({
   };
 
   const completedTasksStats = useMemo(() => {
-    const validCompleted = (briefs || []).filter((b) => {
+    const validCompleted = (syncedBriefs || []).filter((b) => {
       if (!b || b.status !== "completed") return false;
       const d = b.details || {};
       return !d.is_deleted && !d.is_permanently_deleted && !d.is_test;
     });
     const evaluated = validCompleted.filter(
-      (b) => Number(b.details?.satisfaction_scores?.averagePercent || 0) > 0
+      (b) => b.details?.survey_status !== "declined" && isBriefAlreadyEvaluated(b)
     );
-    const pending = getPendingSurveyTasks(briefs);
+    const pending = getPendingSurveyTasks(syncedBriefs);
     return {
       totalCompleted: validCompleted.length,
       evaluatedCount: evaluated.length,
       pendingList: pending,
     };
-  }, [briefs]);
+  }, [syncedBriefs]);
 
   // Unit counts for ModernSelect
   const unitOptions: ModernSelectOption[] = useMemo(() => {
@@ -899,22 +947,35 @@ export default function SurveyFollowUpHubModal({
               </div>
             </div>
 
-            {hasActiveFilter && (
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => {
-                  setUnitFilter("all");
-                  setAssigneeFilter("all");
-                  setIncludeAssistantTasks(false);
-                  setSearchQuery("");
-                  setSelectedTaskIds([]);
-                }}
-                className="h-7 px-3 rounded-full text-xs font-semibold text-slate-600 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-200 border border-slate-200 bg-white flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+                onClick={refreshLiveSurveyStatuses}
+                disabled={isSyncingLive}
+                className="h-7 px-3 rounded-full text-xs font-semibold text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 hover:border-emerald-200 border border-slate-200 bg-white flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs disabled:opacity-60"
+                title="ตรวจสอบสถานะการตอบแบบประเมินล่าสุดจากฐานข้อมูลแบบเรียลไทม์ เพื่อป้องกันการส่งซ้ำ"
               >
-                <RotateCcw size={11} />
-                <span>ล้างตัวกรอง</span>
+                <RefreshCw size={11} className={isSyncingLive ? "animate-spin text-emerald-600" : ""} />
+                <span>{isSyncingLive ? "กำลังเช็คล่าสุด..." : "ซิงค์ข้อมูลล่าสุด"}</span>
               </button>
-            )}
+
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnitFilter("all");
+                    setAssigneeFilter("all");
+                    setIncludeAssistantTasks(false);
+                    setSearchQuery("");
+                    setSelectedTaskIds([]);
+                  }}
+                  className="h-7 px-3 rounded-full text-xs font-semibold text-slate-600 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-200 border border-slate-200 bg-white flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+                >
+                  <RotateCcw size={11} />
+                  <span>ล้างตัวกรอง</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Row 2: Harmonized Filter Controls (Uniform 36px height & rounded-full pill design) */}

@@ -1,5 +1,5 @@
 // CC System Service Worker - Fresh Network First & Legacy Cache Cleaner
-const CACHE_NAME = 'cc-system-v38-nong-cc-khunthong-vision-flex-20261223';
+const CACHE_NAME = 'cc-system-v39-khunthong-atomic-web-slip-upload-20261223';
 const STATIC_ASSETS = [
   '/favicon.ico',
   '/manifest.webmanifest',

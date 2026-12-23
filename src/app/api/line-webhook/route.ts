@@ -15,7 +15,6 @@ import {
   handleKhunThongPostback,
 } from "@/services/lineBillSplitService";
 
-// Helper to fetch user's LINE display name
 async function getUserDisplayName(
   lineToken: string,
   groupId?: string,
@@ -40,11 +39,13 @@ async function getUserDisplayName(
 }
 
 export async function GET() {
-  return NextResponse.json({ status: "LINE Webhook endpoint is active (KhunThong Vision Enabled)" });
+  return NextResponse.json({
+    status: "LINE Webhook endpoint is active (KhunThong Atomic Vision v2 Enabled)",
+  });
 }
 
-// Cooldown map to prevent back-to-back spamming in the same group
-const lastGroupReplyTime = new Map<string, number>();
+// Deduplicate retried LINE webhook events by webhookEventId
+const processedWebhookEventIds = new Set<string>();
 
 async function sendLineReplyOrPush(params: {
   lineToken: string;
@@ -52,7 +53,7 @@ async function sendLineReplyOrPush(params: {
   groupId?: string;
   userId?: string;
   messages: any[];
-  allowPushFallback?: boolean;
+  allowQuotaSafePushFallback?: boolean;
 }) {
   const {
     lineToken,
@@ -60,15 +61,11 @@ async function sendLineReplyOrPush(params: {
     groupId,
     userId,
     messages,
-    allowPushFallback = false,
+    allowQuotaSafePushFallback = true,
   } = params;
   if (!messages || messages.length === 0) return;
 
   const safeMessages = messages.slice(0, 5);
-  if (groupId) {
-    lastGroupReplyTime.set(groupId, Date.now());
-  }
-
   const summaryLogText = safeMessages
     .map((m) => (m.type === "text" ? m.text : m.altText || "[Flex Card]"))
     .join("\n");
@@ -76,6 +73,7 @@ async function sendLineReplyOrPush(params: {
   try {
     let sent = false;
 
+    // 1. Always try FREE Reply API first (0 monthly quota!)
     if (replyToken) {
       const replyRes = await fetch("https://api.line.me/v2/bot/message/reply", {
         method: "POST",
@@ -109,23 +107,46 @@ async function sendLineReplyOrPush(params: {
       }
     }
 
-    // Only fallback to Push API when explicitly permitted (e.g. 1-on-1 chat or critical reply) to protect monthly Push quota
-    if (!sent && allowPushFallback) {
+    // 2. If replyToken expired (e.g. slow network/vision OCR), fallback to Push API ONLY if quota buffer (>= 35) allows
+    if (!sent && allowQuotaSafePushFallback) {
       const targetId = groupId || userId;
       if (targetId) {
-        const pushRes = await fetch("https://api.line.me/v2/bot/message/push", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${lineToken}`,
-          },
-          body: JSON.stringify({
-            to: targetId,
-            messages: safeMessages,
-          }),
-        });
-        console.log(`[LINE PUSH FALLBACK] Status: ${pushRes.status}`);
-        if (groupId) await recordBotActivity(groupId, summaryLogText);
+        let canPush = !groupId; // 1-on-1 is only 1 message
+        if (groupId) {
+          try {
+            const q = await getLineQuotaStatus();
+            canPush = q.remaining >= 35;
+          } catch {
+            canPush = true;
+          }
+        }
+        if (canPush) {
+          const pushRes = await fetch("https://api.line.me/v2/bot/message/push", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${lineToken}`,
+            },
+            body: JSON.stringify({
+              to: targetId,
+              messages: safeMessages,
+            }),
+          });
+          console.log(`[LINE PUSH FALLBACK] Status: ${pushRes.status}`);
+          if (pushRes.ok) {
+            try {
+              const pData = await pushRes.json().catch(() => ({}));
+              if (groupId) await recordBotActivity(groupId, summaryLogText);
+              if (pData?.sentMessages && Array.isArray(pData.sentMessages)) {
+                for (const m of pData.sentMessages) {
+                  if (m?.id) {
+                    await recordBotMessageId(m.id, groupId, summaryLogText);
+                  }
+                }
+              }
+            } catch {}
+          }
+        }
       }
     }
   } catch (err) {
@@ -139,18 +160,30 @@ async function handleLineEvent(
   notyGroupId: string,
   execGroupId: string
 ) {
+  if (!lineToken) return;
+
+  // Deduplicate exact webhook retry IDs without dropping concurrent different users' slips!
+  const webhookEventId = event.webhookEventId;
+  if (webhookEventId) {
+    if (processedWebhookEventIds.has(webhookEventId)) {
+      return;
+    }
+    processedWebhookEventIds.add(webhookEventId);
+    if (processedWebhookEventIds.size > 500) {
+      const first = processedWebhookEventIds.values().next().value;
+      if (first) processedWebhookEventIds.delete(first);
+    }
+  }
+
   const source = event.source;
   const replyToken = event.replyToken;
-
-  console.log("[LINE WEBHOOK EVENT]", JSON.stringify(event, null, 2));
-
   const groupId = source?.groupId || source?.roomId;
   const userId = source?.userId;
   const scopeId = groupId || userId || "direct";
 
-  if (!lineToken) return;
+  console.log("[LINE WEBHOOK EVENT]", JSON.stringify(event, null, 2));
 
-  // 1. Join Event (When bot is added to a group)
+  // 1. Join Event
   if (event.type === "join") {
     const welcome = `สวัสดีค่าพี่ๆ! 🤖 น้อง CC มารายงานตัวแล้วค่าา 💖✨\n\n📌 Group ID: ${groupId}\n• ถ้ากลุ่มนี้คือ "Creative step (NOTY)": พิมพ์ "ลงทะเบียน noty"\n• ถ้ากลุ่มนี้คือ "CC TEAM": พิมพ์ "ลงทะเบียน cc"\n• หารบิล/ตรวจสลิปโอนเงิน: พิมพ์ "น้อง CC วิธีเปิดบิล" 🪙`;
     await sendLineReplyOrPush({
@@ -163,7 +196,7 @@ async function handleLineEvent(
     return;
   }
 
-  // 2. Postback Event (Clicking buttons on KhunThong Flex Cards — 100% Free Reply Token!)
+  // 2. Postback Event (Buttons on KhunThong Flex Cards)
   if (event.type === "postback" && event.postback?.data) {
     const postbackMsgs = await handleKhunThongPostback({
       postbackData: event.postback.data,
@@ -182,7 +215,6 @@ async function handleLineEvent(
   }
 
   // 3. Image Event (KhunThong Gemini Vision Slip & PromptPay QR Verification!)
-  // Strictly silent when there are NO open bills in this group or when the image is a normal photo/artwork!
   if (event.type === "message" && event.message?.type === "image") {
     const rawSenderName = await getUserDisplayName(lineToken, groupId, userId);
     const imageReplyMsgs = await handleKhunThongImageEvent({
@@ -200,6 +232,7 @@ async function handleLineEvent(
         groupId,
         userId,
         messages: imageReplyMsgs,
+        allowQuotaSafePushFallback: true,
       });
     }
     return;
@@ -207,24 +240,14 @@ async function handleLineEvent(
 
   // 4. Text Message Event
   if (event.type === "message" && event.message?.type === "text") {
-    if (groupId) {
-      const now = Date.now();
-      const lastTime = lastGroupReplyTime.get(groupId) || 0;
-      if (now - lastTime < 900) {
-        return;
-      }
-    }
-
     const isGroup = !!groupId;
     const rawText = (event.message.text || "").trim();
     const lowerRaw = rawText.toLowerCase();
 
-    // a) LINE @Mention specifically targeting the bot
     const isMentioned = Boolean(
       event.message?.mention?.mentionees?.some((m: any) => m.isSelf === true)
     );
 
-    // b) Calling bot strictly by name (น้อง CC / ขุนทอง CC)
     const botTriggerRegex =
       /(?:^|[\s@])(น้อง[\s_]?cc|น้อง[\s_]?ซี[\s_]?ซี|น้องซีซี|น้อง\s*cc|น้อง[\s_]?บอท|น้อง[\s_]?bot|บอท[\s_]?cc|bot[\s_]?cc|@น้อง[\s_]?cc|@cc)/i;
     const isNameCalled =
@@ -240,7 +263,6 @@ async function handleLineEvent(
       lowerRaw.startsWith("@cc") ||
       lowerRaw.includes("@น้อง cc");
 
-    // c) Registration commands
     const isRegistration =
       lowerRaw.includes("ลงทะเบียน noty") ||
       lowerRaw.includes("ลงทะเบียน cc") ||
@@ -249,14 +271,12 @@ async function handleLineEvent(
       lowerRaw === "id" ||
       lowerRaw === "เช็ค id";
 
-    // d) LINE Quote Reply: Strictly match persisted bot message IDs ONLY!
     const quotedMessageId = event.message?.quotedMessageId;
     let isReplyingToBotMessage = false;
     if (quotedMessageId) {
       isReplyingToBotMessage = await isBotMessageId(quotedMessageId);
     }
 
-    // e) Strict system command continuation within 2 minutes (never triggers on casual chat!)
     let isConversationContinuation = false;
     if (groupId && !quotedMessageId && !isNameCalled && !isMentioned) {
       const lastActivity = await getLastBotActivity(groupId);
@@ -279,7 +299,7 @@ async function handleLineEvent(
       isConversationContinuation;
 
     if (isGroup && !isExplicitlyInvoked) {
-      return; // 100% Silent — bot was not called!
+      return;
     }
 
     const queryText = rawText
@@ -288,31 +308,18 @@ async function handleLineEvent(
       .trim();
     const text = (queryText || rawText).toLowerCase();
 
-    // Stop / Mute commands
+    // Strict Imperative Mute Match ONLY (Never match questions like "ทำไมเงียบ"!)
     const isMuteCommand =
-      text.includes("หยุด") ||
-      text.includes("เงียบ") ||
-      text.includes("พอแล้ว") ||
-      text.includes("พักก่อน") ||
-      text.includes("อย่าพึ่ง") ||
-      text.includes("อย่าเพิ่ง") ||
-      text.includes("ไม่ต้องตอบ") ||
-      text.includes("ห้ามตอบ") ||
-      text.includes("อย่าตอบ") ||
-      text.includes("ห้ามตอบคำถามเอง") ||
-      text.includes("ไม่ต้องพูด") ||
-      text.includes("อย่าพึ่งตอบ") ||
-      text.includes("อย่าเพิ่งตอบ") ||
-      text.includes("stop") ||
-      text.includes("quiet") ||
-      text.includes("shut up");
+      /^(หยุด|หยุดพูด|เงียบ|เงียบก่อน|พอแล้ว|พักก่อน|ไม่ต้องตอบ|ห้ามตอบ|อย่าตอบ|ห้ามตอบคำถามเอง|ไม่ต้องพูด|อย่าพึ่งตอบ|อย่าเพิ่งตอบ|stop|quiet|shut\s*up)[!.\sค่ะครับนะจ๊ะ]*$/i.test(
+        text
+      );
 
     if (isMuteCommand) {
       console.log("[LINE BOT MUTED/STOPPED BY USER]");
       return;
     }
 
-    // ROUTE TO KHUNTHONG BILL-SPLITTING ENGINE WHEN MATCHED!
+    // Route KhunThong Bill Commands (including Owner replying "พี่เยียร์ พี่นิน จ่ายแล้ว"!)
     if (queryText && isKhunThongTextCommand(queryText)) {
       const rawAskerName = await getUserDisplayName(lineToken, groupId, userId);
       const khunThongMsgs = await handleKhunThongTextCommand({
@@ -412,7 +419,7 @@ async function handleLineEvent(
       text.includes("ส่งงานที่ไหน") ||
       text.includes("ขอฟอร์ม")
     ) {
-      const origin = process.env.NEXT_PUBLIC_APP_URL || "https://cc-system-2027.vercel.app";
+      const origin = process.env.NEXT_PUBLIC_APP_URL || "https://ccteam.vercel.app";
       replyText = `📝 [แบบฟอร์มส่งบรีฟงานทีม CC] ✨\n🔗 ยื่นงานใหม่: ${origin}/request\n🔍 เช็กสถานะงาน: ${origin}/track`;
     } else if (
       text === "ช่วยอะไร" ||
@@ -432,8 +439,8 @@ async function handleLineEvent(
         `• "ขอบรีฟ" เพื่อรับลิงก์ส่งงาน\n\n` +
         `🪙 **น้อง CC ขุนทอง (หารบิล & ตรวจสลิปจริงฟรี):**\n` +
         `• "น้อง CC เปิดบิล กาแฟ เยียร์ 50 นิน 50 โอ๊ต 45"\n` +
-        `• "น้อง CC เปิดบิล ขนม คนละ 35 นิน จอย วา"\n` +
-        `• ส่งรูปสลิปโอนเงินลงกลุ่ม -> ตรวจสลิปตัดยอดอัตโนมัติ!\n` +
+        `• กดปุ่ม "จ่ายเงิน / อัปโหลดสลิป" บนการ์ด หรือส่งรูปสลิปลงกลุ่ม\n` +
+        `• เจ้าของบิลพิมพ์/Reply: "พี่เยียร์ พี่นิน จ่ายแล้ว"\n` +
         `• "น้อง CC ตามเงิน" หรือ "น้อง CC เช็กบิล" 📌`;
     } else {
       const groupName =
@@ -490,7 +497,6 @@ async function handleLineEvent(
         groupId,
         userId,
         messages: chunks.slice(0, 5).map((c) => ({ type: "text", text: c })),
-        allowPushFallback: !isGroup,
       });
     }
   }
@@ -503,11 +509,14 @@ export async function POST(req: NextRequest) {
     const lineToken = process.env.LINE_CHANNEL_ACCESS_TOKEN || "";
     const { notyGroupId, execGroupId } = await getLineGroupIds();
 
-    for (const event of events) {
-      await handleLineEvent(event, lineToken, notyGroupId, execGroupId).catch((err) => {
-        console.error("[EVENT PROCESSING ERROR]", err);
-      });
-    }
+    // Process events concurrently so 2 simultaneous slips never starve each other's replyToken!
+    await Promise.all(
+      events.map((event: any) =>
+        handleLineEvent(event, lineToken, notyGroupId, execGroupId).catch((err) => {
+          console.error("[EVENT PROCESSING ERROR]", err);
+        })
+      )
+    );
 
     return NextResponse.json({ success: true });
   } catch (error: any) {

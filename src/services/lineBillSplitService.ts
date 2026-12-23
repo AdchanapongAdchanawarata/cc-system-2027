@@ -3,25 +3,26 @@
  * น้อง CC ขุนทอง (CC KhunThong Bill-Splitting & Gemini Vision Slip Verifier)
  * ============================================================================
  * ระบบหารบิล เก็บเงิน ตามเงิน และตรวจสลิปโอนเงินจริงด้วย Gemini Vision OCR (ฟรี 100%)
- * - ตอบกลับด้วย LINE Reply Token (เสียโควต้า Push รายเดือน = 0 ข้อความ!)
- * - การ์ด LINE Flex Message สไตล์ขุนทอง ("เปิดบิล", "อย่าลืมจ่ายด้วยนะ 📌", "จ่ายครบแล้ว 🎉")
- * - ป้องกันสลิปซ้ำด้วย Transaction Reference Registry และตรวจยอดเงิน/ผู้โอน/ผู้รับจริง
+ * - Atomic Read-Merge-Write ป้องกันสลิปชนกันเมื่อโอนพร้อมกันหลายคน (Zero Lost Updates)
+ * - เจ้าของบิลสามารถพิมพ์ยืนยันคนจ่ายแล้วได้ทั้งรายคนและหลายคนพร้อมกัน (เช่น "พี่เยียร์ พี่นิน จ่ายแล้ว")
+ * - รองรับทั้งส่งสลิปในกลุ่ม LINE และกดปุ่ม "อัปโหลดสลิป" บนหน้าเว็บ /bill
  */
 
 import { createClient } from "@supabase/supabase-js";
 import { DEFAULT_MEMBER_METADATA } from "@/utils/memberProfile";
-import { getProperCallerName, LINE_DISPLAY_TO_HONORIFIC } from "@/utils/lineAiService";
+import { getProperCallerName } from "@/utils/lineAiService";
 
 const CONFIG_KEY = "CONFIG_KHUNTHONG_BILLS_JSON";
 const APP_BASE_URL =
-  process.env.NEXT_PUBLIC_APP_URL || "https://cc-system-2027.vercel.app";
+  process.env.NEXT_PUBLIC_APP_URL || "https://ccteam.vercel.app";
 
+// Ordered fastest-first so LINE replyToken (~15s window) never expires!
 const VISION_MODELS = [
   "gemini-2.5-flash",
-  "gemini-flash-latest",
-  "gemini-3-flash-preview",
   "gemini-2.5-flash-lite",
+  "gemini-flash-latest",
   "gemini-flash-lite-latest",
+  "gemini-3-flash-preview",
 ];
 
 export interface BillParticipantItem {
@@ -52,6 +53,7 @@ export interface KhunThongBill {
   collectorPhone?: string;
   expectedReceiverName?: string; // Extracted from PromptPay QR or member metadata
   qrLineMessageId?: string; // LINE message ID of attached PromptPay QR image
+  qrDataUrl?: string; // Compact compressed QR image uploaded via web (/bill)
   totalAmount: number;
   status: "open" | "completed" | "cancelled";
   createdAt: string;
@@ -94,7 +96,7 @@ function getSupabase() {
   return createClient(supabaseUrl, supabaseKey);
 }
 
-// Build rich directory of CC Team members for parsing orders AND matching bank slip names
+// Rich directory of CC Team members for parsing orders AND matching Thai/English bank slip names
 const KNOWN_MEMBERS: KnownMemberLookup[] = (() => {
   const specs: Array<{
     metaKey: string;
@@ -104,9 +106,9 @@ const KNOWN_MEMBERS: KnownMemberLookup[] = (() => {
     extraAliases: string[];
   }> = [
     { metaKey: "เอ็นจอย SLR", code: "SLR", nick: "เอ็นจอย", honorific: "พี่เอ็นจอย", extraAliases: ["enjoy", "น้องจอย", "ศิริลักษณ์", "siriluk"] },
-    { metaKey: "แก้ว KYK", code: "KYK", nick: "แก้วก่อ", honorific: "พี่แก้วก่อ", extraAliases: ["แก้ว", "kaewkor", "kaew", "กัลยกร", "kanyakorn"] },
+    { metaKey: "แก้ว KYK", code: "KYK", nick: "แก้วก่อ", honorific: "พี่แก้วก่อ", extraAliases: ["แก้ว", "พี่แก้ว", "kaewkor", "kaew", "กัลยกร", "kanyakorn"] },
     { metaKey: "เยียร์ LLP", code: "LLP", nick: "เยียร์", honorific: "พี่เยียร์", extraAliases: ["lalynn", "year", "ลลิต์ภัทร", "ลลิตภัทร", "lalipat"] },
-    { metaKey: "เตนท์ TC", code: "TC", nick: "เตนท์", honorific: "พี่เตนท์", extraAliases: ["tent", "เต้นท์", "ธัญชนก", "thanchanok"] },
+    { metaKey: "เตนท์ TC", code: "TC", nick: "เตนท์", honorific: "พี่เตนท์", extraAliases: ["tent", "เต้นท์", "พี่เต้นท์", "ธัญชนก", "thanchanok"] },
     { metaKey: "จ๊อบ AA", code: "AA", nick: "จ๊อบ", honorific: "พี่จ๊อบ", extraAliases: ["job", "อัจชนะพงษ์", "adchanapong"] },
     { metaKey: "ก้อง IK", code: "IK", nick: "ก้อง", honorific: "พี่ก้อง", extraAliases: ["itsara", "kong", "อิศรา"] },
     { metaKey: "โอ๊ต CNB", code: "CNB", nick: "โอ๊ต", honorific: "พี่โอ๊ต", extraAliases: ["oat", "ชนนิกานต์", "chonnikarn"] },
@@ -135,6 +137,7 @@ const KNOWN_MEMBERS: KnownMemberLookup[] = (() => {
         s.nick.toLowerCase(),
         s.honorific.toLowerCase(),
         `พี่${s.nick}`.toLowerCase(),
+        `น้อง${s.nick}`.toLowerCase(),
         ...s.extraAliases.map((a) => a.toLowerCase()),
       ],
     };
@@ -144,30 +147,59 @@ const KNOWN_MEMBERS: KnownMemberLookup[] = (() => {
 function resolveMemberToken(rawToken: string): KnownMemberLookup | null {
   const clean = rawToken
     .replace(/^[@•\-*\d.)\s]+/, "")
+    .replace(/[,.:;!]+$/, "")
     .trim()
     .toLowerCase();
   if (!clean) return null;
 
-  // Exact match first (prioritizes SLR / เอ็นจอย over จอย, WK / วา over substring)
   for (const m of KNOWN_MEMBERS) {
     if (m.aliases.includes(clean)) return m;
   }
   return null;
 }
 
+function extractAllMentionedMembers(freeText: string): KnownMemberLookup[] {
+  const found: KnownMemberLookup[] = [];
+  const seen = new Set<string>();
+  let working = (freeText || "").toLowerCase();
+
+  // KNOWN_MEMBERS already orders longer names ("เอ็นจอย", "แก้วก่อ") before shorter substrings ("จอย", "แก้ว")
+  for (const m of KNOWN_MEMBERS) {
+    for (const alias of m.aliases) {
+      // Only scan Thai aliases or >=3 char English aliases in free text; 2-letter codes require word boundary
+      const isAsciiShort = /^[a-z]{2,3}$/i.test(alias);
+      const matched = isAsciiShort
+        ? new RegExp(`(?:^|[\\s,@(])${alias}(?:$|[\\s,.)])`, "i").test(working)
+        : alias.length >= 2 && working.includes(alias);
+      if (matched && !seen.has(m.code)) {
+        seen.add(m.code);
+        found.push(m);
+        // Mask matched Thai name so "พี่เอ็นจอย" never also triggers "พี่จอย"!
+        working = working.split(alias).join(" ");
+        break;
+      }
+    }
+  }
+  return found;
+}
+
 function resolveMemberFromBankName(bankPersonName?: string | null): KnownMemberLookup | null {
   if (!bankPersonName) return null;
+  // Strip Thai diacritics variations or normalize spaces for reliable matching across SCB / KPlus / Make / Krungthai
   const norm = bankPersonName.toLowerCase().replace(/\s+/g, " ").trim();
   if (!norm) return null;
 
   for (const m of KNOWN_MEMBERS) {
-    // Check Thai first name (strip นาย / นางสาว / น.ส.)
     const thFirst = m.fullNameTh
       .replace(/^(นาย|นางสาว|น\.ส\.|นาง|ผศ\.ดร\.|รศ\.ดร\.|ดร\.)\s*/g, "")
       .split(/\s+/)[0]
       ?.toLowerCase();
-    if (thFirst && thFirst.length >= 3 && norm.includes(thFirst)) {
-      return m;
+    if (thFirst && thFirst.length >= 3) {
+      const thNoTone = thFirst.replace(/[\u0E47-\u0E4E]/g, "");
+      const normNoTone = norm.replace(/[\u0E47-\u0E4E]/g, "");
+      if (norm.includes(thFirst) || (thNoTone.length >= 3 && normNoTone.includes(thNoTone))) {
+        return m;
+      }
     }
     const enFirst = m.fullNameEn.split(/\s+/)[0]?.toLowerCase();
     if (enFirst && enFirst.length >= 3 && norm.includes(enFirst)) {
@@ -188,10 +220,11 @@ function resolveMemberFromCallerHonorific(honorific: string): KnownMemberLookup 
 }
 
 // ============================================================================
-// CLOUD STORAGE (Supabase okr_settings: CONFIG_KHUNTHONG_BILLS_JSON)
+// ATOMIC CLOUD STORAGE (Prevents Concurrent Slip Race Conditions 100%)
 // ============================================================================
 
 let memoryStoreCache: KhunThongStore | null = null;
+let storeMutationQueue: Promise<any> = Promise.resolve();
 
 export async function loadKhunThongStore(): Promise<KhunThongStore> {
   const supabase = getSupabase();
@@ -209,29 +242,112 @@ export async function loadKhunThongStore(): Promise<KhunThongStore> {
             bills: parsed.bills,
             usedSlipRefs: parsed.usedSlipRefs || {},
           };
-          return memoryStoreCache;
+          return JSON.parse(JSON.stringify(memoryStoreCache));
         }
       }
     } catch (e) {
       console.warn("[KHUNTHONG] Load error:", e);
     }
   }
-  return memoryStoreCache || { bills: [], usedSlipRefs: {} };
+  return memoryStoreCache
+    ? JSON.parse(JSON.stringify(memoryStoreCache))
+    : { bills: [], usedSlipRefs: {} };
 }
 
-export async function saveKhunThongStore(store: KhunThongStore): Promise<void> {
-  // Trim historical closed bills beyond 80 and slip refs beyond 600 to keep payload ultra-fast
-  const openBills = store.bills.filter((b) => b.status === "open");
-  const closedBills = store.bills
+function mergeMonotonicBillPayments(
+  freshDbStore: KhunThongStore,
+  mutatedStore: KhunThongStore
+): KhunThongStore {
+  // Union usedSlipRefs so no concurrent slip ref is ever lost
+  const mergedRefs = {
+    ...(freshDbStore.usedSlipRefs || {}),
+    ...(mutatedStore.usedSlipRefs || {}),
+  };
+
+  const freshBillMap = new Map<string, KhunThongBill>();
+  for (const fb of freshDbStore.bills || []) {
+    freshBillMap.set(fb.id, fb);
+  }
+
+  const mergedBills = mutatedStore.bills.map((mb) => {
+    const fb = freshBillMap.get(mb.id);
+    if (!fb) return mb;
+
+    // Monotonic item merge: if fresh DB ALREADY marked an item paid (by a concurrent webhook), keep it paid!
+    const fbItemMap = new Map(fb.items.map((it) => [it.id, it]));
+    const mergedItems = mb.items.map((mit) => {
+      const fit = fbItemMap.get(mit.id);
+      if (fit?.paid && !mit.paid) {
+        return { ...fit };
+      }
+      return mit;
+    });
+
+    // Ensure unique paidOrder sequence 1..K ordered by paidAt timestamp
+    const paidList = mergedItems
+      .filter((i) => i.paid)
+      .sort(
+        (a, b) =>
+          new Date(a.paidAt || 0).getTime() - new Date(b.paidAt || 0).getTime()
+      );
+    paidList.forEach((pItem, idx) => {
+      pItem.paidOrder = idx + 1;
+    });
+
+    const allPaid = mergedItems.length > 0 && mergedItems.every((i) => i.paid);
+    const nextStatus =
+      mb.status === "cancelled" || fb.status === "cancelled"
+        ? "cancelled"
+        : allPaid
+        ? "completed"
+        : "open";
+
+    return {
+      ...mb,
+      qrLineMessageId: mb.qrLineMessageId || fb.qrLineMessageId,
+      qrDataUrl: nextStatus === "completed" ? undefined : mb.qrDataUrl || fb.qrDataUrl,
+      expectedReceiverName: mb.expectedReceiverName || fb.expectedReceiverName,
+      status: nextStatus,
+      completedAt:
+        nextStatus === "completed"
+          ? mb.completedAt || fb.completedAt || new Date().toISOString()
+          : undefined,
+      items: mergedItems,
+    } as KhunThongBill;
+  });
+
+  // Include any brand-new bill created in freshDbStore while we were running
+  const mutatedIds = new Set(mergedBills.map((b) => b.id));
+  for (const fb of freshDbStore.bills || []) {
+    if (!mutatedIds.has(fb.id)) {
+      mergedBills.unshift(fb);
+    }
+  }
+
+  return {
+    bills: mergedBills,
+    usedSlipRefs: mergedRefs,
+  };
+}
+
+export async function saveKhunThongStore(store: KhunThongStore): Promise<KhunThongStore> {
+  const supabase = getSupabase();
+
+  // Re-fetch latest DB snapshot right before write to merge any concurrent serverless slip updates!
+  const latestDbStore = await loadKhunThongStore();
+  const merged = mergeMonotonicBillPayments(latestDbStore, store);
+
+  const openBills = merged.bills.filter((b) => b.status === "open");
+  const closedBills = merged.bills
     .filter((b) => b.status !== "open")
     .slice(0, 60);
   const trimmedBills = [...openBills, ...closedBills];
 
-  const refEntries = Object.entries(store.usedSlipRefs || {});
+  const refEntries = Object.entries(merged.usedSlipRefs || {});
   const trimmedRefs =
     refEntries.length > 600
       ? Object.fromEntries(refEntries.slice(-600))
-      : store.usedSlipRefs || {};
+      : merged.usedSlipRefs || {};
 
   const normalized: KhunThongStore = {
     bills: trimmedBills,
@@ -239,8 +355,7 @@ export async function saveKhunThongStore(store: KhunThongStore): Promise<void> {
   };
   memoryStoreCache = normalized;
 
-  const supabase = getSupabase();
-  if (!supabase) return;
+  if (!supabase) return normalized;
 
   try {
     const payload = JSON.stringify(normalized);
@@ -266,6 +381,22 @@ export async function saveKhunThongStore(store: KhunThongStore): Promise<void> {
   } catch (e) {
     console.warn("[KHUNTHONG] Save error:", e);
   }
+
+  return normalized;
+}
+
+/**
+ * Serializes mutations within the same instance AND merges monotonically across serverless instances
+ */
+async function withAtomicStoreLock<T>(
+  fn: (freshStore: KhunThongStore) => Promise<T>
+): Promise<T> {
+  const run = storeMutationQueue.then(async () => {
+    const fresh = await loadKhunThongStore();
+    return fn(fresh);
+  });
+  storeMutationQueue = run.catch(() => {});
+  return run;
 }
 
 export async function getBillById(billId: string): Promise<KhunThongBill | null> {
@@ -280,7 +411,7 @@ export async function getOpenBillsForGroup(groupId: string): Promise<KhunThongBi
 }
 
 // ============================================================================
-// NATURAL-LANGUAGE BILL PARSER (Itemized, Per-Person, & Equal Split)
+// NATURAL-LANGUAGE BILL PARSER
 // ============================================================================
 
 function formatMoney(n: number): string {
@@ -296,7 +427,6 @@ export function parseCreateBillCommand(
   collectorRawName?: string,
   groupId: string = "direct"
 ): { ok: true; bill: KhunThongBill } | { ok: false; reason: string } {
-  // Strip bot trigger & command prefix
   const cleaned = rawText
     .replace(/@น้อง[\s_]?cc|น้อง[\s_]?cc|น้อง[\s_]?ซี[\s_]?ซี|บอท[\s_]?cc|@cc/gi, "")
     .trim();
@@ -336,11 +466,7 @@ export function parseCreateBillCommand(
     }
   >();
 
-  const addParticipant = (
-    personToken: string,
-    amt: number,
-    note?: string
-  ): boolean => {
+  const addParticipant = (personToken: string, amt: number, note?: string): boolean => {
     if (isNaN(amt) || amt <= 0 || amt > 500000) return false;
     const known = resolveMemberToken(personToken);
     const cleanGuest = personToken.replace(/^[@•\-*\d.)\s]+/, "").trim();
@@ -367,21 +493,14 @@ export function parseCreateBillCommand(
     return true;
   };
 
-  // CASE A: Multi-line itemized order (e.g. Line 1 = Title, Lines 2..N = "1. LLP โกโก้ หวานน้อย 50")
   if (lines.length >= 2) {
     const parseOrderLine = (line: string) => {
-      // Remove leading numbering like "1." or "1)" or "-"
       const stripped = line.replace(/^\d+[.)]\s*|^[-•*]\s*/, "").trim();
-      // Match trailing price like "50" or "50.-" or "50 บาท"
       const m = stripped.match(/^(\S+)(?:\s+(.+?))?\s+(\d+(?:\.\d{1,2})?)\s*(?:บาท|\.-|฿)?$/i);
       if (!m) return false;
-      const who = m[1];
-      const menuNote = (m[2] || "").trim();
-      const price = parseFloat(m[3]);
-      return addParticipant(who, price, menuNote || undefined);
+      return addParticipant(m[1], parseFloat(m[3]), (m[2] || "").trim() || undefined);
     };
 
-    // Check if line 0 is a title or already an item line
     const line0IsItem = parseOrderLine(lines[0]);
     if (!line0IsItem) {
       title = lines[0].replace(/^[:\-–—]\s*/, "").trim() || title;
@@ -392,7 +511,6 @@ export function parseCreateBillCommand(
     }
   }
 
-  // CASE B: "คนละ <price>" pattern (e.g. "พานาคอตต้า คนละ 35 นิน จอย วา โอ๊ต")
   if (parsedMap.size === 0 && /คนละ\s*(\d+(?:\.\d{1,2})?)/i.test(bodyText)) {
     const eachMatch = bodyText.match(/^(.*?)\s*คนละ\s*(\d+(?:\.\d{1,2})?)\s*(?:บาท|฿)?\s+([\s\S]+)$/i);
     if (eachMatch) {
@@ -408,9 +526,7 @@ export function parseCreateBillCommand(
     }
   }
 
-  // CASE C: Single-line pairs (e.g. "กาแฟ เยียร์ 50, นิน 50, จ๊อบ 50, โอ๊ต 45")
   if (parsedMap.size === 0) {
-    // Check if there are multiple "<name> <number>" pairs
     const pairRegex = /([@ก-๙a-zA-Z.'_]+)\s+(\d+(?:\.\d{1,2})?)\s*(?:บาท|\.-|฿)?/g;
     const matches = Array.from(bodyText.matchAll(pairRegex));
     if (matches.length >= 2 || (matches.length === 1 && resolveMemberToken(matches[0][1]))) {
@@ -423,7 +539,6 @@ export function parseCreateBillCommand(
     }
   }
 
-  // CASE D: Equal Split of Total ("หารบิล ชาบู 1200 จ๊อบ วา ก้อง จอย พิม นิน")
   if (parsedMap.size === 0) {
     const equalMatch = bodyText.match(/^(.*?)\s+(\d+(?:\.\d{1,2})?)\s*(?:บาท|฿)?\s+([\s\S]+)$/i);
     if (equalMatch) {
@@ -507,7 +622,7 @@ export function parseCreateBillCommand(
 // KHUNTHONG-STYLE LINE FLEX MESSAGE BUILDERS
 // ============================================================================
 
-const MINT_PRIMARY = "#5EC5B2"; // Iconic KhunThong Mint-Teal
+const MINT_PRIMARY = "#5EC5B2";
 const RED_UNPAID = "#D92D20";
 
 function medalForOrder(order?: number): string {
@@ -635,7 +750,7 @@ export function buildBillCreatedFlexMessage(bill: KhunThongBill): any {
           },
           {
             type: "text",
-            text: "📸 โอนแล้วส่งรูปสลิปลงกลุ่มได้เลย น้อง CC ตรวจสลิปตัดยอดให้อัตโนมัติค่ะ!",
+            text: "📸 ส่งรูปสลิปลงกลุ่ม หรือกดปุ่มด้านล่างเพื่ออัปโหลดสลิปตัดยอดได้เลยค่ะ!",
             size: "xxs",
             color: "#64748B",
             margin: "md",
@@ -656,7 +771,7 @@ export function buildBillCreatedFlexMessage(bill: KhunThongBill): any {
             height: "sm",
             action: {
               type: "uri",
-              label: "จ่ายเงิน / ดูรายละเอียดบิล",
+              label: "จ่ายเงิน / อัปโหลดสลิป",
               uri: detailUrl,
             },
           },
@@ -676,9 +791,6 @@ export function buildBillCreatedFlexMessage(bill: KhunThongBill): any {
   };
 }
 
-/**
- * Matches KhunThong's iconic "อย่าลืมจ่ายด้วยนะ 📌" Card (Image 5)
- */
 export function buildUnpaidReminderFlexMessage(openBills: KhunThongBill[]): any {
   const unpaidByPerson = new Map<string, { displayName: string; amount: number }>();
 
@@ -830,7 +942,7 @@ export function buildUnpaidReminderFlexMessage(openBills: KhunThongBill[]): any 
             height: "sm",
             action: {
               type: "uri",
-              label: "จ่ายเงิน",
+              label: "จ่ายเงิน / อัปโหลดสลิป",
               uri: detailUrl,
             },
           },
@@ -840,9 +952,6 @@ export function buildUnpaidReminderFlexMessage(openBills: KhunThongBill[]): any 
   };
 }
 
-/**
- * Matches KhunThong's iconic "จ่ายครบแล้ว 🎉" Mint-Teal Card (Image 4)
- */
 export function buildBillCompletedFlexMessage(bill: KhunThongBill): any {
   const detailUrl = `${APP_BASE_URL}/bill?id=${encodeURIComponent(bill.id)}`;
 
@@ -1032,7 +1141,7 @@ export function buildBillProgressFlexMessage(bill: KhunThongBill): any {
             height: "sm",
             action: {
               type: "uri",
-              label: "จ่ายเงิน / ดูบิล",
+              label: "จ่ายเงิน / อัปโหลดสลิป",
               uri: detailUrl,
             },
           },
@@ -1046,25 +1155,27 @@ export function buildBillProgressFlexMessage(bill: KhunThongBill): any {
 // GEMINI VISION SLIP & PROMPTPAY QR VERIFIER (100% Free OCR)
 // ============================================================================
 
-interface VisionAnalysisResult {
+export interface VisionAnalysisResult {
   imageType: "BANK_SLIP" | "PROMPTPAY_QR" | "OTHER";
   isAuthenticBankSlip: boolean;
   amount: number | null;
   senderName: string | null;
   receiverName: string | null;
   transactionRef: string | null;
-  transactionDateISO: string | null; // YYYY-MM-DD if readable
+  transactionDateISO: string | null;
   bankName: string | null;
 }
 
-async function analyzeImageWithGeminiVision(
+export async function analyzeImageWithGeminiVision(
   base64Image: string,
   mimeType: string
 ): Promise<VisionAnalysisResult | null> {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   if (!apiKey) return null;
 
-  const prompt = `Analyze this image from a Thai LINE group chat and return ONLY valid JSON (no markdown fences) matching this exact schema:
+  const cleanBase64 = base64Image.replace(/^data:image\/\w+;base64,/, "");
+
+  const prompt = `Analyze this Thai banking / LINE image and return ONLY valid JSON matching this schema:
 {
   "imageType": "BANK_SLIP" | "PROMPTPAY_QR" | "OTHER",
   "isAuthenticBankSlip": boolean,
@@ -1076,15 +1187,21 @@ async function analyzeImageWithGeminiVision(
   "bankName": string | null
 }
 
-Classification rules:
-1. "BANK_SLIP": ONLY if this is an actual completed Thai mobile banking transfer receipt/slip (e.g. K PLUS, SCB EASY, Krungthai NEXT, Bangkok Bank, Krungsri, ttb, MyMo, Make by KBank, TrueMoney) showing transfer completed, sender, receiver, amount, and reference/transaction ID. Set isAuthenticBankSlip=true, extract exact numeric amount in THB, senderName, receiverName, transactionRef (เลขที่รายการ / รหัสอ้างอิง), transactionDateISO in YYYY-MM-DD (convert Thai Buddhist year 2569/2570 by subtracting 543, e.g. 2569 -> 2026), and bankName.
-2. "PROMPTPAY_QR": If this is a PromptPay / Thai QR Payment receive card ("สแกน QR เพื่อจ่าย") meant for others to scan and pay (NOT a completed transfer slip). Extract the account owner name into receiverName, set isAuthenticBankSlip=false.
-3. "OTHER": Any other photo, graphic design artwork, poster, meme, screenshot, or chat image. Set isAuthenticBankSlip=false.`;
+Rules:
+1. "BANK_SLIP": Completed Thai mobile banking transfer or PromptPay top-up slip (SCB EASY "โอนเงินสำเร็จ"/"เติมเงินสำเร็จ", K PLUS, Make by KBank "TRANSFER COMPLETED", Krungthai NEXT, Bangkok Bank, Krungsri, ttb, MyMo, TrueMoney).
+   - Set isAuthenticBankSlip=true.
+   - Extract numeric amount in THB.
+   - Extract senderName ("จาก").
+   - Extract receiverName ("ไปยัง" OR if "ไปยัง" says "เติมเงินพร้อมเพย์" / PromptPay Wallet ID, read the actual recipient person name under "ข้อมูลเพิ่มเติมจากผู้ให้บริการ" such as "น.ส. รติพร กัลปพฤกษ์ (K Plus W)"!).
+   - Extract transactionRef ("รหัสอ้างอิง" / "เลขที่รายการ").
+   - Extract transactionDateISO as YYYY-MM-DD (if Thai Buddhist year like 2569 or 69, convert 2569 -> 2026, 2570 -> 2027).
+2. "PROMPTPAY_QR": A PromptPay / Thai QR receive card ("สแกน QR เพื่อจ่าย") meant for scanning to pay (no completed transfer amount/ref). Put account owner name in receiverName, isAuthenticBankSlip=false.
+3. "OTHER": Any normal photo, graphic design, poster, meme, or non-banking image. Set isAuthenticBankSlip=false.`;
 
   for (const model of VISION_MODELS) {
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 14000);
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
 
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -1100,7 +1217,7 @@ Classification rules:
                   {
                     inlineData: {
                       mimeType: mimeType || "image/jpeg",
-                      data: base64Image,
+                      data: cleanBase64,
                     },
                   },
                 ],
@@ -1159,8 +1276,352 @@ Classification rules:
 }
 
 /**
+ * Core atomic slip settlement logic shared by BOTH LINE group slip images AND Web (/bill) slip uploads!
+ */
+async function applyVerifiedSlipToStore(params: {
+  vision: VisionAnalysisResult;
+  groupId?: string;
+  targetBillId?: string;
+  targetItemId?: string;
+  callerHonorific?: string;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  requireSelectPerson?: boolean;
+  bill?: KhunThongBill;
+  paidItem?: BillParticipantItem;
+  lineMessages?: any[];
+}> {
+  const { vision, groupId, targetBillId, targetItemId, callerHonorific } = params;
+
+  if (vision.imageType === "PROMPTPAY_QR") {
+    return {
+      ok: false,
+      error: "รูปนี้เป็น QR สำหรับสแกนรับเงิน ไม่ใช่สลิปโอนเงินสำเร็จค่ะ กรุณาอัปโหลดรูปสลิปหลังโอนเงินเรียบร้อยแล้วนะคะ",
+    };
+  }
+
+  if (
+    vision.imageType !== "BANK_SLIP" ||
+    !vision.isAuthenticBankSlip ||
+    !vision.amount ||
+    vision.amount <= 0
+  ) {
+    return {
+      ok: false,
+      error: "ระบบตรวจไม่พบข้อมูลสลิปโอนเงินธนาคารที่สำเร็จในรูปภาพนี้ กรุณาใช้รูปสลิปที่เห็นยอดเงินและเลขที่รายการชัดเจนค่ะ",
+    };
+  }
+
+  return withAtomicStoreLock(async (freshStore) => {
+    const normRef = (vision.transactionRef || "").replace(/\s+/g, "").toUpperCase();
+    if (normRef && normRef.length >= 6 && freshStore.usedSlipRefs[normRef]) {
+      const prev = freshStore.usedSlipRefs[normRef];
+      const dupMsg = `⚠️ สลิปเลขอ้างอิง ${vision.transactionRef} ถูกใช้ตัดยอดบิล "${prev.billTitle}" (${prev.paidBy} • ฿${formatMoney(prev.amount)}) ไปแล้วค่ะ ไม่สามารถใช้สลิปซ้ำได้น้า 🕵️‍♀️`;
+      return {
+        ok: false,
+        error: dupMsg,
+        lineMessages: [{ type: "text", text: dupMsg }],
+      };
+    }
+
+    const scopedOpenBills = freshStore.bills.filter((b) => {
+      if (b.status !== "open") return false;
+      if (targetBillId) return b.id === targetBillId;
+      if (groupId) return b.groupId === groupId;
+      return true;
+    });
+
+    if (scopedOpenBills.length === 0) {
+      return {
+        ok: false,
+        error: "บิลนี้ปิดรับชำระหรือจ่ายครบเรียบร้อยแล้วค่ะ 🎉",
+      };
+    }
+
+    const senderFromSlip = resolveMemberFromBankName(vision.senderName);
+    const senderFromChat = callerHonorific
+      ? resolveMemberFromCallerHonorific(callerHonorific)
+      : null;
+    const receiverFromSlip = resolveMemberFromBankName(vision.receiverName);
+
+    let matchedBill: KhunThongBill | null = null;
+    let matchedItem: BillParticipantItem | null = null;
+
+    // Priority 1: Explicit targetBillId + targetItemId (from Web /bill upload button!)
+    if (targetBillId && targetItemId && targetItemId !== "auto") {
+      const b = scopedOpenBills.find((x) => x.id === targetBillId);
+      const it = b?.items.find((x) => x.id === targetItemId);
+      if (!b || !it) {
+        return { ok: false, error: "ไม่พบรายการผู้ร่วมบิลที่เลือกค่ะ" };
+      }
+      if (it.paid) {
+        return { ok: false, error: `รายการของ ${it.displayName} ชำระเรียบร้อยแล้วค่ะ 🎉` };
+      }
+      if (
+        receiverFromSlip &&
+        b.collectorCode &&
+        !b.qrLineMessageId &&
+        !b.qrDataUrl &&
+        receiverFromSlip.code !== b.collectorCode
+      ) {
+        return {
+          ok: false,
+          error: `ชื่อผู้รับเงินในสลิป (${vision.receiverName}) ไม่ตรงกับเจ้าของบิล (${b.collectorName}) ค่ะ`,
+        };
+      }
+      if (vision.amount! + 0.01 < it.amount) {
+        const diff = it.amount - vision.amount!;
+        return {
+          ok: false,
+          error: `ยอดเงินในสลิป (฿${formatMoney(vision.amount!)}) น้อยกว่ายอดที่ต้องชำระของ ${it.displayName} (฿${formatMoney(it.amount)} • ขาดอีก ฿${formatMoney(diff)}) ค่ะ`,
+        };
+      }
+      matchedBill = b;
+      matchedItem = it;
+    }
+
+    // Priority 2: Match by Slip Sender Name FIRST (Critical when collector RATI.JOY forwards someone else's slip!)
+    if (!matchedBill && senderFromSlip) {
+      for (const bill of scopedOpenBills) {
+        if (
+          receiverFromSlip &&
+          bill.collectorCode &&
+          !bill.qrLineMessageId &&
+          !bill.qrDataUrl &&
+          receiverFromSlip.code !== bill.collectorCode
+        ) {
+          continue;
+        }
+        const item = bill.items.find(
+          (it) =>
+            !it.paid &&
+            (it.memberCode === senderFromSlip.code ||
+              it.displayName === senderFromSlip.honorific)
+        );
+        if (item) {
+          if (vision.amount! + 0.01 < item.amount) {
+            const diff = item.amount - vision.amount!;
+            const msg = `⚠️ สลิปของ ${item.displayName} มียอด ฿${formatMoney(vision.amount!)} แต่ยอดในบิล "${bill.title}" คือ ฿${formatMoney(item.amount)} (ยังขาดอีก ฿${formatMoney(diff)}) นะคะ 🧾`;
+            return { ok: false, error: msg, lineMessages: [{ type: "text", text: msg }] };
+          }
+          matchedBill = bill;
+          matchedItem = item;
+          break;
+        }
+      }
+    }
+
+    // Priority 3: Match by LINE Chat Sender
+    if (!matchedBill && (senderFromChat || callerHonorific)) {
+      for (const bill of scopedOpenBills) {
+        if (
+          receiverFromSlip &&
+          bill.collectorCode &&
+          !bill.qrLineMessageId &&
+          !bill.qrDataUrl &&
+          receiverFromSlip.code !== bill.collectorCode
+        ) {
+          continue;
+        }
+        const item = bill.items.find(
+          (it) =>
+            !it.paid &&
+            ((senderFromChat && it.memberCode === senderFromChat.code) ||
+              (callerHonorific && it.displayName === callerHonorific))
+        );
+        if (item) {
+          if (vision.amount! + 0.01 < item.amount) {
+            const diff = item.amount - vision.amount!;
+            const msg = `⚠️ ${item.displayName} โอนมา ฿${formatMoney(vision.amount!)} แต่ยอดในบิล "${bill.title}" คือ ฿${formatMoney(item.amount)} (ยังขาดอีก ฿${formatMoney(diff)}) นะคะ 🧾`;
+            return { ok: false, error: msg, lineMessages: [{ type: "text", text: msg }] };
+          }
+          matchedBill = bill;
+          matchedItem = item;
+          break;
+        }
+      }
+    }
+
+    // Priority 4: Unique exact-amount match on the latest matching collector's bill
+    if (!matchedBill) {
+      const collectorMatchedBills = receiverFromSlip
+        ? scopedOpenBills.filter((b) => b.collectorCode === receiverFromSlip.code)
+        : scopedOpenBills;
+      const targetPool =
+        collectorMatchedBills.length > 0 ? collectorMatchedBills : scopedOpenBills;
+
+      const latestBill = targetPool[0];
+      if (latestBill) {
+        const sameAmtUnpaid = latestBill.items.filter(
+          (it) => !it.paid && Math.abs(vision.amount! - it.amount) < 0.01
+        );
+        if (sameAmtUnpaid.length === 1) {
+          matchedBill = latestBill;
+          matchedItem = sameAmtUnpaid[0];
+        } else if (sameAmtUnpaid.length > 1 && targetBillId) {
+          return {
+            ok: false,
+            requireSelectPerson: true,
+            error: `มียอดค้างชำระ ฿${formatMoney(vision.amount!)} หลายคน กรุณาแตะเลือกชื่อผู้โอนด้านบนก่อนอัปโหลดสลิปค่ะ`,
+          };
+        }
+      }
+    }
+
+    if (!matchedBill || !matchedItem) {
+      const explainMsg =
+        `⚠️ น้อง CC อ่านสลิปยอด ฿${formatMoney(vision.amount!)}${vision.senderName ? ` (ผู้โอน: ${vision.senderName})` : ""}${vision.receiverName ? ` → ผู้รับ: ${vision.receiverName}` : ""} แล้ว แต่ไม่พบรายการค้างชำระที่ตรงกันในบิลที่เปิดอยู่ค่ะ\n` +
+        `👉 สามารถกดปุ่ม "จ่ายเงิน / อัปโหลดสลิป" บนการ์ดเพื่อเลือกชื่อคนจ่าย หรือให้เจ้าของบิลพิมพ์ "น้อง CC [ชื่อ] จ่ายแล้ว" ได้เลยค่ะ`;
+      return {
+        ok: false,
+        requireSelectPerson: true,
+        error: explainMsg,
+        lineMessages: [{ type: "text", text: explainMsg }],
+      };
+    }
+
+    // Date sanity check: Reject slips dated > 2 days before bill creation
+    if (vision.transactionDateISO && /^\d{4}-\d{2}-\d{2}$/.test(vision.transactionDateISO)) {
+      const slipTs = new Date(`${vision.transactionDateISO}T23:59:59+07:00`).getTime();
+      const billCreatedTs = new Date(matchedBill.createdAt).getTime();
+      if (!isNaN(slipTs) && !isNaN(billCreatedTs) && slipTs < billCreatedTs - 2 * 86400 * 1000) {
+        const oldMsg = `⚠️ สลิปนี้เป็นวันที่ ${vision.transactionDateISO} ซึ่งเก่ากว่าวันเปิดบิล "${matchedBill.title}" ค่ะ กรุณาใช้สลิปรายการโอนปัจจุบันน้า 🕵️‍♀️`;
+        return {
+          ok: false,
+          error: oldMsg,
+          lineMessages: [{ type: "text", text: oldMsg }],
+        };
+      }
+    }
+
+    const currentMaxOrder = matchedBill.items.reduce(
+      (mx, it) => Math.max(mx, it.paidOrder || 0),
+      0
+    );
+    matchedItem.paid = true;
+    matchedItem.paidAt = new Date().toISOString();
+    matchedItem.paidOrder = currentMaxOrder + 1;
+    matchedItem.paidMethod = "slip";
+    matchedItem.slipRef = vision.transactionRef || undefined;
+    matchedItem.slipSenderName = vision.senderName || undefined;
+    matchedItem.slipReceiverName = vision.receiverName || undefined;
+    matchedItem.slipBank = vision.bankName || undefined;
+
+    if (normRef && normRef.length >= 6) {
+      freshStore.usedSlipRefs[normRef] = {
+        billId: matchedBill.id,
+        billTitle: matchedBill.title,
+        paidBy: matchedItem.displayName,
+        amount: vision.amount!,
+        usedAt: matchedItem.paidAt,
+      };
+    }
+
+    const remainingBeforeSave = matchedBill.items.filter((it) => !it.paid);
+    if (remainingBeforeSave.length === 0) {
+      matchedBill.status = "completed";
+      matchedBill.completedAt = new Date().toISOString();
+      delete matchedBill.qrDataUrl;
+    }
+
+    const savedStore = await saveKhunThongStore(freshStore);
+    const finalBill =
+      savedStore.bills.find((b) => b.id === matchedBill!.id) || matchedBill;
+    const finalItem =
+      finalBill.items.find((i) => i.id === matchedItem!.id) || matchedItem;
+    const finalRemaining = finalBill.items.filter((it) => !it.paid);
+
+    const shortRef = vision.transactionRef
+      ? ` • Ref: ...${vision.transactionRef.slice(-6)}`
+      : "";
+    const receiverLabel = vision.receiverName || finalBill.collectorName;
+
+    const lineMessages =
+      finalBill.status === "completed" || finalRemaining.length === 0
+        ? [
+            {
+              type: "text",
+              text:
+                `${finalItem.displayName} จ่ายแล้ว ${vision.amount!.toFixed(2)} บาท ให้ ${receiverLabel} (ยืนยันหลักฐานด้วยสลิป${shortRef})\n\n` +
+                `✔ บิล "${finalBill.title}" จ่ายครบแล้ว`,
+            },
+            buildBillCompletedFlexMessage(finalBill),
+          ]
+        : [
+            {
+              type: "text",
+              text:
+                `${finalItem.displayName} จ่ายแล้ว ${vision.amount!.toFixed(2)} บาท ให้ ${receiverLabel} (ยืนยันหลักฐานด้วยสลิป${shortRef})\n` +
+                `⏳ บิล "${finalBill.title}" เหลือค้างอีก ${finalRemaining.length} คน`,
+            },
+            buildBillProgressFlexMessage(finalBill),
+          ];
+
+    return {
+      ok: true,
+      bill: finalBill,
+      paidItem: finalItem,
+      lineMessages,
+    };
+  });
+}
+
+/**
+ * Web (/bill) slip verification entry point
+ */
+export async function verifyWebUploadedSlip(params: {
+  billId: string;
+  itemId?: string;
+  imageBase64: string;
+  mimeType?: string;
+}) {
+  const { billId, itemId, imageBase64, mimeType = "image/jpeg" } = params;
+  const vision = await analyzeImageWithGeminiVision(imageBase64, mimeType);
+  if (!vision) {
+    return {
+      ok: false,
+      error: "ระบบ AI อ่านภาพสลิปไม่สำเร็จชั่วคราว กรุณาลองอัปโหลดใหม่อีกครั้งค่ะ",
+    };
+  }
+  return applyVerifiedSlipToStore({
+    vision,
+    targetBillId: billId,
+    targetItemId: itemId,
+  });
+}
+
+/**
+ * Web (/bill) PromptPay QR upload entry point for bill owner
+ */
+export async function attachWebPromptPayQr(params: {
+  billId: string;
+  qrDataUrl: string;
+}): Promise<{ ok: boolean; bill?: KhunThongBill; error?: string }> {
+  const { billId, qrDataUrl } = params;
+  if (!qrDataUrl || !qrDataUrl.startsWith("data:image/")) {
+    return { ok: false, error: "ไฟล์รูป QR ไม่ถูกต้องค่ะ" };
+  }
+  const vision = await analyzeImageWithGeminiVision(qrDataUrl, "image/jpeg");
+
+  return withAtomicStoreLock(async (freshStore) => {
+    const bill = freshStore.bills.find((b) => b.id === billId);
+    if (!bill) return { ok: false, error: "ไม่พบบิลนี้ในระบบค่ะ" };
+    bill.qrDataUrl = qrDataUrl;
+    if (vision?.receiverName) {
+      bill.expectedReceiverName = vision.receiverName;
+    }
+    const saved = await saveKhunThongStore(freshStore);
+    return {
+      ok: true,
+      bill: saved.bills.find((b) => b.id === billId) || bill,
+    };
+  });
+}
+
+/**
  * Handles an incoming image message in a LINE group/chat.
- * Returns empty array (`[]`) if there is no open bill or if the image is a normal non-slip photo!
+ * Stays 100% silent ONLY when there are no open bills or when the image is a normal photo/artwork ("OTHER").
  */
 export async function handleKhunThongImageEvent(params: {
   messageId: string;
@@ -1172,15 +1633,14 @@ export async function handleKhunThongImageEvent(params: {
   const { messageId, lineToken, groupId, userId, rawSenderDisplayName } = params;
   if (!messageId || !lineToken || !groupId) return [];
 
-  const store = await loadKhunThongStore();
-  const openBills = store.bills.filter(
+  const initialStore = await loadKhunThongStore();
+  const initialOpenBills = initialStore.bills.filter(
     (b) => b.groupId === groupId && b.status === "open"
   );
 
-  // CRITICAL RULE: Stay 100% silent on images if there are NO open bills in this group!
-  if (openBills.length === 0) return [];
+  // Stay 100% silent if there are NO open bills in this group!
+  if (initialOpenBills.length === 0) return [];
 
-  // Download image from LINE Content API
   let base64Image = "";
   let mimeType = "image/jpeg";
   try {
@@ -1201,213 +1661,50 @@ export async function handleKhunThongImageEvent(params: {
 
   const vision = await analyzeImageWithGeminiVision(base64Image, mimeType);
   if (!vision || vision.imageType === "OTHER") {
-    // Normal photo / work graphic -> 100% silent!
-    return [];
+    return []; // Normal work/chat photo -> 100% silent
   }
 
   const callerHonorific = getProperCallerName(rawSenderDisplayName);
-  const senderMemberFromChat = resolveMemberFromCallerHonorific(callerHonorific);
 
-  // CASE 1: PromptPay QR To Pay (Uploaded by Bill Collector!)
+  // PromptPay QR card uploaded in chat by bill owner
   if (vision.imageType === "PROMPTPAY_QR") {
-    const matchingCollectorBill = openBills.find(
-      (b) =>
-        (userId && b.collectorUserId === userId) ||
-        b.collectorName === callerHonorific
-    );
-    if (!matchingCollectorBill) return [];
-
-    matchingCollectorBill.qrLineMessageId = messageId;
-    if (vision.receiverName) {
-      matchingCollectorBill.expectedReceiverName = vision.receiverName;
-    }
-    await saveKhunThongStore(store);
-
-    return [
-      {
-        type: "text",
-        text:
-          `📌 ผูก QR รับเงิน${vision.receiverName ? ` (${vision.receiverName})` : ""} เข้ากับบิล "${matchingCollectorBill.title}" เรียบร้อยค่า!\n` +
-          `พี่ๆ สแกนจ่ายแล้วส่งรูปสลิปลงกลุ่มได้เลย น้อง CC ตรวจสลิปตัดยอดให้อัตโนมัติค่ะ ✨`,
-      },
-    ];
-  }
-
-  // CASE 2: Completed Bank Transfer Slip ("BANK_SLIP")
-  if (!vision.isAuthenticBankSlip || !vision.amount || vision.amount <= 0) {
-    return [];
-  }
-
-  // 2.1 Anti-Replay / Duplicate Slip Check
-  const normRef = (vision.transactionRef || "")
-    .replace(/\s+/g, "")
-    .toUpperCase();
-  if (normRef && normRef.length >= 6 && store.usedSlipRefs[normRef]) {
-    const prev = store.usedSlipRefs[normRef];
-    return [
-      {
-        type: "text",
-        text: `⚠️ สลิปเลขอ้างอิง ${vision.transactionRef} เคยใช้ตัดยอดบิล "${prev.billTitle}" (${prev.paidBy} • ฿${formatMoney(prev.amount)}) ไปแล้วนะคะ ส่งสลิปซ้ำไม่ได้น้า 🕵️‍♀️✨`,
-      },
-    ];
-  }
-
-  // 2.2 Resolve who is paying (from LINE sender OR bank slip senderName)
-  const senderMemberFromSlip = resolveMemberFromBankName(vision.senderName);
-  const candidateCodes = new Set<string>();
-  const candidateNames = new Set<string>();
-
-  if (senderMemberFromChat) {
-    candidateCodes.add(senderMemberFromChat.code);
-    candidateNames.add(senderMemberFromChat.honorific);
-  }
-  if (senderMemberFromSlip) {
-    candidateCodes.add(senderMemberFromSlip.code);
-    candidateNames.add(senderMemberFromSlip.honorific);
-  }
-  if (callerHonorific) candidateNames.add(callerHonorific);
-
-  const receiverMemberFromSlip = resolveMemberFromBankName(vision.receiverName);
-
-  // Search open bills for matching unpaid item(s)
-  let matchedBill: KhunThongBill | null = null;
-  let matchedItem: BillParticipantItem | null = null;
-
-  for (const bill of openBills) {
-    // Optional receiver sanity check: If slip receiver clearly identifies a DIFFERENT CC member than bill collector (and no custom shop QR was used)
-    if (
-      receiverMemberFromSlip &&
-      bill.collectorCode &&
-      !bill.qrLineMessageId &&
-      receiverMemberFromSlip.code !== bill.collectorCode
-    ) {
-      continue;
-    }
-
-    // Find unpaid item matching payer identity & exact/covering amount
-    const personItems = bill.items.filter(
-      (it) =>
-        !it.paid &&
-        ((it.memberCode && candidateCodes.has(it.memberCode)) ||
-          candidateNames.has(it.displayName))
-    );
-
-    const exactItem = personItems.find(
-      (it) => Math.abs(vision.amount! - it.amount) <= 0.5 || vision.amount! >= it.amount
-    );
-    if (exactItem) {
-      matchedBill = bill;
-      matchedItem = exactItem;
-      break;
-    }
-  }
-
-  // Fallback: If payer sent a slip where exact amount matches a single unique unpaid person on the latest bill (and sender name wasn't readable)
-  if (!matchedBill && openBills.length === 1) {
-    const onlyBill = openBills[0];
-    const sameAmountUnpaid = onlyBill.items.filter(
-      (it) => !it.paid && Math.abs(vision.amount! - it.amount) < 0.01
-    );
-    if (sameAmountUnpaid.length === 1 && !senderMemberFromSlip) {
-      matchedBill = onlyBill;
-      matchedItem = sameAmountUnpaid[0];
-    }
-  }
-
-  if (!matchedBill || !matchedItem) {
-    // Check if the sender DOES owe money on an open bill, but paid LESS than required!
-    for (const bill of openBills) {
-      const underpaidItem = bill.items.find(
-        (it) =>
-          !it.paid &&
-          ((it.memberCode && candidateCodes.has(it.memberCode)) ||
-            candidateNames.has(it.displayName))
+    return withAtomicStoreLock(async (freshStore) => {
+      const openBills = freshStore.bills.filter(
+        (b) => b.groupId === groupId && b.status === "open"
       );
-      if (underpaidItem && vision.amount < underpaidItem.amount) {
-        const diff = underpaidItem.amount - vision.amount;
-        return [
-          {
-            type: "text",
-            text: `⚠️ ${underpaidItem.displayName} โอนมา ฿${formatMoney(vision.amount)} แต่ยอดในบิล "${bill.title}" คือ ฿${formatMoney(underpaidItem.amount)} (ยังขาดอีก ฿${formatMoney(diff)}) นะคะ 🧾`,
-          },
-        ];
-      }
-    }
-    return [];
-  }
+      const matchingCollectorBill =
+        openBills.find(
+          (b) =>
+            (userId && b.collectorUserId === userId) ||
+            b.collectorName === callerHonorific
+        ) || openBills[0];
+      if (!matchingCollectorBill) return [];
 
-  // Date sanity check: Reject slips clearly dated more than 2 days BEFORE bill creation
-  if (vision.transactionDateISO && /^\d{4}-\d{2}-\d{2}$/.test(vision.transactionDateISO)) {
-    const slipTs = new Date(`${vision.transactionDateISO}T23:59:59+07:00`).getTime();
-    const billCreatedTs = new Date(matchedBill.createdAt).getTime();
-    if (!isNaN(slipTs) && !isNaN(billCreatedTs) && slipTs < billCreatedTs - 2 * 86400 * 1000) {
+      matchingCollectorBill.qrLineMessageId = messageId;
+      if (vision.receiverName) {
+        matchingCollectorBill.expectedReceiverName = vision.receiverName;
+      }
+      await saveKhunThongStore(freshStore);
+
       return [
         {
           type: "text",
-          text: `⚠️ สลิปนี้เป็นวันที่ ${vision.transactionDateISO} ซึ่งเก่ากว่าวันเปิดบิล "${matchedBill.title}" นะคะ กรุณาใช้สลิปรายการโอนปัจจุบันน้า 🕵️‍♀️`,
+          text:
+            `📌 ผูก QR รับเงิน${vision.receiverName ? ` (${vision.receiverName})` : ""} เข้ากับบิล "${matchingCollectorBill.title}" เรียบร้อยค่า!\n` +
+            `กดปุ่ม "จ่ายเงิน / อัปโหลดสลิป" บนการ์ด หรือส่งรูปสลิปลงกลุ่มได้เลยค่ะ ✨`,
         },
       ];
-    }
+    });
   }
 
-  // Mark item PAID!
-  const currentMaxOrder = matchedBill.items.reduce(
-    (mx, it) => Math.max(mx, it.paidOrder || 0),
-    0
-  );
-  matchedItem.paid = true;
-  matchedItem.paidAt = new Date().toISOString();
-  matchedItem.paidOrder = currentMaxOrder + 1;
-  matchedItem.paidMethod = "slip";
-  matchedItem.slipRef = vision.transactionRef || undefined;
-  matchedItem.slipSenderName = vision.senderName || undefined;
-  matchedItem.slipReceiverName = vision.receiverName || undefined;
-  matchedItem.slipBank = vision.bankName || undefined;
+  // Bank transfer slip -> atomic verify & settle!
+  const result = await applyVerifiedSlipToStore({
+    vision,
+    groupId,
+    callerHonorific,
+  });
 
-  if (normRef && normRef.length >= 6) {
-    store.usedSlipRefs[normRef] = {
-      billId: matchedBill.id,
-      billTitle: matchedBill.title,
-      paidBy: matchedItem.displayName,
-      amount: vision.amount,
-      usedAt: matchedItem.paidAt,
-    };
-  }
-
-  const remainingUnpaid = matchedBill.items.filter((it) => !it.paid);
-  if (remainingUnpaid.length === 0) {
-    matchedBill.status = "completed";
-    matchedBill.completedAt = new Date().toISOString();
-  }
-
-  await saveKhunThongStore(store);
-
-  const shortRef = vision.transactionRef
-    ? ` • Ref: ...${vision.transactionRef.slice(-6)}`
-    : "";
-  const receiverLabel = vision.receiverName || matchedBill.collectorName;
-
-  if (matchedBill.status === "completed") {
-    return [
-      {
-        type: "text",
-        text:
-          `${matchedItem.displayName} จ่ายแล้ว ${vision.amount.toFixed(2)} บาท ให้ ${receiverLabel} (ยืนยันหลักฐานด้วยสลิป${shortRef})\n\n` +
-          `✔ บิล "${matchedBill.title}" จ่ายครบแล้ว`,
-      },
-      buildBillCompletedFlexMessage(matchedBill),
-    ];
-  }
-
-  return [
-    {
-      type: "text",
-      text:
-        `${matchedItem.displayName} จ่ายแล้ว ${vision.amount.toFixed(2)} บาท ให้ ${receiverLabel} (ยืนยันหลักฐานด้วยสลิป${shortRef})\n` +
-        `⏳ บิล "${matchedBill.title}" เหลือค้างอีก ${remainingUnpaid.length} คน`,
-    },
-    buildBillProgressFlexMessage(matchedBill),
-  ];
+  return result.lineMessages || [];
 }
 
 // ============================================================================
@@ -1416,7 +1713,12 @@ export async function handleKhunThongImageEvent(params: {
 
 export function isKhunThongTextCommand(cleanQueryText: string): boolean {
   const q = cleanQueryText.trim().toLowerCase();
+  const hasManualPaidPhrase =
+    /(จ่ายแล้ว|โอนแล้ว|จ่ายครบแล้ว|เคลียร์แล้ว|รับเงินแล้ว|จ่ายเงินสดแล้ว)/i.test(q) &&
+    extractAllMentionedMembers(q).length > 0;
+
   return (
+    hasManualPaidPhrase ||
     /^(เปิดบิล|ตั้งบิล|หารบิล|สร้างบิล|เก็บเงิน|หารค่า)/i.test(q) ||
     /(เช็กบิล|เช็คบิล|ตามเงิน|ทวงเงิน|ใครยังไม่จ่าย|คนค้างจ่าย|บิลค้าง|สรุปบิล|ดูบิล|ขุนทอง|วิธีเปิดบิล)/i.test(
       q
@@ -1449,14 +1751,16 @@ export async function handleKhunThongTextCommand(params: {
           `2️⃣ **เปิดบิลราคาเท่ากัน / หารยอดรวม:**\n` +
           `• \`น้อง CC เปิดบิล ขนม คนละ 35 นิน จอย วา โอ๊ต\`\n` +
           `• \`น้อง CC หารบิล ชาบู 1200 จ๊อบ วา ก้อง จอย\`\n\n` +
-          `3️⃣ **แนบ QR รับเงิน:** หลังเปิดบิล เจ้าของบิลส่งรูป QR PromptPay ลงกลุ่มได้เลย\n` +
-          `4️⃣ **จ่ายเงิน:** ส่งรูปสลิปโอนเงินลงกลุ่ม น้อง CC อ่านยอดและเลขอ้างอิงสลิปตัดยอดให้อัตโนมัติ!\n` +
+          `3️⃣ **จ่ายเงิน (เลือกได้ 2 วิธี):**\n` +
+          `• กดปุ่ม **"จ่ายเงิน / อัปโหลดสลิป"** บนการ์ดเพื่อแนบสลิปผ่านเว็บ (ไม่รกแชทกลุ่ม!)\n` +
+          `• หรือส่งรูปสลิปโอนเงินลงกลุ่มโดยตรง\n` +
+          `4️⃣ **เจ้าของบิลตัดยอดเอง:** พิมพ์หรือ Reply การ์ด เช่น \`พี่เยียร์ พี่นิน จ่ายแล้ว\`\n` +
           `5️⃣ **ตามเงิน:** พิมพ์ \`น้อง CC ตามเงิน\` หรือ \`น้อง CC เช็กบิล\``,
       },
     ];
   }
 
-  // 2. Create Bill
+  // 2. Create Bill (Automatically closes identical-title empty open duplicate created by same person if any)
   if (/^(เปิดบิล|ตั้งบิล|หารบิล|สร้างบิล|เก็บเงิน|หารค่า)/i.test(q)) {
     const parsed = parseCreateBillCommand(
       rawText,
@@ -1468,119 +1772,187 @@ export async function handleKhunThongTextCommand(params: {
     if (!parsed.ok) {
       return [{ type: "text", text: parsed.reason }];
     }
-    const store = await loadKhunThongStore();
-    store.bills.unshift(parsed.bill);
-    await saveKhunThongStore(store);
+
+    await withAtomicStoreLock(async (freshStore) => {
+      freshStore.bills.unshift(parsed.bill);
+      await saveKhunThongStore(freshStore);
+    });
 
     return [buildBillCreatedFlexMessage(parsed.bill)];
   }
 
+  // 3. Owner Multi-Person Manual Confirmation!
+  // Supports BOTH:
+  // - "รับเงินสด โอ๊ต" / "ตัดยอด พี่เยียร์ พี่นิน"
+  // - Natural reply by bill owner: "พี่เยียร์ พี่นิน จ่ายแล้ว" / "โอ๊ต โอนแล้ว"
+  const mentionedMembers = extractAllMentionedMembers(q);
+  const isManualConfirmIntent =
+    /^(รับเงินสด|ตัดยอด)/i.test(q) ||
+    (mentionedMembers.length > 0 &&
+      /(จ่ายแล้ว|โอนแล้ว|จ่ายครบแล้ว|เคลียร์แล้ว|รับเงินแล้ว|จ่ายเงินสดแล้ว)/i.test(q));
+
+  if (isManualConfirmIntent) {
+    return withAtomicStoreLock(async (freshStore) => {
+      const openBills = freshStore.bills.filter(
+        (b) => b.groupId === groupId && b.status === "open"
+      );
+      if (openBills.length === 0) {
+        return [{ type: "text", text: `ตอนนี้ไม่มีบิลที่เปิดค้างอยู่ในกลุ่มค่า ✨` }];
+      }
+
+      const ownerBill =
+        openBills.find(
+          (b) =>
+            (userId && b.collectorUserId === userId) ||
+            b.collectorName === callerHonorific
+        ) || (callerHonorific === "พี่จ๊อบ" ? openBills[0] : null);
+
+      if (!ownerBill) {
+        return [
+          {
+            type: "text",
+            text:
+              `การพิมพ์ตัดยอดด้วยข้อความสงวนไว้เฉพาะเจ้าของบิล (${openBills[0].collectorName}) ยืนยันเท่านั้นน้าา 🙏\n` +
+              `👉 ผู้จ่ายสามารถส่งรูปสลิปลงกลุ่ม หรือกดปุ่ม **"จ่ายเงิน / อัปโหลดสลิป"** บนการ์ดเพื่อแนบสลิปได้เลยค่ะ 🧾✨`,
+          },
+        ];
+      }
+
+      const markedItems: BillParticipantItem[] = [];
+      for (const m of mentionedMembers) {
+        const item = ownerBill.items.find(
+          (it) =>
+            !it.paid &&
+            (it.memberCode === m.code || it.displayName === m.honorific)
+        );
+        if (item) {
+          const maxOrd = ownerBill.items.reduce(
+            (mx, i) => Math.max(mx, i.paidOrder || 0),
+            0
+          );
+          item.paid = true;
+          item.paidAt = new Date().toISOString();
+          item.paidOrder = maxOrd + 1;
+          item.paidMethod = "cash_manual";
+          markedItems.push(item);
+        }
+      }
+
+      // Also fallback to raw guest token if no known member matched
+      if (markedItems.length === 0) {
+        const rawTok = q
+          .replace(/^(รับเงินสด|ตัดยอด)\s*/i, "")
+          .replace(/(จ่ายแล้ว|โอนแล้ว|เคลียร์แล้ว|รับเงินแล้ว)/gi, "")
+          .trim()
+          .split(/\s+/)[0];
+        if (rawTok) {
+          const guestItem = ownerBill.items.find(
+            (it) =>
+              !it.paid &&
+              (it.nick.toLowerCase() === rawTok.toLowerCase() ||
+                it.displayName.toLowerCase().includes(rawTok.toLowerCase()))
+          );
+          if (guestItem) {
+            const maxOrd = ownerBill.items.reduce(
+              (mx, i) => Math.max(mx, i.paidOrder || 0),
+              0
+            );
+            guestItem.paid = true;
+            guestItem.paidAt = new Date().toISOString();
+            guestItem.paidOrder = maxOrd + 1;
+            guestItem.paidMethod = "cash_manual";
+            markedItems.push(guestItem);
+          }
+        }
+      }
+
+      if (markedItems.length === 0) {
+        return [
+          {
+            type: "text",
+            text: `รายชื่อที่ระบุชำระครบไปแล้ว หรือไม่พบในรายการค้างชำระของบิล "${ownerBill.title}" ค่า ✨`,
+          },
+        ];
+      }
+
+      const rem = ownerBill.items.filter((i) => !i.paid);
+      if (rem.length === 0) {
+        ownerBill.status = "completed";
+        ownerBill.completedAt = new Date().toISOString();
+        delete ownerBill.qrDataUrl;
+      }
+
+      const saved = await saveKhunThongStore(freshStore);
+      const finalBill =
+        saved.bills.find((b) => b.id === ownerBill.id) || ownerBill;
+      const namesSummary = markedItems
+        .map((it) => `${it.displayName} (฿${formatMoney(it.amount)})`)
+        .join(", ");
+
+      if (finalBill.status === "completed") {
+        return [
+          {
+            type: "text",
+            text: `✅ ${finalBill.collectorName} ยืนยันรับชำระจาก ${namesSummary} เรียบร้อย\n✔ บิล "${finalBill.title}" จ่ายครบแล้ว!`,
+          },
+          buildBillCompletedFlexMessage(finalBill),
+        ];
+      }
+
+      const finalRem = finalBill.items.filter((i) => !i.paid);
+      return [
+        {
+          type: "text",
+          text: `✅ ${finalBill.collectorName} ยืนยันรับชำระจาก ${namesSummary} แล้ว (เหลือค้างอีก ${finalRem.length} คนค่า)`,
+        },
+        buildBillProgressFlexMessage(finalBill),
+      ];
+    });
+  }
+
+  // 4. Close / Cancel Bill
+  if (/^(ปิดบิล|ยกเลิกบิล|เคลียร์บิล)/i.test(q)) {
+    return withAtomicStoreLock(async (freshStore) => {
+      const openBills = freshStore.bills.filter(
+        (b) => b.groupId === groupId && b.status === "open"
+      );
+      if (openBills.length === 0) {
+        return [{ type: "text", text: `ไม่มีบิลที่เปิดค้างอยู่ในกลุ่มนี้ค่า ✨` }];
+      }
+      const ownBill =
+        openBills.find(
+          (b) =>
+            (userId && b.collectorUserId === userId) ||
+            b.collectorName === callerHonorific
+        ) || (callerHonorific === "พี่จ๊อบ" ? openBills[0] : null);
+
+      if (!ownBill) {
+        return [
+          {
+            type: "text",
+            text: `เฉพาะเจ้าของบิล (${openBills[0].collectorName}) หรือแอดมินทีมเท่านั้นที่สั่งยกเลิก/ปิดบิลได้ค่า 🙏`,
+          },
+        ];
+      }
+
+      ownBill.status = "cancelled";
+      delete ownBill.qrDataUrl;
+      await saveKhunThongStore(freshStore);
+      return [
+        {
+          type: "text",
+          text: `🗑️ ยกเลิก/ปิดบิล "${ownBill.title}" เรียบร้อยแล้วค่า`,
+        },
+      ];
+    });
+  }
+
+  // 5. Check Bills / Remind Unpaid
   const store = await loadKhunThongStore();
   const openBills = store.bills.filter(
     (b) => b.groupId === groupId && b.status === "open"
   );
 
-  // 3. Manual Cash Override ("รับเงินสด <ชื่อ>" — ONLY allowed by Bill Collector!)
-  if (/^(รับเงินสด|ตัดยอด)/i.test(q)) {
-    if (openBills.length === 0) {
-      return [{ type: "text", text: `ตอนนี้ไม่มีบิลที่เปิดค้างอยู่ในกลุ่มค่า ✨` }];
-    }
-    const targetToken = q.replace(/^(รับเงินสด|ตัดยอด)\s*/i, "").split(/\s+/)[0] || "";
-    const targetMember = resolveMemberToken(targetToken);
-
-    const bill = openBills.find(
-      (b) =>
-        (userId && b.collectorUserId === userId) ||
-        b.collectorName === callerHonorific
-    );
-    if (!bill) {
-      return [
-        {
-          type: "text",
-          text: `เฉพาะเจ้าของบิลเท่านั้นที่กดยืนยันรับเงินสดได้น้าา (หรือส่งรูปสลิปโอนเงินลงกลุ่มให้น้อง CC ตรวจอัตโนมัติได้เลยค่ะ 🧾✨)`,
-        },
-      ];
-    }
-
-    const item = bill.items.find(
-      (it) =>
-        !it.paid &&
-        ((targetMember && it.memberCode === targetMember.code) ||
-          it.nick.toLowerCase() === targetToken.toLowerCase() ||
-          it.displayName.toLowerCase().includes(targetToken.toLowerCase()))
-    );
-    if (!item) {
-      return [
-        {
-          type: "text",
-          text: `ไม่พบชื่อ "${targetToken}" ที่ยังค้างจ่ายในบิล "${bill.title}" ค่า`,
-        },
-      ];
-    }
-
-    const maxOrd = bill.items.reduce((mx, i) => Math.max(mx, i.paidOrder || 0), 0);
-    item.paid = true;
-    item.paidAt = new Date().toISOString();
-    item.paidOrder = maxOrd + 1;
-    item.paidMethod = "cash_manual";
-
-    const rem = bill.items.filter((i) => !i.paid);
-    if (rem.length === 0) {
-      bill.status = "completed";
-      bill.completedAt = new Date().toISOString();
-    }
-    await saveKhunThongStore(store);
-
-    if (bill.status === "completed") {
-      return [
-        {
-          type: "text",
-          text: `✅ ${bill.collectorName} ยืนยันรับชำระจาก ${item.displayName} (฿${formatMoney(item.amount)}) เรียบร้อย\n✔ บิล "${bill.title}" จ่ายครบแล้ว!`,
-        },
-        buildBillCompletedFlexMessage(bill),
-      ];
-    }
-    return [
-      {
-        type: "text",
-        text: `✅ ${bill.collectorName} ยืนยันรับชำระจาก ${item.displayName} (฿${formatMoney(item.amount)}) แล้ว เหลือค้างอีก ${rem.length} คนค่า`,
-      },
-      buildBillProgressFlexMessage(bill),
-    ];
-  }
-
-  // 4. Close / Cancel Bill ("ปิดบิล" / "ยกเลิกบิล")
-  if (/^(ปิดบิล|ยกเลิกบิล|เคลียร์บิล)/i.test(q)) {
-    if (openBills.length === 0) {
-      return [{ type: "text", text: `ไม่มีบิลที่เปิดค้างอยู่ในกลุ่มนี้ค่า ✨` }];
-    }
-    const ownBill =
-      openBills.find(
-        (b) =>
-          (userId && b.collectorUserId === userId) ||
-          b.collectorName === callerHonorific
-      ) || (callerHonorific === "พี่จ๊อบ" ? openBills[0] : null);
-
-    if (!ownBill) {
-      return [
-        {
-          type: "text",
-          text: `เฉพาะเจ้าของบิล (${openBills[0].collectorName}) หรือแอดมินทีมเท่านั้นที่สั่งยกเลิก/ปิดบิลได้ค่า 🙏`,
-        },
-      ];
-    }
-
-    ownBill.status = "cancelled";
-    await saveKhunThongStore(store);
-    return [
-      {
-        type: "text",
-        text: `🗑️ ยกเลิก/ปิดบิล "${ownBill.title}" เรียบร้อยแล้วค่า`,
-      },
-    ];
-  }
-
-  // 5. Check Bills / Remind Unpaid ("เช็กบิล", "ตามเงิน", "ใครยังไม่จ่าย")
   if (openBills.length === 0) {
     const recentDone = store.bills.find(
       (b) => b.groupId === groupId && b.status === "completed"

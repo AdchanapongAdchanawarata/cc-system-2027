@@ -9,6 +9,7 @@ export interface ModernSelectOption {
   label: string;
   desc?: string;
   badge?: string;
+  group?: string;
   icon?: React.ReactNode;
 }
 
@@ -27,6 +28,8 @@ interface ModernSelectProps {
   disabled?: boolean;
   align?: "left" | "center";
   accentColor?: "red" | "orange";
+  size?: "sm" | "md";
+  showTriggerBadge?: boolean;
 }
 
 export default function ModernSelect({
@@ -43,6 +46,8 @@ export default function ModernSelect({
   id,
   disabled = false,
   align = "left",
+  size,
+  showTriggerBadge = false,
 }: ModernSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -64,6 +69,8 @@ export default function ModernSelect({
   }, [options]);
 
   const isSearchable = searchable !== undefined ? searchable : options.length > 9;
+  const isCompact = size === "sm" || /\btext-xs\b/.test(className);
+  const hasCustomPadding = /\bp[xy]?-\d/.test(className);
 
   const selectedOption = useMemo(() => {
     return options.find((opt) => opt.value === value);
@@ -76,7 +83,8 @@ export default function ModernSelect({
       (opt) =>
         opt.label.toLowerCase().includes(query) ||
         (opt.desc && opt.desc.toLowerCase().includes(query)) ||
-        (opt.badge && opt.badge.toLowerCase().includes(query))
+        (opt.badge && opt.badge.toLowerCase().includes(query)) ||
+        (opt.group && opt.group.toLowerCase().includes(query))
     );
   }, [options, searchQuery]);
 
@@ -87,9 +95,10 @@ export default function ModernSelect({
     const gap = 6;
     const spaceBelow = window.innerHeight - rect.bottom - edgePad;
     const spaceAbove = rect.top - edgePad;
-    const openUpward = spaceBelow < 230 && spaceAbove > spaceBelow;
+    const openUpward = spaceBelow < 240 && spaceAbove > spaceBelow;
 
-    const width = Math.max(rect.width, 200);
+    const minMenuWidth = isSearchable || hasDescriptions ? 268 : 200;
+    const width = Math.min(window.innerWidth - edgePad * 2, Math.max(rect.width, minMenuWidth));
     let left = rect.left;
     if (left + width > window.innerWidth - edgePad) {
       left = Math.max(edgePad, window.innerWidth - width - edgePad);
@@ -101,7 +110,7 @@ export default function ModernSelect({
         bottom: window.innerHeight - rect.top + gap,
         left,
         width,
-        maxHeight: Math.max(150, Math.min(300, spaceAbove - (isSearchable ? 56 : 12))),
+        maxHeight: Math.max(160, Math.min(320, spaceAbove - (isSearchable ? 56 : 12))),
         ready: true,
       });
     } else {
@@ -109,11 +118,11 @@ export default function ModernSelect({
         top: rect.bottom + gap,
         left,
         width,
-        maxHeight: Math.max(150, Math.min(300, spaceBelow - (isSearchable ? 56 : 12))),
+        maxHeight: Math.max(160, Math.min(320, spaceBelow - (isSearchable ? 56 : 12))),
         ready: true,
       });
     }
-  }, [isSearchable]);
+  }, [isSearchable, hasDescriptions]);
 
   useLayoutEffect(() => {
     if (isOpen) {
@@ -125,7 +134,6 @@ export default function ModernSelect({
   useEffect(() => {
     if (!isOpen) return;
     const handleScrollOrResize = (e: Event) => {
-      // Ignore scrolling inside the dropdown options list itself
       if (menuRef.current && e.target && menuRef.current.contains(e.target as Node)) {
         return;
       }
@@ -175,6 +183,12 @@ export default function ModernSelect({
   };
 
   const isCenter = align === "center" && !hasDescriptions;
+  const triggerTextClass = isCompact ? "text-xs" : "text-sm";
+  const defaultPaddingClass = hasCustomPadding
+    ? ""
+    : isCompact
+    ? "px-3.5 py-1.5"
+    : "px-4 py-2.5";
 
   return (
     <div className="relative w-full" ref={containerRef}>
@@ -185,7 +199,7 @@ export default function ModernSelect({
         onClick={() => {
           if (!disabled) setIsOpen(!isOpen);
         }}
-        className={`flex items-center justify-between px-4 py-2.5 text-sm cursor-pointer transition-all border ${
+        className={`flex items-center justify-between ${defaultPaddingClass} ${triggerTextClass} cursor-pointer transition-all border ${
           className.includes("rounded-") ? "" : hasDescriptions ? "rounded-2xl" : "rounded-xl"
         } ${
           disabled
@@ -198,22 +212,36 @@ export default function ModernSelect({
         {isCenter && <div className="w-[14px] shrink-0" />}
 
         <div className={`flex items-center gap-2 min-w-0 flex-1 ${isCenter ? "justify-center" : ""}`}>
-          {selectedOption?.icon && <span className="shrink-0">{selectedOption.icon}</span>}
+          {selectedOption?.icon && <span className="shrink-0 flex items-center">{selectedOption.icon}</span>}
 
           {selectedOption ? (
-            <span className={`text-slate-900 text-sm truncate ${isCenter ? "font-bold text-center" : "font-semibold"}`}>
+            <span
+              className={`text-slate-900 ${triggerTextClass} truncate ${
+                isCenter ? "font-bold text-center" : "font-semibold"
+              }`}
+            >
               {selectedOption.label}
             </span>
           ) : (
-            <span className={`text-slate-400 text-sm truncate font-normal ${isCenter ? "text-center" : ""}`}>
+            <span
+              className={`text-slate-400 ${triggerTextClass} truncate font-normal ${
+                isCenter ? "text-center" : ""
+              }`}
+            >
               {placeholder}
+            </span>
+          )}
+
+          {showTriggerBadge && selectedOption?.badge && (
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-100 text-slate-700 border border-slate-200/80 shrink-0">
+              {selectedOption.badge}
             </span>
           )}
         </div>
 
         <ChevronDown
-          size={16}
-          className={`shrink-0 text-slate-500 ml-2 transition-transform duration-200 ${
+          size={isCompact ? 14 : 16}
+          className={`shrink-0 text-slate-500 ml-1.5 transition-transform duration-200 ${
             isOpen ? "rotate-180 text-slate-800" : ""
           }`}
         />
@@ -273,55 +301,86 @@ export default function ModernSelect({
                   ไม่พบรายการที่ค้นหา &ldquo;{searchQuery}&rdquo;
                 </div>
               ) : (
-                filteredOptions.map((opt) => {
+                filteredOptions.map((opt, idx) => {
                   const isSelected = opt.value === value;
-
-                  if (hasDescriptions || opt.desc) {
-                    return (
-                      <div
-                        key={opt.value}
-                        onClick={() => handleSelect(opt.value)}
-                        className={`px-4 py-3 cursor-pointer transition-colors group ${
-                          isSelected ? "bg-red-50/50 text-[#ff4b4b]" : "hover:bg-slate-50/80 text-slate-800"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          {opt.icon && <span className="shrink-0">{opt.icon}</span>}
-                          <div
-                            className={`text-sm font-bold transition-colors ${
-                              isSelected ? "text-[#ff4b4b]" : "text-slate-800 group-hover:text-[#ff4b4b]"
-                            }`}
-                          >
-                            {opt.label}
-                          </div>
-                        </div>
-                        {opt.desc && (
-                          <div
-                            className={`text-xs mt-0.5 leading-relaxed transition-colors ${
-                              isSelected ? "text-[#ff4b4b]/80" : "text-slate-400 group-hover:text-[#ff4b4b]/70"
-                            }`}
-                          >
-                            {opt.desc}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  }
+                  const prevGroup = idx > 0 ? filteredOptions[idx - 1].group : undefined;
+                  const showGroupHeader = Boolean(opt.group && opt.group !== prevGroup);
 
                   return (
-                    <div
-                      key={opt.value}
-                      onClick={() => handleSelect(opt.value)}
-                      className={`px-4 py-2.5 text-[13px] cursor-pointer transition-colors ${
-                        isCenter ? "text-center" : "text-left"
-                      } ${
-                        isSelected
-                          ? "bg-slate-50 font-bold text-slate-900"
-                          : "text-slate-700 hover:bg-slate-50 hover:text-slate-900"
-                      }`}
-                    >
-                      {opt.label}
-                    </div>
+                    <React.Fragment key={opt.value}>
+                      {showGroupHeader && (
+                        <div className="px-4 py-1.5 bg-slate-50/90 text-[10px] font-bold uppercase tracking-wider text-slate-400 select-none">
+                          {opt.group}
+                        </div>
+                      )}
+
+                      {hasDescriptions || opt.desc ? (
+                        <div
+                          onClick={() => handleSelect(opt.value)}
+                          className={`px-4 py-2.5 cursor-pointer transition-colors group ${
+                            isSelected ? "bg-red-50/50 text-[#ff4b4b]" : "hover:bg-slate-50/80 text-slate-800"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              {opt.icon && <span className="shrink-0 flex items-center">{opt.icon}</span>}
+                              <div
+                                className={`text-[13px] font-bold truncate transition-colors ${
+                                  isSelected ? "text-[#ff4b4b]" : "text-slate-800 group-hover:text-[#ff4b4b]"
+                                }`}
+                              >
+                                {opt.label}
+                              </div>
+                            </div>
+                            {opt.badge && (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold shrink-0 transition-colors ${
+                                  isSelected
+                                    ? "bg-[#ff4b4b]/15 text-[#ff4b4b]"
+                                    : "bg-slate-100 text-slate-600 group-hover:bg-red-50 group-hover:text-[#ff4b4b]"
+                                }`}
+                              >
+                                {opt.badge}
+                              </span>
+                            )}
+                          </div>
+                          {opt.desc && (
+                            <div
+                              className={`text-[11px] mt-0.5 leading-relaxed transition-colors ${
+                                isSelected ? "text-[#ff4b4b]/80" : "text-slate-400 group-hover:text-[#ff4b4b]/70"
+                              }`}
+                            >
+                              {opt.desc}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div
+                          onClick={() => handleSelect(opt.value)}
+                          className={`px-4 py-2.5 text-[13px] cursor-pointer transition-colors flex items-center justify-between gap-2 ${
+                            isCenter ? "justify-center text-center" : "text-left"
+                          } ${
+                            isSelected
+                              ? "bg-red-50/50 font-bold text-[#ff4b4b]"
+                              : "text-slate-700 hover:bg-slate-50 hover:text-slate-900"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0 truncate">
+                            {opt.icon && <span className="shrink-0 flex items-center">{opt.icon}</span>}
+                            <span className="truncate">{opt.label}</span>
+                          </span>
+                          {opt.badge && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold shrink-0 ${
+                                isSelected ? "bg-[#ff4b4b]/15 text-[#ff4b4b]" : "bg-slate-100 text-slate-600"
+                              }`}
+                            >
+                              {opt.badge}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </React.Fragment>
                   );
                 })
               )}

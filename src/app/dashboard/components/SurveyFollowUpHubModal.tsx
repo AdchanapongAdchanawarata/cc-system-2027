@@ -30,6 +30,7 @@ import {
   sortMembersByCanonicalOrder,
   getHistoricalMemberName,
   resolveTaskSquad,
+  parseMemberRecord,
 } from "@/utils/memberProfile";
 
 interface SurveyFollowUpHubModalProps {
@@ -254,18 +255,33 @@ export default function SurveyFollowUpHubModal({
       }
     }
 
+    const formatCleanUnitLabel = (u: string): string => {
+      const clean = (u || "").split("|")[0].trim().toLowerCase();
+      if (clean === "creative") return "Creative Design";
+      if (clean === "content") return "Content";
+      if (clean === "pr") return "PR";
+      if (clean === "internal") return "Internal / PM";
+      if (clean === "all") return "CC Team";
+      return "CC Team";
+    };
+
     const memberOptions = [
-      ...operationalAssignees.map((a: any) => ({
-        id: String(a.id),
-        name: String(a.name || "สมาชิก"),
-        unit: String(a.unit || "").toUpperCase(),
-        ownerCount: ownerCountById[String(a.id)] || 0,
-        assistantCount: assistantOnlyCountById[String(a.id)] || 0,
-      })),
+      ...operationalAssignees.map((a: any) => {
+        const parsed = parseMemberRecord(a);
+        return {
+          id: String(a.id),
+          name: String(a.name || "สมาชิก"),
+          cleanUnitLabel: formatCleanUnitLabel(parsed.unit),
+          fullName: parsed.fullName || "",
+          ownerCount: ownerCountById[String(a.id)] || 0,
+          assistantCount: assistantOnlyCountById[String(a.id)] || 0,
+        };
+      }),
       ...Array.from(extraMembers.entries()).map(([id, name]) => ({
         id,
         name,
-        unit: "HISTORICAL",
+        cleanUnitLabel: "ข้อมูลงานย้อนหลัง",
+        fullName: "",
         ownerCount: ownerCountById[id] || 0,
         assistantCount: assistantOnlyCountById[id] || 0,
       })),
@@ -318,16 +334,10 @@ export default function SurveyFollowUpHubModal({
     ];
 
     for (const m of assigneeFilterMeta.memberOptions) {
-      const unitHint =
-        m.unit === "HISTORICAL"
-          ? "ข้อมูลงานย้อนหลัง"
-          : m.unit
-          ? `สังกัด ${m.unit}`
-          : "สมาชิกทีม CC";
       const roleDesc =
         m.assistantCount > 0
-          ? `${unitHint} • หัวหน้างาน ${m.ownerCount} งาน (ร่วมช่วย +${m.assistantCount})`
-          : `${unitHint} • หัวหน้างานรอประเมิน ${m.ownerCount} งาน`;
+          ? `${m.cleanUnitLabel} • รอประเมิน ${m.ownerCount} งาน (ร่วมช่วย +${m.assistantCount})`
+          : `${m.cleanUnitLabel} • รอประเมิน ${m.ownerCount} งาน`;
 
       opts.push({
         value: m.id,

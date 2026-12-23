@@ -294,7 +294,7 @@ export default function ModernSelect({
 
             <div
               style={{ maxHeight: `${menuPosition.maxHeight}px` }}
-              className="overflow-y-auto divide-y divide-slate-100 custom-scrollbar"
+              className="overflow-y-auto overflow-x-hidden divide-y divide-slate-100 custom-scrollbar"
             >
               {filteredOptions.length === 0 ? (
                 <div className="py-6 text-center text-xs text-slate-400">

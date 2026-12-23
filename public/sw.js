@@ -1,5 +1,5 @@
 // CC System Service Worker - Fresh Network First & Legacy Cache Cleaner
-const CACHE_NAME = 'cc-system-v35-survey-hub-modern-dropdown-ui-20261223';
+const CACHE_NAME = 'cc-system-v36-clean-member-dropdown-label-20261223';
 const STATIC_ASSETS = [
   '/favicon.ico',
   '/manifest.webmanifest',

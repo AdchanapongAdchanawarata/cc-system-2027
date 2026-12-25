@@ -707,20 +707,15 @@ export async function queryLineAI(
     return `ยินดีค่ะ${callerLabel}! น้อง CC จัดส่งลิงก์เข้าใช้งานระบบ CC Insights Portal และบริการสำคัญของทีมให้เรียบร้อยแล้วค่ะ 🌸✨\n\n📊 **CC Insights Portal & Dashboard ภาพรวม:**\n${SYSTEM_PORTAL_URLS.portal}\n\n🎯 **ระบบติดตามเป้าหมาย KPI • TR01–TR03 • R01–R08:**\n${SYSTEM_PORTAL_URLS.okrGoals}\n\n📋 **กระดานบริหารจัดการงานทีม CC (Task Assignments):**\n${SYSTEM_PORTAL_URLS.assignments}\n\n📝 **ฟอร์มส่งบรีฟงานใหม่ (Request Creative Brief):**\n${SYSTEM_PORTAL_URLS.briefRequest}\n\n🔍 **ติดตามสถานะงานแบบเรียลไทม์ (Track Status):**\n${SYSTEM_PORTAL_URLS.trackStatus}\n\n📑 **ศูนย์รายงานข้อมูล ISO/KM/WI:**\n${SYSTEM_PORTAL_URLS.dataReports}\n\nสามารถคลิกที่ลิงก์ด้านบนเพื่อเข้าใช้งานได้ทันทีเลยนะคะ 🚀`;
   }
 
-  // 1.5 STRICT ANTI-HALLUCINATION GUARD: Verbal payment claims without slip image vs KhunThong guide
+  // 1.5 STRICT ANTI-HALLUCINATION GUARD: Out-of-scope personal payments, bill splitting, & food/drink orders
   const isWorkFinancialQuery = /(save\s*cost|ประหยัด|รายได้|กำไร|tr0|r0|kpi|okr|งบโครงการ|ใบเสนอราคา)/i.test(qClean);
-  const isPersonalPaymentOrSlip =
+  const isOutOfScopePersonalBillOrOrder =
     !isWorkFinancialQuery &&
-    /(โอนแล้ว|โอนเรียบร้อย|จ่ายแล้ว|สลิป|พร้อมเพย์|promptpay|รู้ได้ไงว่าโอน|ไม่หลอกกัน|เคลียร์ยอด)/i.test(qClean);
-  if (isPersonalPaymentOrSlip) {
-    return `แนบรูปสลิปโอนเงินลงในกลุ่มได้เลยน้าา ${callerLabel} 🧾✨ ระบบ "น้อง CC ขุนทอง" จะใช้ AI อ่านยอดเงิน ชื่อผู้รับ และเลขอ้างอิงจากรูปสลิปจริงก่อน ถึงจะตัดยอดในบิลให้ได้ค่ะ (พิมพ์บอกเฉยๆ โดยไม่มีรูปสลิป หลอกน้อง CC ไม่ได้น้า 😆)`;
-  }
-
-  const isFoodOrDrinkOrder =
-    !isWorkFinancialQuery &&
-    /(รับออเดอร์|รับออเด้อ|สั่งน้ำ|สั่งกาแฟ|หวานน้อย|หวานปกติ|หวานปก|ไม่หวาน|คั่วอ่อน|คั่วกลาง|โกโก้|อเมริกาโน่|มัทฉะ|ชานม|นมชมพู)/i.test(qClean);
-  if (isFoodOrDrinkOrder) {
-    return `ถ้าต้องการให้น้อง CC ช่วยตั้งบิลเก็บเงินค่าเครื่องดื่ม/อาหาร พิมพ์ขึ้นต้นว่า \`น้อง CC เปิดบิล [ชื่อบิล]\` ตามด้วยรายชื่อและราคาได้เลยนะคะ ${callerLabel} 🪙✨ (เช่น \`น้อง CC เปิดบิล กาแฟ เยียร์ 50 นิน 50 โอ๊ต 45\`)`;
+    /(เปิดบิล|หารบิล|ตั้งบิล|เช็กบิล|เช็คบิล|ขุนทอง|โอนแล้ว|โอนเรียบร้อย|จ่ายแล้ว|สลิป|พร้อมเพย์|promptpay|รู้ได้ไงว่าโอน|ไม่หลอกกัน|เคลียร์ยอด|หารค่า|เก็บเงิน|รับออเดอร์|รับออเด้อ|สั่งน้ำ|สั่งกาแฟ|หวานน้อย|หวานปกติ|หวานปก|ไม่หวาน)/i.test(
+      qClean
+    );
+  if (isOutOfScopePersonalBillOrOrder) {
+    return `น้อง CC ดูแลเฉพาะข้อมูลบรีฟงาน ตารางงาน เดดไลน์ และตัวชี้วัดของทีมในระบบ CC Insights Portal เท่านั้นนะคะ ${callerLabel} ไม่ได้รับออเดอร์ เก็บบิล หรือตรวจสลิปโอนเงินค่ะ 🙏✨`;
   }
 
   // 2. Try Gemini with Model Rotation if API Key is available

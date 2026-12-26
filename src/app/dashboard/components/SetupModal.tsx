@@ -15,6 +15,7 @@ import GoogleSheetsSyncHub from "./GoogleSheetsSyncHub";
 import AuditLogsAndBackupHub from "./AuditLogsAndBackupHub";
 import AiControlHub from "./AiControlHub";
 import LineDispatchHub from "./LineDispatchHub";
+import AiNewsroomSandboxHub from "./AiNewsroomSandboxHub";
 import SupabaseCategoryManager from "./SupabaseCategoryManager";
 import { 
   getStorageQuotaStats, 
@@ -153,7 +154,7 @@ const DEFAULT_PRICING: Omit<ServicePricing, 'id'>[] = DEFAULT_STEP_PRICING.map(i
 }));
 
 export default function SetupModal({ onClose, isReadOnly = false }: { onClose: () => void; isReadOnly?: boolean }) {
-  const [activeTab, setActiveTab] = useState<"team" | "okr" | "pricing" | "storage" | "sheets-sync" | "ai-control" | "advice-history" | "line-dispatch">("team");
+  const [activeTab, setActiveTab] = useState<"team" | "okr" | "pricing" | "storage" | "sheets-sync" | "ai-control" | "advice-history" | "line-dispatch" | "ai-newsroom">("team");
   const [assignees, setAssignees] = useState<Assignee[]>([]);
   const [activeBriefs, setActiveBriefs] = useState<any[]>([]);
   const [okrs, setOkrs] = useState<OKR[]>([]);
@@ -926,6 +927,20 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
           >
             <ShieldCheck size={16} /> Advice History
           </button>
+
+          {!isReadOnly && (
+            <button
+              onClick={() => setActiveTab("ai-newsroom")}
+              className={`pb-3 font-semibold text-sm flex items-center gap-2 border-b-2 transition-all shrink-0 whitespace-nowrap ${
+                activeTab === "ai-newsroom"
+                  ? "border-amber-500 text-amber-700 font-bold"
+                  : "border-transparent text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <Sparkles size={16} className="text-amber-500" />
+              <span>Agentic AI Newsroom (Sandbox)</span>
+            </button>
+          )}
         </div>
 
         {/* Body Content */}
@@ -2688,6 +2703,12 @@ export default function SetupModal({ onClose, isReadOnly = false }: { onClose: (
           {activeTab === "line-dispatch" && (
             <div className="space-y-6 animate-in fade-in duration-200">
               <LineDispatchHub />
+            </div>
+          )}
+
+          {!isReadOnly && activeTab === "ai-newsroom" && (
+            <div className="max-w-6xl mx-auto">
+              <AiNewsroomSandboxHub />
             </div>
           )}
         </div>

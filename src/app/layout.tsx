@@ -66,7 +66,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
 
                 // Purge legacy OKR & SW caches once when upgrading schema
                 try {
-                  var SCHEMA_TAG = 'cc_goal_ui_v40_20261225';
+                  var SCHEMA_TAG = 'cc_goal_ui_v41_20261226';
                   if (localStorage.getItem('cc_goal_ui_schema') !== SCHEMA_TAG) {
                     localStorage.setItem('cc_goal_ui_schema', SCHEMA_TAG);
                     localStorage.removeItem('cc_okr_settings_v1');
@@ -76,7 +76,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                     if ('caches' in window) {
                       caches.keys().then(function(keys) {
                         keys.forEach(function(k) {
-                          if (k !== 'cc-system-v40-core-cc-focus-clean-20261225') caches.delete(k);
+                          if (k !== 'cc-system-v41-ai-newsroom-sandbox-20261226') caches.delete(k);
                         });
                       });
                     }

@@ -614,6 +614,17 @@ async function handleCronDispatch(request: Request) {
       }
     }
 
+    // 3. AGENTIC AI STI NEWSROOM SAFETY-NET CYCLE (Isolated Sandbox — only runs if enabled in Back-Office)
+    try {
+      const { runNewsroomScheduledCycle } = await import('@/services/newsroom/newsroomOrchestrator');
+      const nrRes = await runNewsroomScheduledCycle({ appOrigin: origin });
+      if (nrRes && Array.isArray(nrRes.actionsRun) && nrRes.actionsRun.length > 0) {
+        triggeredActions.push(`ai_newsroom(${nrRes.actionsRun.join(',')})`);
+      }
+    } catch (nrErr) {
+      console.error('Cron warning on ai_newsroom:', nrErr);
+    }
+
     if (trackerModified) {
       await saveTrackerAsync(tracker);
     }

@@ -1,5 +1,5 @@
 // CC System Service Worker - Fresh Network First & Legacy Cache Cleaner
-const CACHE_NAME = 'cc-system-v40-core-cc-focus-clean-20261225';
+const CACHE_NAME = 'cc-system-v41-ai-newsroom-sandbox-20261226';
 const STATIC_ASSETS = [
   '/favicon.ico',
   '/manifest.webmanifest',

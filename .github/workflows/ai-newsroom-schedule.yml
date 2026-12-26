@@ -1,0 +1,21 @@
+name: CMU STeP AI STI Newsroom 24/7 Cloud Schedule
+
+on:
+  schedule:
+    # 08:30 น. เวลาไทย (01:30 UTC) ทุกวัน: โพสต์ข่าวที่อนุมัติแล้วลงเพจ cmustep & IG
+    - cron: '30 1 * * *'
+    # 10:00 น. เวลาไทย (03:00 UTC) ทุกวัน: คัดข่าวต่างประเทศ + สร้าง Artwork STeP ส่งเข้า Telegram ล่วงหน้า 1 วัน
+    - cron: '0 3 * * *'
+    # 17:00 น. เวลาไทย (10:00 UTC) ทุกวัน: แจ้งเตือนกันลืมใน Telegram หากข่าวของวันพรุ่งนี้ยังไม่ได้กด OK
+    - cron: '0 10 * * *'
+  workflow_dispatch:
+
+jobs:
+  trigger-cloud-newsroom:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger CC System Cloud Newsroom Cycle
+        env:
+          APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL || 'https://ccteam.vercel.app' }}
+        run: |
+          curl -sS --max-time 65 "${APP_URL%/}/api/newsroom/cron"

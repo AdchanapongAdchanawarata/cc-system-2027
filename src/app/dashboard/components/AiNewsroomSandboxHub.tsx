@@ -8,13 +8,16 @@ import {
   Clock,
   DollarSign,
   ExternalLink,
+  Heart,
   Image as ImageIcon,
   Link2,
   Lock,
+  MessageCircle,
   Moon,
   RefreshCw,
   Send,
   Settings,
+  Share2,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -32,12 +35,38 @@ type ContentPillarKey =
   | "startup_playbook";
 
 const PILLAR_LABELS: Record<ContentPillarKey, string> = {
-  global_viral_sti: "🌍 ข่าววิทย์-เทค-นวัตกรรมไวรัลโลก",
+  global_viral_sti: "🌍 ข่าววิทย์-เทค & นวัตกรรมโลก",
   cosmetic_health_food: "🧴 สุขภาพ • เครื่องสำอาง • อาหารอนาคต",
   agritech_value: "🌱 เกษตรมูลค่าสูง & แปรรูปเพิ่มรายได้",
-  regional_economy: "📈 เศรษฐกิจภูมิภาค & โอกาสธุรกิจภาคเหนือ",
-  startup_playbook: "💡 ความรู้สตาร์ทอัพ & เคล็ดลับทำธุรกิจ",
+  regional_economy: "📈 เศรษฐกิจภูมิภาค & ธุรกิจภาคเหนือ",
+  startup_playbook: "💡 สตาร์ทอัพ & เคล็ดลับทำธุรกิจ SME",
 };
+
+interface AnalyzedSocialPostItem {
+  id: string;
+  platform: "facebook" | "instagram" | "both";
+  publishedAt: string;
+  headline: string;
+  permalink: string;
+  pillar: ContentPillarKey;
+  pillarLabel: string;
+  likes: number;
+  comments: number;
+  shares: number;
+  engagementScore: number;
+  isAiNewsroomPost: boolean;
+}
+
+interface PillarEngagementSummary {
+  pillar: ContentPillarKey;
+  pillarLabel: string;
+  postCount: number;
+  totalLikes: number;
+  totalComments: number;
+  totalShares: number;
+  avgEngagementScore: number;
+  learnedWeightBoost: number;
+}
 
 interface NewsroomPost {
   id: string;
@@ -64,14 +93,6 @@ interface NewsroomPost {
   approvedBy?: string;
   fbPermalink?: string;
   igPermalink?: string;
-  engagementStats?: {
-    fbLikes: number;
-    fbComments: number;
-    fbShares: number;
-    igLikes: number;
-    igComments: number;
-    totalScore: number;
-  };
 }
 
 interface ClaudeBudgetStatus {
@@ -99,7 +120,16 @@ export default function AiNewsroomSandboxHub() {
   const [claudeBudget, setClaudeBudget] = useState<ClaudeBudgetStatus | null>(
     null
   );
-  const [engagementWeights, setEngagementWeights] = useState<any>(null);
+  const [engagementWeights, setEngagementWeights] = useState<{
+    analyzedPosts?: AnalyzedSocialPostItem[];
+    pillarSummaries?: PillarEngagementSummary[];
+    weeklyInsightSummaryThai?: string;
+    lastSyncedAt?: string;
+  } | null>(null);
+  const [engagementSortBy, setEngagementSortBy] = useState<"score" | "date">(
+    "score"
+  );
+
   const [settings, setSettings] = useState<any>({
     enabled: false,
     aiEngine: "claude",
@@ -261,6 +291,15 @@ export default function AiNewsroomSandboxHub() {
       )
     : 0;
 
+  const sortedAnalyzedPosts = [...(engagementWeights?.analyzedPosts || [])].sort(
+    (a, b) => {
+      if (engagementSortBy === "date") {
+        return b.publishedAt.localeCompare(a.publishedAt);
+      }
+      return b.engagementScore - a.engagementScore;
+    }
+  );
+
   const renderStatusBadge = (p: NewsroomPost) => {
     const slotTime =
       p.slot === "evening"
@@ -307,7 +346,7 @@ export default function AiNewsroomSandboxHub() {
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#FFC509] text-slate-950">
-              <Bot size={13} /> CMU STeP Agentic AI Creator v2.0
+              <Bot size={13} /> CMU STeP Agentic AI Creator v2.1
             </span>
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-amber-300 border border-amber-500/30">
               <Lock size={11} /> Admin Sandbox (ซ่อนจากหน้าบ้าน • ไม่กระทบ KPI)
@@ -317,9 +356,8 @@ export default function AiNewsroomSandboxHub() {
             ระบบพนักงาน AI ข่าววิทย์-เทคโลก (08:30 น.) &amp; นวัตกรรมประยุกต์ใช้จริง 4 แกน (20:30 น.)
           </h3>
           <p className="text-xs text-slate-300 leading-relaxed">
-            เขียนด้วย <strong className="text-[#FFC509]">Claude API (ภาษาสุภาพ เข้าใจง่าย ~10 บรรทัด + Hashtags)</strong> • ภาพถ่ายต้นน้ำจริงเรนเดอร์{" "}
-            <strong className="text-white">@2x Ultra-HD (2160×2160) โลโก้ STeP คมกริบ</strong> • ตารางตรวจ{" "}
-            <strong className="text-sky-300">แบบ B (จ.–พฤ. รายวัน &amp; ศุกร์รวบยอดเสาร์–อาทิตย์)</strong>
+            เขียนด้วย <strong className="text-[#FFC509]">Claude API (ภาษามนุษย์สละสลวย แบ่งย่อหน้า &amp; หัวข้ออ่านง่าย)</strong> • ภาพจริงเรนเดอร์{" "}
+            <strong className="text-white">@2x Ultra-HD (2160×2160) โลโก้ STeP คมกริบ</strong> • เรียนรู้ยอด Engagement จริงจากเพจทุกสัปดาห์
           </p>
         </div>
 
@@ -347,145 +385,94 @@ export default function AiNewsroomSandboxHub() {
         </button>
       </div>
 
-      {/* Real-Time Claude $5/Month Budget & Token Usage Meter + Engagement Self-Learning Strip */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Claude $5/Month Meter */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
-                <DollarSign size={16} />
+      {/* Real-Time Claude $5/Month Budget & Token Usage Meter */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+              <DollarSign size={16} />
+            </div>
+            <div>
+              <div className="text-xs font-bold text-slate-800">
+                มาตรวัดโควต้า Claude API รายเดือน ($5.00 / เดือน)
               </div>
-              <div>
-                <div className="text-xs font-bold text-slate-800">
-                  มาตรวัดโควต้า Claude API รายเดือน ($5.00 / เดือน)
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  โมเดลปัจจุบัน:{" "}
-                  <span className="font-mono font-semibold text-slate-700">
-                    {claudeBudget?.modelActive || "anthropic/claude-sonnet-5.6"}
-                  </span>
-                </div>
+              <div className="text-[11px] text-slate-500">
+                โมเดลปัจจุบัน:{" "}
+                <span className="font-mono font-semibold text-slate-700">
+                  {claudeBudget?.modelActive || "anthropic/claude-sonnet-5.6"}
+                </span>
               </div>
             </div>
+          </div>
 
-            <span
-              className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${
-                claudeBudget?.connected
-                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                  : "bg-amber-50 text-amber-700 border-amber-200"
-              }`}
-            >
-              {claudeBudget?.connected
-                ? `คงเหลือ $${claudeBudget.remainingUsd.toFixed(4)}`
-                : "สำรอง Gemini พร้อมทำงาน"}
+          <span
+            className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${
+              claudeBudget?.connected
+                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                : "bg-amber-50 text-amber-700 border-amber-200"
+            }`}
+          >
+            {claudeBudget?.connected
+              ? `คงเหลือ $${claudeBudget.remainingUsd.toFixed(4)} / $${claudeBudget.limitUsd.toFixed(2)}`
+              : "สำรอง Gemini พร้อมทำงาน"}
+          </span>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-slate-600 font-medium">
+              ยอดเงินที่ใช้ไปเดือนนี้:{" "}
+              <strong className="text-slate-900 font-mono">
+                ${(claudeBudget?.spendUsd || 0).toFixed(4)}
+              </strong>{" "}
+              / ${(claudeBudget?.limitUsd || 5).toFixed(2)}
+            </span>
+            <span className="font-mono font-bold text-slate-700">
+              {budgetPercent}%
             </span>
           </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-600 font-medium">
-                ยอดเงินที่ใช้ไปเดือนนี้:{" "}
-                <strong className="text-slate-900 font-mono">
-                  ${(claudeBudget?.spendUsd || 0).toFixed(4)}
-                </strong>{" "}
-                / ${(claudeBudget?.limitUsd || 5).toFixed(2)}
-              </span>
-              <span className="font-mono font-bold text-slate-700">
-                {budgetPercent}%
-              </span>
-            </div>
-            <div className="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all ${
-                  budgetPercent >= 85
-                    ? "bg-rose-500"
-                    : budgetPercent >= 60
-                    ? "bg-amber-500"
-                    : "bg-emerald-500"
-                }`}
-                style={{ width: `${Math.max(2, budgetPercent)}%` }}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
-            <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="text-slate-500">Tokens รวมเดือนนี้</div>
-              <div className="font-mono font-bold text-slate-900 text-xs">
-                {(claudeBudget?.monthlyTokensUsed || 0).toLocaleString()}
-              </div>
-            </div>
-            <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="text-slate-500">จำนวนข่าวที่เขียน</div>
-              <div className="font-mono font-bold text-slate-900 text-xs">
-                {claudeBudget?.generationsCount || 0} ครั้ง
-              </div>
-            </div>
-            <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="text-slate-500">รีเซ็ตโควต้ารอบถัดไป</div>
-              <div className="font-mono font-bold text-slate-900 text-xs">
-                {claudeBudget?.resetsAt
-                  ? claudeBudget.resetsAt.slice(0, 10)
-                  : "วันที่ 1 ของเดือน"}
-              </div>
-            </div>
+          <div className="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all ${
+                budgetPercent >= 85
+                  ? "bg-rose-500"
+                  : budgetPercent >= 60
+                  ? "bg-amber-500"
+                  : "bg-emerald-500"
+              }`}
+              style={{ width: `${Math.max(2, budgetPercent)}%` }}
+            />
           </div>
         </div>
 
-        {/* Self-Learning Engagement Optimizer */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs flex flex-col justify-between gap-3">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                <TrendingUp size={15} className="text-indigo-600" />
-                AI เรียนรู้ยอด Engagement จริง (cmustep)
-              </div>
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                onClick={() =>
-                  callAction("sync_engagement", { action: "sync_engagement" })
-                }
-                className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-              >
-                {busyAction === "sync_engagement" ? (
-                  <RefreshCw size={11} className="animate-spin" />
-                ) : (
-                  <BarChart3 size={11} />
-                )}
-                <span>ซิงค์ยอดเพจตอนนี้</span>
-              </button>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
+          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+            <div className="text-slate-500">Tokens รวมเดือนนี้</div>
+            <div className="font-mono font-bold text-slate-900 text-xs">
+              {(claudeBudget?.monthlyTokensUsed || 0).toLocaleString()}
             </div>
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              ดึงยอด Like / Comment / Share จริงจากเพจ cmustep &amp; IG เพื่อให้น้ำหนักข่าวแนวที่ผู้ติดตามชอบเพิ่มขึ้นอัตโนมัติทุกสัปดาห์
-            </p>
           </div>
-
-          {engagementWeights?.topPerformingExamples?.length > 0 ? (
-            <div className="space-y-1 bg-slate-50 p-2.5 rounded-xl border border-slate-100 text-[11px]">
-              <div className="font-bold text-slate-700">
-                หัวข้อที่ลูกเพจมีส่วนร่วมสูงสุดล่าสุด:
-              </div>
-              {engagementWeights.topPerformingExamples
-                .slice(0, 2)
-                .map((ex: any, i: number) => (
-                  <div
-                    key={i}
-                    className="flex items-center justify-between gap-2 text-slate-600"
-                  >
-                    <span className="truncate">• {ex.headline}</span>
-                    <span className="font-mono font-bold text-indigo-700 shrink-0">
-                      {ex.score} pts
-                    </span>
-                  </div>
-                ))}
+          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+            <div className="text-slate-500">Prompt / Completion</div>
+            <div className="font-mono font-bold text-slate-900 text-xs">
+              {(claudeBudget?.monthlyPromptTokens || 0).toLocaleString()} /{" "}
+              {(claudeBudget?.monthlyCompletionTokens || 0).toLocaleString()}
             </div>
-          ) : (
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-[11px] text-slate-500">
-              กดปุ่ม &ldquo;ซิงค์ยอดเพจตอนนี้&rdquo; เพื่อให้ AI วิเคราะห์โพสต์ยอดนิยมบนเพจ cmustep เป็นฐานข้อมูลเริ่มต้นได้ทันที
+          </div>
+          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+            <div className="text-slate-500">จำนวนครั้งที่เขียน/แก้</div>
+            <div className="font-mono font-bold text-slate-900 text-xs">
+              {claudeBudget?.generationsCount || 0} ครั้ง
             </div>
-          )}
+          </div>
+          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+            <div className="text-slate-500">รีเซ็ตงบรอบถัดไป</div>
+            <div className="font-mono font-bold text-slate-900 text-xs">
+              {claudeBudget?.resetsAt
+                ? claudeBudget.resetsAt.slice(0, 10)
+                : "วันที่ 1 ของเดือน"}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -590,7 +577,7 @@ export default function AiNewsroomSandboxHub() {
             )}
             <span>
               {busyAction === "gen_evening"
-                ? "Claude กำลังย่อยงานวิจัยต้นน้ำรอบค่ำ + เรนเดอร์ @2x..."
+                ? "Claude กำลังเขียนข่าวรอบค่ำ + เรนเดอร์ @2x..."
                 : "🌙 ทดลองสร้างข่าวรอบค่ำ 20:30 (ประยุกต์ใช้ในไทย/ภาคเหนือ) ส่ง Telegram"}
             </span>
           </button>
@@ -763,14 +750,14 @@ export default function AiNewsroomSandboxHub() {
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-[11px] font-bold text-slate-600">
-                  เนื้อหาแคปชัน (~10 บรรทัด • ภาษาสุภาพเข้าใจง่าย + #STeP #CMUSTeP #MakeInnovationSimple #มช #CMU + 3 #)
+                  เนื้อหาแคปชัน (ภาษามนุษย์สละสลวย • แบ่งย่อหน้า &amp; หัวข้อ • ปลอดวงเล็บอังกฤษพร่ำเพรื่อ)
                 </label>
                 <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
                   {captionLineCount} บรรทัดข้อความ
                 </span>
               </div>
               <textarea
-                rows={9}
+                rows={10}
                 value={editCaption}
                 onChange={(e) => setEditCaption(e.target.value)}
                 className="w-full text-xs border border-slate-200 rounded-xl p-3 leading-relaxed"
@@ -782,7 +769,7 @@ export default function AiNewsroomSandboxHub() {
                 type="text"
                 value={aiFeedbackPrompt}
                 onChange={(e) => setAiFeedbackPrompt(e.target.value)}
-                placeholder="สั่ง Claude ปรับสำนวน เช่น 'เปรียบเทียบให้ชาวบ้านเข้าใจง่ายขึ้นอีก' หรือ 'เชื่อมโอกาสธุรกิจเชียงใหม่เพิ่ม'"
+                placeholder="สั่ง Claude เกลาเพิ่ม เช่น 'ขอภาษาพูดที่อบอุ่นขึ้นอีก' หรือ 'ยกตัวอย่างธุรกิจกาแฟเชียงใหม่'"
                 className="flex-1 text-xs border border-slate-200 rounded-xl px-3 py-2 bg-slate-50"
               />
               <button
@@ -879,6 +866,236 @@ export default function AiNewsroomSandboxHub() {
           </div>
         </div>
       )}
+
+      {/* FULL REAL ENGAGEMENT ANALYTICS & WEEKLY AI SELF-LEARNING TABLE */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+          <div className="space-y-1">
+            <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <TrendingUp size={17} className="text-indigo-600" />
+              ตารางวิเคราะห์ยอด Engagement จริงรายโพสต์ (เพจ cmustep &amp; IG) &amp; การปรับน้ำหนักหัวข้ออัตโนมัติรายสัปดาห์
+            </h4>
+            <p className="text-xs text-slate-500">
+              ซิงค์อัตโนมัติทุกวันอาทิตย์ 10:00 น. • สูตรคำนวณความสนใจเชิงลึก:{" "}
+              <code className="bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">
+                คะแนนความสนใจ = (Like × 1) + (Comment × 4) + (Share × 6)
+              </code>
+              {engagementWeights?.lastSyncedAt && (
+                <span className="ml-2 text-slate-400">
+                  (อัปเดตล่าสุด:{" "}
+                  {new Date(engagementWeights.lastSyncedAt).toLocaleString(
+                    "th-TH"
+                  )}
+                  )
+                </span>
+              )}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <select
+              value={engagementSortBy}
+              onChange={(e) =>
+                setEngagementSortBy(e.target.value as "score" | "date")
+              }
+              className="text-xs border border-slate-200 rounded-xl px-3 py-2 bg-slate-50 font-semibold text-slate-700"
+            >
+              <option value="score">เรียงตามคะแนน Engagement สูงสุด</option>
+              <option value="date">เรียงตามวันที่โพสต์ล่าสุด</option>
+            </select>
+
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() =>
+                callAction("sync_engagement", { action: "sync_engagement" })
+              }
+              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {busyAction === "sync_engagement" ? (
+                <RefreshCw size={13} className="animate-spin" />
+              ) : (
+                <BarChart3 size={13} />
+              )}
+              <span>ดึงยอด Like / Comment / Share ล่าสุด</span>
+            </button>
+          </div>
+        </div>
+
+        {/* AI Weekly Learning Insight Banner */}
+        {engagementWeights?.weeklyInsightSummaryThai && (
+          <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs text-indigo-950 leading-relaxed">
+            <strong>🧠 สรุปการเรียนรู้ของ AI สัปดาห์นี้:</strong>{" "}
+            {engagementWeights.weeklyInsightSummaryThai}
+          </div>
+        )}
+
+        {/* Table 1: Per-Pillar Weight Boost Summary */}
+        {engagementWeights?.pillarSummaries &&
+          engagementWeights.pillarSummaries.length > 0 && (
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                    <th className="py-2.5 px-3.5 font-bold">
+                      หมวดเนื้อหา (Content Pillar)
+                    </th>
+                    <th className="py-2.5 px-3 font-bold text-center">
+                      จำนวนโพสต์ที่วิเคราะห์
+                    </th>
+                    <th className="py-2.5 px-3 font-bold text-right">
+                      👍 รวม Likes
+                    </th>
+                    <th className="py-2.5 px-3 font-bold text-right">
+                      💬 รวม Comments
+                    </th>
+                    <th className="py-2.5 px-3 font-bold text-right">
+                      🔁 รวม Shares
+                    </th>
+                    <th className="py-2.5 px-3 font-bold text-right">
+                      คะแนนเฉลี่ย / โพสต์
+                    </th>
+                    <th className="py-2.5 px-3.5 font-bold text-right">
+                      น้ำหนักโบนัสที่ AI ปรับเพิ่มอัตโนมัติ
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {engagementWeights.pillarSummaries.map((s) => (
+                    <tr key={s.pillar} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 px-3.5 font-bold text-slate-800">
+                        {s.pillarLabel}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono text-slate-600">
+                        {s.postCount}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                        {s.totalLikes.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                        {s.totalComments.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                        {s.totalShares.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-indigo-700">
+                        {s.avgEngagementScore.toFixed(1)}
+                      </td>
+                      <td className="py-2.5 px-3.5 text-right">
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 font-mono">
+                          +{s.learnedWeightBoost} คะแนนคัดข่าว
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+        {/* Table 2: Per-Post Real Engagement Table (cmustep FB & IG) */}
+        {sortedAnalyzedPosts.length > 0 ? (
+          <div className="overflow-x-auto rounded-xl border border-slate-200 max-h-[420px] overflow-y-auto custom-scrollbar">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead className="sticky top-0 bg-slate-100 text-slate-700 border-b border-slate-200 z-10">
+                <tr>
+                  <th className="py-2.5 px-3.5 font-bold whitespace-nowrap">
+                    วันที่โพสต์
+                  </th>
+                  <th className="py-2.5 px-3 font-bold whitespace-nowrap">
+                    ช่องทาง
+                  </th>
+                  <th className="py-2.5 px-3 font-bold min-w-[260px]">
+                    เนื้อหา / หัวข้อโพสต์จริงบนเพจ cmustep
+                  </th>
+                  <th className="py-2.5 px-3 font-bold whitespace-nowrap">
+                    หมวดที่ AI จัดกลุ่ม
+                  </th>
+                  <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap">
+                    <span className="inline-flex items-center gap-1">
+                      <Heart size={12} className="text-rose-500" /> Likes
+                    </span>
+                  </th>
+                  <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap">
+                    <span className="inline-flex items-center gap-1">
+                      <MessageCircle size={12} className="text-sky-600" />{" "}
+                      Comments
+                    </span>
+                  </th>
+                  <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap">
+                    <span className="inline-flex items-center gap-1">
+                      <Share2 size={12} className="text-emerald-600" /> Shares
+                    </span>
+                  </th>
+                  <th className="py-2.5 px-3.5 font-bold text-right whitespace-nowrap">
+                    ⚡ คะแนนรวม
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {sortedAnalyzedPosts.map((item) => (
+                  <tr key={item.id} className="hover:bg-slate-50/80">
+                    <td className="py-2.5 px-3.5 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                      {item.publishedAt.slice(0, 10)}
+                    </td>
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      {item.platform === "facebook" ? (
+                        <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-bold text-[10px]">
+                          📘 FB Page
+                        </span>
+                      ) : item.platform === "instagram" ? (
+                        <span className="px-2 py-0.5 rounded-md bg-pink-50 text-pink-700 border border-pink-200 font-bold text-[10px]">
+                          📸 IG
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 font-bold text-[10px]">
+                          📘+📸 FB &amp; IG
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-800 font-medium">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="line-clamp-1">{item.headline}</span>
+                        <a
+                          href={item.permalink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-blue-600 hover:underline shrink-0 inline-flex items-center gap-0.5 text-[11px]"
+                        >
+                          ดูโพสต์ <ExternalLink size={10} />
+                        </a>
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-semibold">
+                        {item.pillarLabel}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-800">
+                      {item.likes.toLocaleString()}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-800">
+                      {item.comments.toLocaleString()}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-800">
+                      {item.shares.toLocaleString()}
+                    </td>
+                    <td className="py-2.5 px-3.5 text-right font-mono font-bold text-indigo-700">
+                      {item.engagementScore.toLocaleString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="p-6 rounded-xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-500">
+            คลิกปุ่ม{" "}
+            <strong>&ldquo;ดึงยอด Like / Comment / Share ล่าสุด&rdquo;</strong>{" "}
+            ด้านขวาบนเพื่อโหลดตารางวิเคราะห์รายโพสต์จากเพจ cmustep &amp; IG
+          </div>
+        )}
+      </div>
 
       {/* Configuration Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

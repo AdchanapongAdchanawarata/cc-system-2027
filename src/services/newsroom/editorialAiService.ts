@@ -8,9 +8,9 @@ import {
 import { ScoutedStiArticle } from "./stiNewsScoutService";
 
 export interface EditorialDraftOutput {
-  headlineLines: string[]; // 2-3 punchy lines for STeP 2160x2160 Retina artwork
-  subheadline: string; // 1 line takeaway
-  captionText: string; // ~8-10 polite human Thai lines + credit + #STeP #CMUSTeP #MakeInnovationSimple #มช #CMU + 3 custom hashtags
+  headlineLines: string[];
+  subheadline: string;
+  captionText: string;
   engineUsed: string;
   promptTokens: number;
   completionTokens: number;
@@ -62,7 +62,6 @@ const AI_CLICHE_BLACKLIST = [
   "พลิกโฉมวงการไปตลอดกาล",
   "ในยุคดิจิทัลที่",
   "สำนักงานนวัตกรรมแห่งชาติ",
-  "NIA",
 ];
 
 export async function fetchOpenRouterBudgetStatus(
@@ -138,12 +137,11 @@ interface LlmCallResult {
   costUsd: number;
 }
 
-async function callClaudeOrFallbackJson(
+async function callClaudeOrFallback(
   systemInstruction: string,
   userPrompt: string,
   settings: NewsroomSettings
 ): Promise<LlmCallResult> {
-  // 1. Primary Path: Anthropic Claude via OpenRouter (`sk-or-v1-...`)
   const orKey = (settings.openRouterApiKey || "").trim();
   if (orKey) {
     const modelsToTry = settings.claudeModel
@@ -167,14 +165,14 @@ async function callClaudeOrFallbackJson(
             },
             body: JSON.stringify({
               model,
-              temperature: 0.55,
+              temperature: 0.6,
               max_tokens: 2600,
               messages: [
                 { role: "system", content: systemInstruction },
                 { role: "user", content: userPrompt },
               ],
             }),
-            signal: AbortSignal.timeout(26000),
+            signal: AbortSignal.timeout(28000),
           }
         );
 
@@ -185,7 +183,6 @@ async function callClaudeOrFallbackJson(
           const pTok = Number(data?.usage?.prompt_tokens || 0);
           const cTok = Number(data?.usage?.completion_tokens || 0);
           const tTok = Number(data?.usage?.total_tokens || pTok + cTok);
-          // OpenRouter returns exact `usage.cost` when available; otherwise estimate Claude Sonnet ($3/M in, $15/M out)
           const exactCost =
             typeof data?.usage?.cost === "number"
               ? data.usage.cost
@@ -204,7 +201,6 @@ async function callClaudeOrFallbackJson(
     }
   }
 
-  // 2. Fallback: Built-in Gemini Cloud Key
   const geminiKey =
     process.env.GEMINI_API_KEY ||
     process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
@@ -223,9 +219,7 @@ async function callClaudeOrFallbackJson(
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemInstruction }] },
             contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-            generationConfig: {
-              temperature: 0.55,
-            },
+            generationConfig: { temperature: 0.6 },
           }),
           signal: AbortSignal.timeout(22000),
         }
@@ -254,10 +248,10 @@ async function callClaudeOrFallbackJson(
   throw new Error("AI Editorial Engine ไม่ตอบสนองในขณะนี้");
 }
 
-function parseEditorialJson(raw: string): {
+function parseTaggedEditorialOutput(raw: string): {
   headlineLines: string[];
   subheadline: string;
-  captionLines: string[];
+  captionBodyFormatted: string;
   topicHashtags: string[];
 } {
   const extractTag = (tag: string): string => {
@@ -265,86 +259,78 @@ function parseEditorialJson(raw: string): {
     return m?.[1]?.trim() || "";
   };
 
-  // Bulletproof XML-tag extraction (immune to unescaped Thai quotes "..." and newlines!)
-  if (/<HEADLINE_1>/i.test(raw) && /<CAPTION>/i.test(raw)) {
-    const headlineLines = [
-      extractTag("HEADLINE_1"),
-      extractTag("HEADLINE_2"),
-      extractTag("HEADLINE_3"),
-    ].filter(Boolean);
-    const subheadline = extractTag("SUBHEADLINE");
-    const captionLines = extractTag("CAPTION")
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 15);
-    const topicHashtags = extractTag("HASHTAGS")
-      .split(/[\s,]+/)
-      .map((t) => t.trim())
-      .filter(Boolean)
-      .map((t) => (t.startsWith("#") ? t : `#${t}`))
-      .filter(
-        (t) =>
-          t.length > 1 &&
-          !MANDATORY_STEP_HASHTAGS.some(
-            (m) => m.toLowerCase() === t.toLowerCase()
-          )
-      )
-      .slice(0, 3);
+  const headlineLines = [
+    extractTag("HEADLINE_1"),
+    extractTag("HEADLINE_2"),
+    extractTag("HEADLINE_3"),
+  ].filter(Boolean);
 
-    return { headlineLines, subheadline, captionLines, topicHashtags };
+  const subheadline = extractTag("SUBHEADLINE");
+
+  // Preserve Claude's natural human paragraph breaks (\n\n) and bullet formatting!
+  let captionBodyFormatted = extractTag("CAPTION")
+    .replace(/\r\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  // Strip any accidental credit/hashtag lines inside CAPTION so we append them cleanly once
+  captionBodyFormatted = captionBodyFormatted
+    .split("\n")
+    .filter((line) => {
+      const t = line.trim();
+      if (/^ภาพและข้อมูล|^ที่มา\s*:|^อ้างอิง\s*:/i.test(t)) return false;
+      if (t.startsWith("#STeP")) return false;
+      return true;
+    })
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  for (const bad of AI_CLICHE_BLACKLIST) {
+    captionBodyFormatted = captionBodyFormatted.replace(
+      new RegExp(bad, "gi"),
+      ""
+    );
   }
 
-  const cleaned = raw
-    .replace(/^```json\s*/i, "")
-    .replace(/^```\s*/i, "")
-    .replace(/```\s*$/i, "")
-    .trim();
-  const start = cleaned.indexOf("{");
-  const end = cleaned.lastIndexOf("}");
-  const slice =
-    start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned;
-  const obj = JSON.parse(slice);
-
-  const headlineLines: string[] = Array.isArray(obj.headlineLines)
-    ? obj.headlineLines
-        .map((s: any) => String(s || "").trim())
-        .filter(Boolean)
-        .slice(0, 3)
-    : [];
-
-  const subheadline = String(obj.subheadline || "").trim();
-
-  const captionLines: string[] = Array.isArray(obj.captionLines)
-    ? obj.captionLines
-        .map((s: any) => String(s || "").trim())
-        .filter(Boolean)
-        .slice(0, 15)
-    : String(obj.captionText || "")
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .slice(0, 15);
-
-  const topicHashtags: string[] = Array.isArray(obj.topicHashtags)
-    ? obj.topicHashtags
-        .map((t: any) => {
-          const clean = String(t || "")
-            .trim()
-            .replace(/\s+/g, "");
-          return clean.startsWith("#") ? clean : clean ? `#${clean}` : "";
-        })
-        .filter(
-          (t: string) =>
-            t.length > 1 &&
-            !MANDATORY_STEP_HASHTAGS.some(
-              (m) => m.toLowerCase() === t.toLowerCase()
-            )
+  const topicHashtags = extractTag("HASHTAGS")
+    .split(/[\s,]+/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .map((t) => (t.startsWith("#") ? t : `#${t}`))
+    .filter(
+      (t) =>
+        t.length > 1 &&
+        !MANDATORY_STEP_HASHTAGS.some(
+          (m) => m.toLowerCase() === t.toLowerCase()
         )
-        .slice(0, 3)
-    : [];
+    )
+    .slice(0, 3);
 
-  return { headlineLines, subheadline, captionLines, topicHashtags };
+  return {
+    headlineLines,
+    subheadline,
+    captionBodyFormatted,
+    topicHashtags,
+  };
+}
+
+function cleanTrackingParams(rawUrl: string): string {
+  if (!rawUrl) return "";
+  try {
+    const u = new URL(rawUrl);
+    [
+      "utm_source",
+      "utm_medium",
+      "utm_campaign",
+      "utm_term",
+      "utm_content",
+      "rss",
+    ].forEach((k) => u.searchParams.delete(k));
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
 }
 
 function formatCleanSourceCredit(
@@ -358,59 +344,13 @@ function formatCleanSourceCredit(
   return `${pc} (${sn})`;
 }
 
-function cleanTrackingParams(rawUrl: string): string {
-  if (!rawUrl) return "";
-  try {
-    const u = new URL(rawUrl);
-    ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "rss"].forEach((k) =>
-      u.searchParams.delete(k)
-    );
-    return u.toString();
-  } catch {
-    return rawUrl;
-  }
-}
-
-function assembleFinalTenLineCaption(params: {
-  captionLines: string[];
+function assembleFinalHumanCaption(params: {
+  captionBodyFormatted: string;
   topicHashtags: string[];
   photoCredit: string;
   sourceName: string;
   sourceUrl?: string;
 }): string {
-  const bodyLines = params.captionLines
-    .map((line) => {
-      let l = line.replace(/^\s*[-•*]\s*/, "").trim();
-      for (const bad of AI_CLICHE_BLACKLIST) {
-        l = l.replace(new RegExp(bad, "gi"), "").trim();
-      }
-      return l;
-    })
-    .filter(
-      (l) =>
-        l &&
-        !/^ภาพและข้อมูล|^ที่มา\s*:|^อ้างอิง\s*:/i.test(l) &&
-        !l.startsWith("#STeP")
-    )
-    .slice(0, 14);
-
-  // Group into clean 3-4 line paragraphs for effortless mobile reading (up to ~12-15 lines total)
-  const paragraphs: string[] = [];
-  if (bodyLines.length >= 9) {
-    paragraphs.push(bodyLines.slice(0, 3).join("\n"));
-    paragraphs.push(bodyLines.slice(3, 7).join("\n"));
-    paragraphs.push(bodyLines.slice(7, 10).join("\n"));
-    if (bodyLines.length > 10) {
-      paragraphs.push(bodyLines.slice(10).join("\n"));
-    }
-  } else if (bodyLines.length >= 6) {
-    paragraphs.push(bodyLines.slice(0, 2).join("\n"));
-    paragraphs.push(bodyLines.slice(2, 5).join("\n"));
-    paragraphs.push(bodyLines.slice(5).join("\n"));
-  } else {
-    paragraphs.push(bodyLines.join("\n"));
-  }
-
   const credit = formatCleanSourceCredit(params.photoCredit, params.sourceName);
   const cleanUrl = cleanTrackingParams(params.sourceUrl || "");
   const creditLine = cleanUrl
@@ -424,7 +364,7 @@ function assembleFinalTenLineCaption(params: {
 
   const hashtagLine = [...MANDATORY_STEP_HASHTAGS, ...customTags].join(" ");
 
-  return `${paragraphs.join("\n\n")}\n\n${creditLine}\n${hashtagLine}`;
+  return `${params.captionBodyFormatted}\n\n${creditLine}\n${hashtagLine}`;
 }
 
 function buildEditorialSystemPrompt(
@@ -435,15 +375,15 @@ function buildEditorialSystemPrompt(
 ): string {
   const pillarGuide: Record<ContentPillarKey, string> = {
     global_viral_sti:
-      "ข่าววิทยาศาสตร์ เทคโนโลยี และนวัตกรรมระดับโลกที่น่าตื่นตาตื่นใจ มีแนวโน้มเป็นไวรัล คนทั่วไปอ่านแล้วว้าวและเล่าต่อให้คนรอบข้างฟังได้ทันที",
+      "ข่าววิทยาศาสตร์ เทคโนโลยี หรือนวัตกรรมใหม่ของโลกที่น่าตื่นตาตื่นใจ เล่าให้คนทั่วไปอ่านเพลิน เข้าใจง่าย และเห็นภาพว่ามันจะเปลี่ยนชีวิตเราอย่างไร",
     cosmetic_health_food:
-      "งานวิจัยและนวัตกรรมต้นน้ำด้านสุขภาพ เวชสำอาง สารสกัดธรรมชาติ หรืออาหารแห่งอนาคต โดยต้องชี้ช่องให้เห็นว่าผู้ประกอบการไทยหรือภาคเหนือ (เช่น แบรนด์สกินแคร์ สมุนไพร อาหารสุขภาพ) นำแนวคิดนี้ไปประยุกต์ต่อยอดได้อย่างไร",
+      "งานวิจัยหรือนวัตกรรมต้นน้ำด้านสุขภาพ สกินแคร์ สารสกัดธรรมชาติ หรืออาหารยุคใหม่ พร้อมชวนคิดต่อว่าคนทำแบรนด์หรือธุรกิจในไทยและภาคเหนือหยิบไอเดียนี้ไปต่อยอดอย่างไรได้บ้าง",
     agritech_value:
-      "งานวิจัยและนวัตกรรมเกษตรมูลค่าสูง การลดต้นทุนปุ๋ย-น้ำ หรือการแปรรูปวัสดุเหลือใช้ทางการเกษตร (เช่น กาแฟ ข้าวโพด ผลไม้ พืชสมุนไพร) ให้ขายได้ราคาสูงขึ้น โดยยกตัวอย่างการประยุกต์ใช้จริงสำหรับเกษตรกรและธุรกิจเกษตรไทย/ภาคเหนือ",
+      "นวัตกรรมการเกษตร การลดต้นทุน หรือการแปรรูปผลผลิตให้มีมูลค่าสูงขึ้น พร้อมชี้ไอเดียที่เกษตรกรหรือผู้ประกอบการบ้านเราหยิบไปปรับใช้ได้จริง",
     regional_economy:
-      "ข้อมูลแนวโน้มเศรษฐกิจ พฤติกรรมผู้บริโภคยุคใหม่ การท่องเที่ยวเชิงสุขภาพ (Wellness) หรือโอกาสธุรกิจที่ผู้ประกอบการ SME ในเชียงใหม่และภูมิภาคเหนือสามารถนำไปปรับตัวคว้าโอกาสได้จริง",
+      "เทรนด์เศรษฐกิจ พฤติกรรมผู้บริโภคยุคใหม่ ท่องเที่ยวเชิงสุขภาพ หรือโอกาสค้าขายที่ร้านค้าและธุรกิจในเชียงใหม่-ภาคเหนือนำไปปรับตัวรับโอกาสได้",
     startup_playbook:
-      "ความรู้สตาร์ทอัพ เคล็ดลับการบริหารธุรกิจ การตั้งราคา การสร้างแบรนด์ หรือการใช้เทคโนโลยีช่วยลดต้นทุนร้านค้า/SME ที่คนทำธุรกิจในไทยอ่านจบแล้วนำไปปรับใช้ได้จริงทันที",
+      "เคล็ดลับทำธุรกิจ มุมมองสตาร์ทอัพ การตั้งราคา การดูแลลูกค้า หรือการใช้เทคโนโลยีช่วยงาน ที่เจ้าของกิจการอ่านจบแล้วนำไปลองใช้ได้ทันที",
   };
 
   const softTieInRule =
@@ -452,51 +392,61 @@ function buildEditorialSystemPrompt(
     (pillar === "cosmetic_health_food" ||
       pillar === "agritech_value" ||
       pillar === "startup_playbook")
-      ? `\n- เฉพาะโพสต์รอบค่ำนี้: ในบรรทัดก่อนคำถามท้ายโพสต์ ให้แทรกประโยคเชื่อมบริการแบบสุภาพ นุ่มนวล ไม่ขายตรง 1 บรรทัดสั้นๆ เช่น "ผู้ประกอบการที่สนใจต่อยอดงานวิจัยหรือพัฒนานวัตกรรมสู่ผลิตภัณฑ์จริง สามารถเข้ามาพูดคุยปรึกษาทีม STeP มช. ได้เสมอนะครับ"`
+      ? `\n- ก่อนจบโพสต์ แตะประโยคชวนคุยกับ STeP แบบเนียนๆ เป็นธรรมชาติเพียงสั้นๆ 1 ประโยค (เช่น "ใครที่มีไอเดียอยากลองพัฒนาสินค้าแนวนี้ แวะมาคุยหรือปรึกษากับทีม STeP มช. ได้เสมอนะครับ")`
       : "";
 
   const recentBlock =
     recentHeadlines.length > 0
-      ? `\nหัวข้อที่เคยลงไปแล้วล่าสุด (ห้ามเขียนมุมซ้ำเด็ดขาด):\n- ${recentHeadlines
-          .slice(0, 15)
+      ? `\nหัวข้อที่เคยลงไปแล้ว (ห้ามเล่าซ้ำประเด็นเดิม):\n- ${recentHeadlines
+          .slice(0, 12)
           .join("\n- ")}`
       : "";
 
-  return `คุณคือบรรณาธิการอาวุโสประจำเพจ "อุทยานวิทยาศาสตร์และเทคโนโลยี มหาวิทยาลัยเชียงใหม่ (CMU STeP)" ที่เชี่ยวชาญการเล่าเรื่องยากให้เป็นเรื่องง่ายเหมือนคนคุยกันอย่างสุภาพและอบอุ่น (#MakeInnovationSimple)
+  return `คุณคือนักเขียนคอนเทนต์มืออาชีพที่เป็นมนุษย์ตัวจริงของเพจ "อุทยานวิทยาศาสตร์และเทคโนโลยี มหาวิทยาลัยเชียงใหม่ (CMU STeP)" สไตล์การเขียนของคุณเหมือนรุ่นพี่หรือเพื่อนที่เก่งและสุภาพ เล่าเรื่องยากให้ฟังดูง่าย สบายตา อ่านลื่นไหลรวดเดียวจบ (สไตล์คล้ายคอลัมน์สั้นของ The Standard / ลงทุนแมน / มนุษย์ต่างวัย ที่มีความอบอุ่นสุภาพ)
 
-โจทย์ของรอบนี้ (${slot === "morning" ? "รอบเช้า 08:30 น." : "รอบค่ำ 20:30 น."}):
+โจทย์ของโพสต์นี้ (${slot === "morning" ? "รอบเช้า 08:30 น." : "รอบค่ำ 20:30 น."}):
 ${pillarGuide[pillar]}
 
-กฎเหล็กสำคัญที่สุด (ต้องปฏิบัติตาม 100%):
-1. น้ำเสียงสุภาพ อบอุ่น จริงใจ สมเกียรติองค์กรมหาวิทยาลัยเชียงใหม่ (ใช้คำลงท้ายสุภาพ เช่น "ครับ", ไม่ใช้คำสแลงหยาบ) แต่ต้องอ่านเข้าใจง่ายที่สุดแบบ "ชาวบ้าน แม่ค้า หรือคนทั่วไปที่ไม่ใช่สายวิทย์อ่านรอบเดียวเข้าใจทันที"
-2. เมื่อมีคำศัพท์เฉพาะทาง ชื่อเทคโนโลยี ชื่อสารสำคัญ หรือแนวคิดสากล ให้เขียนคำภาษาไทยที่เข้าใจง่าย **พร้อมวงเล็บคำภาษาอังกฤษต้นฉบับกำกับไว้ด้วย** เช่น "อาหารแปรรูปขั้นสูง" (Ultra-Processed Food), "สารสกัดโพลีฟีนอล" (Polyphenols), "การเพิ่มมูลค่าวัสดุเหลือใช้" (Upcycling) แล้วอธิบายต่อด้วยการเปรียบเทียบกับสิ่งคุ้นเคยในชีวิตประจำวัน เพื่อให้ทั้งชาวบ้านเข้าใจทันทีและผู้ประกอบการนำคำศัพท์ไปค้นคว้าต่อยอดได้จริง
-3. ห้ามเขียนสำนวนแปลแข็งๆ หรือคำติดปาก AI เด็ดขาด (ห้ามใช้คำว่า "ปฏิเสธไม่ได้ว่า", "ในยุคปัจจุบัน", "ก้าวกระโดดครั้งสำคัญ", "ในโลกที่หมุนไปอย่างรวดเร็ว", ห้ามเรียง Bullet แข็งๆ, ใช้อีโมจิได้ไม่เกิน 1-2 จุดอย่างพอดี และห้ามเอ่ยชื่อหน่วยงาน NIA เด็ดขาด)
-4. พาดหัวบนภาพ Artwork (สไตล์ CMU STeP):
-   - headlineLines: 3 บรรทัดสั้นๆ คมชัด ดึงดูดสายตา (บรรทัดละประมาณ 14-21 ตัวอักษร ไม่ตัดคำกลางพยางค์)
-   - subheadline: พาดหัวรอง 1 บรรทัดสรุปประโยชน์ที่จับต้องได้ (ยาวประมาณ 26-44 ตัวอักษร)
-5. ความยาวเนื้อหาข่าว (CAPTION): ความยาวประมาณ 10-13 บรรทัด (เมื่อรวมบรรทัดเครดิตและบรรทัด Hashtag จะรวมเป็น ~12-15 บรรทัด ครอบคลุมเนื้อหาครบถ้วน ไม่ตัดจบสั้นเกินไป จนผู้อ่านได้ไอเดียไปต่อยอดใช้งานได้จริง!):
-   - บรรทัด 1-2: เปิดเรื่องอย่างสุภาพน่าสนใจ ชวนให้หยุดอ่านว่าเกิดอะไรขึ้นและเกี่ยวข้องกับชีวิตหรือธุรกิจของเราอย่างไร
-   - บรรทัด 3-6: สรุปแก่นเนื้อหาสำคัญ กลไก หรือผลวิจัยจากต้นฉบับ (พร้อมวงเล็บคำศัพท์ภาษาอังกฤษเฉพาะจุดสำคัญ + เปรียบเทียบให้เห็นภาพง่ายๆ + ระบุตัวเลข/ข้อเท็จจริงที่แม่นยำ 100%)
-   - บรรทัด 7-10: **ส่วนสำคัญที่สุด — ชี้แนวทางและไอเดียการนำไปประยุกต์ต่อยอดจริง** (เช่น เอาไปปรับใช้กับสินค้าเกษตร เครื่องสำอาง อาหาร ร้านค้า หรือธุรกิจในไทย/ภาคเหนือได้อย่างไรเป็นรูปธรรม)${softTieInRule}
-   - บรรทัดสุดท้ายของเนื้อหา: ประโยคคำถามสุภาพชวนให้ผู้อ่านร่วมแลกเปลี่ยนมุมมองหรือไอเดียใต้โพสต์
-6. topicHashtags: คิดแฮชแท็กภาษาไทยหรืออังกฤษที่ตรงกับหัวใจของข่าวนั้นโดยเฉพาะ จำนวน 3 คำ (ห้ามซ้ำกับ #STeP #CMUSTeP #MakeInnovationSimple #มช #CMU เพราะระบบจะใส่ 5 คำหลักนี้ให้อัตโนมัติ)${recentBlock}
+ข้อห้ามเด็ดขาด (เพื่อไม่ให้อ่านยากหรือดูไม่เป็นธรรมชาติ):
+1. ห้ามใส่วงเล็บคำแปลภาษาอังกฤษพร่ำเพรื่อเด็ดขาด! คำทั่วไปอย่าง สงครามราคา, ฉลากสะอาด, แปรรูปของเหลือ, ผู้บริโภค ใช้คำไทยธรรมชาติได้เลย (การใส่วงเล็บอังกฤษเยอะๆ ทำให้อ่านสะดุดและเหมือนตำราเรียน อนุญาตให้วงเล็บชื่อภาษาอังกฤษได้ไม่เกิน 1 คำในทั้งบทความ เฉพาะกรณีเป็นชื่อเฉพาะของสารวิจัยหรือชื่อระบบใหม่ที่ไม่มีคำไทยเท่านั้น ถ้าไม่จำเป็นไม่ต้องใส่วงเล็บอังกฤษเลย)
+2. ห้ามใส่เครื่องหมายคำพูด "..." ครอบคำไทยทั่วไปซ้ำๆ เต็มบทความ เพราะทำให้อ่านยากและดูเหมือน AI แปลมา
+3. ห้ามเปิดบทความทื่อๆ แบบ "สำนักข่าว X ชี้ว่า..." หรือ "งานวิจัยระบุว่า..." และห้ามใช้คำติดปาก AI เช่น "ปฏิเสธไม่ได้ว่า", "ในยุคปัจจุบัน", "ก้าวกระโดดครั้งสำคัญ"
+4. ห้ามเทตัวหนังสือติดกันเป็นก้อนยาวๆ! ต้องเว้นบรรทัดว่าง (1 บรรทัดว่าง) แยกแต่ละย่อหน้าและแยกหัวข้อย่อยให้สะอาดตา อ่านบนจอมือถือสบายที่สุด
 
-ตอบกลับในรูปแบบแท็กต่อไปนี้เท่านั้น (ห้ามครอบด้วย JSON เพื่อป้องกันเครื่องหมายอัญประกาศภาษาไทยซ้อนกัน):
-<HEADLINE_1>พาดหัวหลักบรรทัดที่ 1</HEADLINE_1>
-<HEADLINE_2>พาดหัวหลักบรรทัดที่ 2</HEADLINE_2>
-<HEADLINE_3>พาดหัวหลักบรรทัดที่ 3</HEADLINE_3>
-<SUBHEADLINE>พาดหัวรอง 1 บรรทัดกระชับ</SUBHEADLINE>
+โครงสร้างการจัดหน้าและลำดับการเล่าเรื่อง (ความยาวรวมประมาณ 10-14 บรรทัด อ่านลื่น ได้ไอเดียไปต่อยอดจริง):
+
+[ย่อหน้า 1 — ประโยคเปิดชวนหยุดอ่าน (2 บรรทัด)]
+เปิดด้วยเรื่องใกล้ตัว คำถามชวนคิด หรือภาพที่คนไทยคุ้นเคยด้วยภาษาพูดที่สุภาพ เป็นกันเอง ดึงเข้าสู่เรื่องอย่างเป็นธรรมชาติ
+
+(เว้น 1 บรรทัดว่าง)
+
+[ย่อหน้า 2 — เล่าเรื่องหลักให้เห็นภาพชัดเจน (3-4 บรรทัด)]
+เล่าเรื่องเดียวให้ชัดว่าทีมวิจัยหรือต้นทางเขาทำอะไรสำเร็จ แก้ปัญหาเดิมอย่างไร มีตัวเลขหรือจุดเด่นอะไรที่น่าสนใจ เล่าเป็นภาษาคนธรรมดาที่สละสลวยและแม่นยำตามข้อเท็จจริงต้นฉบับ 100%
+
+(เว้น 1 บรรทัดว่าง)
+
+[ส่วนไอเดียชวนคิดต่อยอด — แบ่งหัวข้อย่อยสั้นๆ ให้อ่านง่าย (3-4 บรรทัด)]
+มีประโยคเกริ่นสั้นๆ 1 บรรทัด (เช่น "พอมองกลับมาที่บ้านเรา เรื่องนี้ต่อยอดได้น่าสนใจเลยครับ" หรือ "จุดที่น่าหยิบมาปรับใช้กับธุรกิจบ้านเรา:") แล้วขึ้นบรรทัดใหม่แยกเป็นข้อย่อยสั้นๆ 2-3 ข้อด้วยเครื่องหมาย • (แต่ละข้อสั้น กระชับ ประโยคเดียวจบ อ่านปุ๊บเห็นภาพทำตามได้จริง ไม่เขียนยาวเยิ่นเย้อ)
+
+(เว้น 1 บรรทัดว่าง)
+
+[ย่อหน้าปิดท้าย — ชวนคุยอย่างอบอุ่นสุภาพ (1-2 บรรทัด)]${softTieInRule}
+ปิดท้ายด้วยคำถามสั้นๆ เป็นธรรมชาติ ชวนให้คนอ่านอยากพิมพ์แชร์มุมมองของตัวเองในคอมเมนต์
+
+สเปกพาดหัวบนภาพ Artwork:
+- HEADLINE_1, HEADLINE_2, HEADLINE_3: พาดหัวหลัก 3 บรรทัดสั้นๆ คมๆ ภาษาคนเข้าใจทันที (บรรทัดละ 14-20 ตัวอักษร)
+- SUBHEADLINE: พาดหัวรอง 1 บรรทัดสรุปใจความสำคัญ (24-40 ตัวอักษร)
+- HASHTAGS: แฮชแท็กเฉพาะเรื่องนั้น 3 คำ (ห้ามซ้ำกับ #STeP #CMUSTeP #MakeInnovationSimple #มช #CMU)${recentBlock}
+
+ส่งคำตอบตามแท็กนี้เท่านั้น:
+<HEADLINE_1>...</HEADLINE_1>
+<HEADLINE_2>...</HEADLINE_2>
+<HEADLINE_3>...</HEADLINE_3>
+<SUBHEADLINE>...</SUBHEADLINE>
 <CAPTION>
-บรรทัดที่ 1 ...
-บรรทัดที่ 2 ...
-บรรทัดที่ 3 ...
-บรรทัดที่ 4 ...
-บรรทัดที่ 5 ...
-บรรทัดที่ 6 ...
-บรรทัดที่ 7 ...
-บรรทัดที่ 8 คำถามสุภาพชวนแสดงความคิดเห็น ... ครับ
+(เขียนเนื้อหาตามโครงสร้างย่อหน้าและเว้นบรรทัดว่างให้อ่านสบายตาที่สุดตรงนี้)
 </CAPTION>
-<HASHTAGS>#คำเฉพาะ1 #คำเฉพาะ2 #คำเฉพาะ3</HASHTAGS>`;
+<HASHTAGS>#แท็ก1 #แท็ก2 #แท็ก3</HASHTAGS>`;
 }
 
 export async function composeHumanStiEditorial(
@@ -511,36 +461,34 @@ export async function composeHumanStiEditorial(
     recentHeadlines
   );
 
-  // Pass 1: Claude Storyteller
-  const pass1Prompt = `ข้อมูลต้นน้ำภาษาอังกฤษ:
-- แหล่งที่มาต้นฉบับ: ${article.sourceName}
-- หัวข้อต้นฉบับ: ${article.title}
-- สรุปสาระสำคัญ: ${article.summary}
-- เนื้อหาต้นฉบับ:
+  const pass1Prompt = `ข่าวต้นน้ำภาษาอังกฤษ:
+- แหล่งที่มา: ${article.sourceName}
+- หัวข้อข่าว: ${article.title}
+- สาระสำคัญ: ${article.summary}
+- รายละเอียด:
 ${article.fullBodyExcerpt}
 
-กรุณาเรียบเรียงพาดหัว Artwork, เนื้อหาข่าวความยาวประมาณ 10-13 บรรทัด (ภาษามนุษย์ สุภาพ วงเล็บคำภาษาอังกฤษเฉพาะคำสำคัญ เปรียบเทียบเข้าใจง่าย และให้ไอเดียนำไปต่อยอดได้จริง) และแฮชแท็กเฉพาะข่าว 3 คำ ตามแท็ก <HEADLINE_1>..<HASHTAGS> ที่กำหนด`;
+กรุณาเขียนพาดหัวบนภาพและบทความโพสต์โซเชียลตามโครงสร้างย่อหน้าที่อ่านสบายตา ภาษามนุษย์ธรรมชาติ สุภาพ เข้าใจง่ายที่สุด`;
 
-  const pass1 = await callClaudeOrFallbackJson(sysPrompt, pass1Prompt, settings);
+  const pass1 = await callClaudeOrFallback(sysPrompt, pass1Prompt, settings);
 
-  // Pass 2: Senior Human Editor Polish & Anti-AI Verification
-  const pass2Prompt = `ตรวจทานและขัดเกลาดราฟต์ข่าวด้านล่างนี้เทียบกับต้นฉบับภาษาอังกฤษ ให้แนบเนียนเหมือนนักเขียนมนุษย์ตัวจริงของทีมสื่อสารองค์กร มช. เขียนเอง 100% (ไม่มีใครหรือระบบตรวจจับ AI มองออกว่าเป็นข้อความจาก AI):
+  // Pass 2: Human Readability & Rhythm Editor (specifically strips stiff phrasing, excessive quotes/English, and fixes paragraph breathing room)
+  const pass2Prompt = `คุณคือบรรณาธิการตรวจต้นฉบับขั้นสุดท้าย กรุณาอ่านดราฟต์ด้านล่างนี้ออกเสียงในใจ แล้วเกลาให้ "อ่านลื่น สบายตา และเป็นภาษามนุษย์แท้ๆ 100%" เทียบกับข้อเท็จจริงต้นฉบับ ("${article.title}"):
 
-ต้นฉบับอ้างอิง: "${article.title}" — ${article.summary}
 ดราฟต์รอบแรก:
 ${pass1.text}
 
-เช็คลิสต์ที่ต้องเกลาให้สมบูรณ์:
-1. ตรวจสอบตัวเลขและข้อเท็จจริงให้ตรงต้นฉบับ 100%
-2. เช็คภาษาให้สุภาพ รื่นหู ไม่มีกลิ่นอายสำนวนแปลจากภาษาอังกฤษ หากประโยคไหนยังดูวิชาการเกินไป ให้เปลี่ยนเป็นการเปรียบเทียบง่ายๆ ที่ชาวบ้านและผู้ประกอบการเข้าใจทันที
-3. เช็ค headlineLines 3 บรรทัด (บรรทัดละ 14-21 ตัวอักษร) และ subheadline 1 บรรทัด (26-44 ตัวอักษร) ไม่ให้ยาวล้นกรอบภาพ
-4. เช็ค CAPTION ให้มีความยาว 10-13 บรรทัด เนื้อหาครบถ้วนนำไปต่อยอดได้จริง มีวงเล็บคำภาษาอังกฤษสำหรับคำเฉพาะสำคัญ จบด้วยประโยคชวนคุยอย่างสุภาพ และมี HASHTAGS เฉพาะข่าวนั้นครบ 3 คำ
+สิ่งที่ต้องเช็คและแก้ทันทีหากพบ:
+1. การเว้นบรรทัดและย่อหน้า: ต้องมีบรรทัดว่างคั่นระหว่างย่อหน้าชัดเจน ไม่กองตัวหนังสือติดกันเป็นพืด และส่วนไอเดียต่อยอดต้องแยกเป็นข้อ • สั้นๆ อ่านสแกนง่ายใน 3 วินาที
+2. ลบวงเล็บภาษาอังกฤษที่ไม่จำเป็นทิ้งทั้งหมด! (เก็บไว้ได้ไม่เกิน 1 จุดเฉพาะชื่อเฉพาะทางวิทยาศาสตร์ที่คนไทยต้องใช้ค้นต่อจริงๆ เท่านั้น ถ้าเป็นคำทั่วไปห้ามมีวงเล็บอังกฤษเด็ดขาด) และลบเครื่องหมาย "..." ที่ครอบคำไทยพร่ำเพรื่อออก
+3. ปรับประโยคที่ยังดูแข็งหรือเหมือนภาษาวิชาการ/ภาษาแปล ให้เป็นประโยคพูดคุยที่สุภาพ นุ่มนวล สละสลวย คนทั่วไปอ่านเพลินและได้ไอเดียไปใช้จริง
+4. เช็คความถูกต้องของข้อเท็จจริงและตัวเลขให้ตรงต้นฉบับ 100%
 ส่งคืนเฉพาะแท็ก <HEADLINE_1> ถึง <HASHTAGS> เท่านั้น`;
 
-  const pass2 = await callClaudeOrFallbackJson(sysPrompt, pass2Prompt, settings);
-  const parsed = parseEditorialJson(pass2.text);
+  const pass2 = await callClaudeOrFallback(sysPrompt, pass2Prompt, settings);
+  const parsed = parseTaggedEditorialOutput(pass2.text);
 
-  if (!parsed.headlineLines.length || !parsed.captionLines.length) {
+  if (!parsed.headlineLines.length || !parsed.captionBodyFormatted) {
     throw new Error("Claude ส่งข้อมูลพาดหัวหรือเนื้อหาข่าวไม่ครบถ้วน");
   }
 
@@ -556,8 +504,8 @@ ${pass1.text}
     costUsd: estimatedCostUsd,
   });
 
-  const captionText = assembleFinalTenLineCaption({
-    captionLines: parsed.captionLines,
+  const captionText = assembleFinalHumanCaption({
+    captionBodyFormatted: parsed.captionBodyFormatted,
     topicHashtags: parsed.topicHashtags,
     photoCredit: article.photoCredit,
     sourceName: article.sourceName,
@@ -597,24 +545,23 @@ export async function reviseEditorialWithFeedback(params: {
     []
   );
 
-  const prompt = `ผู้ตรวจอนุมัติสั่งปรับแก้ไขดราฟต์ข่าวดังนี้:
+  const prompt = `ผู้ตรวจอนุมัติสั่งปรับแก้ดราฟต์ข่าวดังนี้:
 คำสั่งแก้ไข: "${params.feedbackInstruction}"
 
-ข้อมูลข่าวต้นฉบับ:
+ข้อมูลต้นฉบับ:
 - แหล่งที่มา: ${params.sourceName}
 - หัวข้อ: ${params.sourceTitle}
 - สรุป: ${params.sourceSummary}
 
-ดราฟต์ปัจจุบัน:
-- headlineLines: ${JSON.stringify(params.currentHeadlineLines)}
-- subheadline: "${params.currentSubheadline}"
-- captionText:
+ดราฟต์เดิม:
+- พาดหัว: ${JSON.stringify(params.currentHeadlineLines)} / "${params.currentSubheadline}"
+- เนื้อหาเดิม:
 ${params.currentCaptionText}
 
-กรุณาปรับแก้ตามคำสั่งอย่างเคร่งครัด โดยยังคงภาษาสุภาพ เข้าใจง่าย มีวงเล็บภาษาอังกฤษสำหรับคำเฉพาะ ความยาวเนื้อหาประมาณ 10-13 บรรทัดที่ได้ไอเดียต่อยอดจริง และมีแฮชแท็กเฉพาะข่าว 3 คำ ส่งคืนเฉพาะแท็ก <HEADLINE_1> ถึง <HASHTAGS> เท่านั้น`;
+กรุณาเขียนปรับปรุงใหม่ตามคำสั่ง โดยเน้นภาษามนุษย์ธรรมชาติ สุภาพ สละสลวย เว้นย่อหน้าและแบ่งหัวข้อย่อย (•) ให้อ่านง่ายสบายตา ไม่ใส่วงเล็บภาษาอังกฤษพร่ำเพรื่อ ส่งคืนเฉพาะแท็ก <HEADLINE_1> ถึง <HASHTAGS> เท่านั้น`;
 
-  const res = await callClaudeOrFallbackJson(sysPrompt, prompt, params.settings);
-  const parsed = parseEditorialJson(res.text);
+  const res = await callClaudeOrFallback(sysPrompt, prompt, params.settings);
+  const parsed = parseTaggedEditorialOutput(res.text);
 
   await recordClaudeTokenUsage({
     promptTokens: res.promptTokens,
@@ -623,8 +570,8 @@ ${params.currentCaptionText}
     costUsd: res.costUsd,
   });
 
-  const captionText = assembleFinalTenLineCaption({
-    captionLines: parsed.captionLines,
+  const captionText = assembleFinalHumanCaption({
+    captionBodyFormatted: parsed.captionBodyFormatted,
     topicHashtags: parsed.topicHashtags,
     photoCredit: params.photoCredit,
     sourceName: params.sourceName,

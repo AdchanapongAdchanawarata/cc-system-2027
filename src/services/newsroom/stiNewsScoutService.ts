@@ -292,6 +292,13 @@ const EXCLUDED_TOPIC_KEYWORDS = [
   "horoscope",
   "deal alert",
   "promo code",
+  "three stories",
+  "weekly roundup",
+  "news roundup",
+  "in brief",
+  "what’s next for",
+  "what's next for",
+  "predictions for",
 ];
 
 const AI_IMAGE_METADATA_MARKERS = [

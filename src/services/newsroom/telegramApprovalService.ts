@@ -11,6 +11,7 @@ const PILLAR_BADGE_LABELS: Record<ContentPillarKey, string> = {
   agritech_value: "นวัตกรรมเกษตรมูลค่าสูง & แปรรูปเพิ่มรายได้",
   regional_economy: "เศรษฐกิจ & โอกาสธุรกิจภูมิภาคเหนือ",
   startup_playbook: "สตาร์ทอัพ & เคล็ดลับทำธุรกิจ SME",
+  monthly_highlights: "MONTHLY HIGHLIGHTS • สรุปข่าวเด่นประจำเดือน",
 };
 import { OpenRouterBudgetStatus } from "./editorialAiService";
 
@@ -135,7 +136,9 @@ export async function sendTelegramApprovalCard(params: {
       (params.post.pillar && PILLAR_BADGE_LABELS[params.post.pillar]) ||
       getEveningPillarForDate(params.post.targetPublishDate).labelThai;
     const slotBadge =
-      slot === "evening"
+      slot === "monthly_highlights"
+        ? `🌟 <b>รอบเที่ยงวันสิ้นเดือน ${params.publishTimeBkk} น. (MONTHLY HIGHLIGHTS)</b>`
+        : slot === "evening"
         ? `🌙 <b>รอบค่ำ ${params.publishTimeBkk} น. (${pillarLabel})</b>`
         : `🌅 <b>รอบเช้า ${params.publishTimeBkk} น. (${
             PILLAR_BADGE_LABELS[params.post.pillar || "global_viral_sti"]
@@ -227,7 +230,11 @@ export async function sendTelegramApprovalCard(params: {
 
     // For 10-line full captions (> 1,005 chars), send Retina Artwork photo first, then reply with full caption + buttons
     const shortPhotoCaption = `🖼️ <b>Artwork ${thaiDate} (${
-      slot === "evening" ? "รอบค่ำ" : "รอบเช้า"
+      slot === "monthly_highlights"
+        ? "Monthly Highlights"
+        : slot === "evening"
+        ? "รอบค่ำ"
+        : "รอบเช้า"
     } ${params.publishTimeBkk} น.)</b> — ${escapeTelegramHtml(
       params.post.headlineLines.join(" ")
     )}`;

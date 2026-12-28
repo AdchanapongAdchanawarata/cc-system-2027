@@ -2,10 +2,13 @@ import {
   ContentPillarKey,
   NewsroomPostRecord,
   NewsroomSlot,
+  formatEnglishMonthYearUpper,
   formatThaiShortDateFromIso,
   getBangkokDateParts,
   getEveningPillarForDate,
+  getLastDayOfMonthIso,
   getNewsroomPostById,
+  isLastDayOfMonthIso,
   loadNewsroomPosts,
   loadNewsroomSettings,
   loadRenderedArtworkBuffer,
@@ -22,7 +25,12 @@ import {
   fetchOpenRouterBudgetStatus,
   reviseEditorialWithFeedback,
 } from "./editorialAiService";
-import { renderStepArtworkJpegBuffer } from "./artworkRenderService";
+import {
+  MonthlyHighlightPhotoCard,
+  renderMonthlyHighlightsArtworkJpegBuffer,
+  renderStepArtworkJpegBuffer,
+} from "./artworkRenderService";
+import { prepareMonthlyHighlightsBundle } from "./monthlyHighlightsService";
 import {
   escapeTelegramHtml,
   sendTelegramApprovalCard,
@@ -178,6 +186,130 @@ export async function generateDraftAndDispatchTelegram(options: {
   };
 }
 
+export async function generateMonthlyHighlightsAndDispatchTelegram(options: {
+  appOrigin: string;
+  targetPublishDate?: string; // defaults to last day of current month (12:00 noon)
+  desiredCount?: number;
+  sendToTelegram?: boolean;
+  actor?: string;
+}): Promise<{
+  post: NewsroomPostRecord;
+  telegramSent: boolean;
+  telegramError?: string;
+  engineUsed: string;
+}> {
+  const settings = await loadNewsroomSettings();
+  const existingPosts = await loadNewsroomPosts();
+  const nowBkk = getBangkokDateParts(0);
+
+  let defaultLastDay = getLastDayOfMonthIso(nowBkk.yyyy, nowBkk.mmNum);
+  // If today is already the last day of the month AND past 13:00, target next month's last day
+  if (nowBkk.dateStr === defaultLastDay && nowBkk.hours >= 13) {
+    const nextMonth = nowBkk.mmNum === 12 ? 1 : nowBkk.mmNum + 1;
+    const nextYear = nowBkk.mmNum === 12 ? nowBkk.yyyy + 1 : nowBkk.yyyy;
+    defaultLastDay = getLastDayOfMonthIso(nextYear, nextMonth);
+  }
+
+  const targetPublishDate = options.targetPublishDate || defaultLastDay;
+  const thaiDateShort = formatThaiShortDateFromIso(targetPublishDate);
+  const slotTimeBkk = settings.monthlyHighlightsPublishTimeBkk || "12:00";
+
+  const bundle = await prepareMonthlyHighlightsBundle({
+    targetPublishDate,
+    existingPosts,
+    settings,
+    desiredCount: options.desiredCount || 5,
+  });
+
+  const jpegBuffer = await renderMonthlyHighlightsArtworkJpegBuffer({
+    monthYearEnUpper: bundle.monthYearEnUpper,
+    thaiDateShort,
+    items: bundle.photoCards,
+    accentColor: settings.accentColor || "#FFC509",
+    customLogoDataUri: settings.customLogoDataUri,
+  });
+
+  const postId = `sti_${targetPublishDate}_monthly_${Date.now().toString(36)}`;
+  const artworkPublicUrl = await saveRenderedArtworkBuffer(
+    postId,
+    jpegBuffer,
+    options.appOrigin
+  );
+
+  const primaryStory = bundle.items[0];
+  const nowIso = new Date().toISOString();
+  let post: NewsroomPostRecord = {
+    id: postId,
+    targetPublishDate,
+    slot: "monthly_highlights",
+    pillar: "monthly_highlights",
+    status: "draft_pending_approval",
+    sourceName: `รวม ${bundle.items.length} ข่าวเด่น (${bundle.items
+      .map((i) => i.photoCredit)
+      .join(", ")})`,
+    sourceUrl: primaryStory.sourceUrl,
+    sourceTitle: `MONTHLY HIGHLIGHTS — ${bundle.monthYearEnUpper}`,
+    sourceSummary: bundle.items.map((i) => i.titleEn).join(" | "),
+    sourceImageUrl: primaryStory.imageUrl,
+    photoCredit: bundle.items.map((i) => i.photoCredit).join(", "),
+    photoPosition: "50% 25%",
+    headlineLines: bundle.headlineLines,
+    subheadline: bundle.subheadline,
+    captionText: bundle.captionText,
+    artworkPublicUrl,
+    monthlyHighlightItems: bundle.items,
+    promptTokens: bundle.promptTokens,
+    completionTokens: bundle.completionTokens,
+    totalTokens: bundle.totalTokens,
+    estimatedCostUsd: bundle.estimatedCostUsd,
+    revisionHistory: [
+      {
+        timestamp: nowIso,
+        actor: options.actor || `AI Monthly Editor (${bundle.engineUsed})`,
+        note: `สร้างคอลลาจ MONTHLY HIGHLIGHTS (${bundle.monthYearEnUpper} • ${bundle.items.length} ข่าวเด่น)`,
+      },
+    ],
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  let telegramSent = false;
+  let telegramError: string | undefined;
+
+  if (
+    options.sendToTelegram !== false &&
+    settings.telegramBotToken &&
+    settings.telegramChatId
+  ) {
+    const budgetStatus = await fetchOpenRouterBudgetStatus(settings).catch(
+      () => undefined
+    );
+    const tgRes = await sendTelegramApprovalCard({
+      botToken: settings.telegramBotToken,
+      chatId: settings.telegramChatId,
+      post,
+      jpegBuffer,
+      publishTimeBkk: slotTimeBkk,
+      budgetStatus,
+    });
+    if (tgRes.ok) {
+      telegramSent = true;
+      post.telegramMessageId = tgRes.messageId;
+      post.telegramChatId = settings.telegramChatId;
+    } else {
+      telegramError = tgRes.error;
+    }
+  }
+
+  post = await upsertNewsroomPost(post);
+  return {
+    post,
+    telegramSent,
+    telegramError,
+    engineUsed: bundle.engineUsed,
+  };
+}
+
 export async function updateOrReviseDraftPost(params: {
   postId: string;
   appOrigin: string;
@@ -237,31 +369,65 @@ export async function updateOrReviseDraftPost(params: {
     addCost = revised.estimatedCostUsd;
   }
 
-  let photoBuf = params.replacementPhotoBuffer;
-  let photoMime = params.replacementPhotoMime || "image/jpeg";
-  if (!photoBuf) {
-    const fetched = await fetchAndVerifyRealPressPhoto(existing.sourceImageUrl);
-    if (!fetched.ok || !fetched.buffer) {
-      throw new Error(
-        `ไม่สามารถโหลดภาพข่าวต้นฉบับเพื่อเรนเดอร์ใหม่ได้ (${fetched.reason})`
-      );
-    }
-    photoBuf = fetched.buffer;
-    photoMime = fetched.mimeType || "image/jpeg";
-  }
-
   const thaiDateShort = formatThaiShortDateFromIso(existing.targetPublishDate);
-  const photoDataUri = `data:${photoMime};base64,${photoBuf.toString("base64")}`;
+  let jpegBuffer: Buffer;
 
-  const jpegBuffer = await renderStepArtworkJpegBuffer({
-    photoDataUri,
-    thaiDateShort,
-    headlineLines,
-    subheadline,
-    accentColor: settings.accentColor,
-    photoPosition,
-    customLogoDataUri: settings.customLogoDataUri,
-  });
+  if (
+    existing.slot === "monthly_highlights" &&
+    Array.isArray(existing.monthlyHighlightItems) &&
+    existing.monthlyHighlightItems.length >= 3
+  ) {
+    const cards: MonthlyHighlightPhotoCard[] = [];
+    for (const item of existing.monthlyHighlightItems) {
+      const fetched = await fetchAndVerifyRealPressPhoto(item.imageUrl);
+      if (fetched.ok && fetched.buffer && fetched.mimeType) {
+        cards.push({
+          photoDataUri: `data:${fetched.mimeType};base64,${fetched.buffer.toString(
+            "base64"
+          )}`,
+          badgeTagThai: item.badgeTagThai,
+          sourceLabel: item.photoCredit || item.sourceName,
+        });
+      }
+    }
+    const monthEn =
+      headlineLines[2] ||
+      formatEnglishMonthYearUpper(existing.targetPublishDate);
+    jpegBuffer = await renderMonthlyHighlightsArtworkJpegBuffer({
+      monthYearEnUpper: monthEn,
+      thaiDateShort,
+      items: cards,
+      accentColor: settings.accentColor || "#FFC509",
+      customLogoDataUri: settings.customLogoDataUri,
+    });
+  } else {
+    let photoBuf = params.replacementPhotoBuffer;
+    let photoMime = params.replacementPhotoMime || "image/jpeg";
+    if (!photoBuf) {
+      const fetched = await fetchAndVerifyRealPressPhoto(
+        existing.sourceImageUrl
+      );
+      if (!fetched.ok || !fetched.buffer) {
+        throw new Error(
+          `ไม่สามารถโหลดภาพข่าวต้นฉบับเพื่อเรนเดอร์ใหม่ได้ (${fetched.reason})`
+        );
+      }
+      photoBuf = fetched.buffer;
+      photoMime = fetched.mimeType || "image/jpeg";
+    }
+    const photoDataUri = `data:${photoMime};base64,${photoBuf.toString(
+      "base64"
+    )}`;
+    jpegBuffer = await renderStepArtworkJpegBuffer({
+      photoDataUri,
+      thaiDateShort,
+      headlineLines,
+      subheadline,
+      accentColor: settings.accentColor,
+      photoPosition,
+      customLogoDataUri: settings.customLogoDataUri,
+    });
+  }
 
   const artworkPublicUrl = await saveRenderedArtworkBuffer(
     existing.id,
@@ -271,7 +437,9 @@ export async function updateOrReviseDraftPost(params: {
 
   const slot = existing.slot || "morning";
   const slotTimeBkk =
-    slot === "evening"
+    slot === "monthly_highlights"
+      ? settings.monthlyHighlightsPublishTimeBkk || "12:00"
+      : slot === "evening"
       ? settings.eveningPublishTimeBkk || "20:30"
       : settings.publishTimeBkk || "08:30";
 
@@ -361,7 +529,9 @@ export async function approvePostAndSyncFacebookPlanner(params: {
 
   const slot = post.slot || "morning";
   const slotTimeBkk =
-    slot === "evening"
+    slot === "monthly_highlights"
+      ? settings.monthlyHighlightsPublishTimeBkk || "12:00"
+      : slot === "evening"
       ? settings.eveningPublishTimeBkk || "20:30"
       : settings.publishTimeBkk || "08:30";
 
@@ -551,7 +721,11 @@ export async function executePublishForApprovedPost(postId: string): Promise<{
         : "";
 
     const slotLabel =
-      (saved.slot || "morning") === "evening" ? "รอบค่ำ" : "รอบเช้า";
+      saved.slot === "monthly_highlights"
+        ? "สรุปเด่นประจำเดือน (Monthly Highlights)"
+        : (saved.slot || "morning") === "evening"
+        ? "รอบค่ำ"
+        : "รอบเช้า";
     const msg = anySuccess
       ? `🚀 <b>โพสต์ข่าว${slotLabel}ขึ้นโซเชียลอัตโนมัติสำเร็จแล้วครับ!</b>\n` +
         `📌 ${escapeTelegramHtml(saved.headlineLines.join(" "))}\n` +
@@ -588,14 +762,23 @@ function getPlannedDraftTargetsForToday(params: {
   dayOfWeek: number;
   approvalScheduleMode: "weekday_plus_friday_weekend_batch" | "daily";
   enableEveningSlot: boolean;
+  enableMonthlyHighlights: boolean;
 }): Array<{ targetDate: string; slot: NewsroomSlot }> {
-  const slots: NewsroomSlot[] = params.enableEveningSlot
+  const dailySlots: NewsroomSlot[] = params.enableEveningSlot
     ? ["morning", "evening"]
     : ["morning"];
 
+  const buildTargetsForDate = (ds: string) => {
+    const list: Array<{ targetDate: string; slot: NewsroomSlot }> =
+      dailySlots.map((slot) => ({ targetDate: ds, slot }));
+    if (params.enableMonthlyHighlights && isLastDayOfMonthIso(ds)) {
+      list.push({ targetDate: ds, slot: "monthly_highlights" });
+    }
+    return list;
+  };
+
   if (params.approvalScheduleMode === "daily") {
-    const d1 = getBangkokDateParts(1).dateStr;
-    return slots.map((slot) => ({ targetDate: d1, slot }));
+    return buildTargetsForDate(getBangkokDateParts(1).dateStr);
   }
 
   // Option B: Weekday daily + Friday weekend batch
@@ -605,20 +788,15 @@ function getPlannedDraftTargetsForToday(params: {
 
   if (params.dayOfWeek === 5) {
     // Friday 10:00 -> Prepare Sat (+1), Sun (+2), and Mon (+3)
-    const offsets = [1, 2, 3];
     const targets: Array<{ targetDate: string; slot: NewsroomSlot }> = [];
-    for (const off of offsets) {
-      const ds = getBangkokDateParts(off).dateStr;
-      for (const slot of slots) {
-        targets.push({ targetDate: ds, slot });
-      }
+    for (const off of [1, 2, 3]) {
+      targets.push(...buildTargetsForDate(getBangkokDateParts(off).dateStr));
     }
     return targets;
   }
 
   // Mon..Thu -> Prepare tomorrow (+1)
-  const d1 = getBangkokDateParts(1).dateStr;
-  return slots.map((slot) => ({ targetDate: d1, slot }));
+  return buildTargetsForDate(getBangkokDateParts(1).dateStr);
 }
 
 export async function runNewsroomScheduledCycle(params: {
@@ -652,6 +830,11 @@ export async function runNewsroomScheduledCycle(params: {
     const [pubMH, pubMM] = (settings.publishTimeBkk || "08:30")
       .split(":")
       .map((n) => Number(n || 0));
+    const [pubNoonH, pubNoonM] = (
+      settings.monthlyHighlightsPublishTimeBkk || "12:00"
+    )
+      .split(":")
+      .map((n) => Number(n || 0));
     const [pubEH, pubEM] = (settings.eveningPublishTimeBkk || "20:30")
       .split(":")
       .map((n) => Number(n || 0));
@@ -661,6 +844,7 @@ export async function runNewsroomScheduledCycle(params: {
 
     const nowMinutes = today.hours * 60 + today.minutes;
     const pubMorningMinutes = pubMH * 60 + pubMM;
+    const pubMonthlyNoonMinutes = pubNoonH * 60 + pubNoonM;
     const pubEveningMinutes = pubEH * 60 + pubEM;
     const draftMinutes = draftH * 60 + draftM;
 
@@ -678,6 +862,27 @@ export async function runNewsroomScheduledCycle(params: {
       if (dueMorning) {
         const pubRes = await executePublishForApprovedPost(dueMorning.id);
         actionsRun.push(`published_morning:${dueMorning.id}:ok=${pubRes.ok}`);
+      }
+    }
+
+    // 1A-2. LAST DAY OF MONTH NOON (12:00 น. BKK): Publish APPROVED Monthly Highlights collage!
+    if (
+      settings.enableMonthlyHighlights !== false &&
+      isLastDayOfMonthIso(today.dateStr) &&
+      (params.forceJob === "publish" ||
+        (!params.forceJob && nowMinutes >= pubMonthlyNoonMinutes))
+    ) {
+      const dueMonthly = posts.find(
+        (p) =>
+          p.targetPublishDate === today.dateStr &&
+          p.slot === "monthly_highlights" &&
+          p.status === "approved_scheduled"
+      );
+      if (dueMonthly) {
+        const pubRes = await executePublishForApprovedPost(dueMonthly.id);
+        actionsRun.push(
+          `published_monthly_highlights:${dueMonthly.id}:ok=${pubRes.ok}`
+        );
       }
     }
 
@@ -710,6 +915,7 @@ export async function runNewsroomScheduledCycle(params: {
         approvalScheduleMode:
           settings.approvalScheduleMode || "weekday_plus_friday_weekend_batch",
         enableEveningSlot: settings.enableEveningSlot !== false,
+        enableMonthlyHighlights: settings.enableMonthlyHighlights !== false,
       });
 
       let generatedInThisCall = 0;
@@ -724,16 +930,24 @@ export async function runNewsroomScheduledCycle(params: {
               p.status === "published")
         );
         if (!alreadyExists) {
-          const gen = await generateDraftAndDispatchTelegram({
-            appOrigin: params.appOrigin,
-            targetPublishDate: t.targetDate,
-            slot: t.slot,
-            sendToTelegram: true,
-            actor:
-              today.dayOfWeek === 5
-                ? "Cloud Friday Weekend-Batch Scheduler"
-                : "Cloud Daily 10:00 Scheduler",
-          });
+          const gen =
+            t.slot === "monthly_highlights"
+              ? await generateMonthlyHighlightsAndDispatchTelegram({
+                  appOrigin: params.appOrigin,
+                  targetPublishDate: t.targetDate,
+                  sendToTelegram: true,
+                  actor: "Cloud End-of-Month Highlights Scheduler",
+                })
+              : await generateDraftAndDispatchTelegram({
+                  appOrigin: params.appOrigin,
+                  targetPublishDate: t.targetDate,
+                  slot: t.slot,
+                  sendToTelegram: true,
+                  actor:
+                    today.dayOfWeek === 5
+                      ? "Cloud Friday Weekend-Batch Scheduler"
+                      : "Cloud Daily 10:00 Scheduler",
+                });
           posts.unshift(gen.post);
           generatedInThisCall++;
           actionsRun.push(

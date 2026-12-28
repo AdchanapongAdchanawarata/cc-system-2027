@@ -18,14 +18,25 @@ export type NewsroomPostStatus =
   | "rejected"
   | "failed";
 
-export type NewsroomSlot = "morning" | "evening";
+export type NewsroomSlot = "morning" | "evening" | "monthly_highlights";
 
 export type ContentPillarKey =
   | "global_viral_sti"
   | "cosmetic_health_food"
   | "agritech_value"
   | "regional_economy"
-  | "startup_playbook";
+  | "startup_playbook"
+  | "monthly_highlights";
+
+export interface MonthlyHighlightStoryItem {
+  titleEn: string;
+  badgeTagThai: string;
+  summaryLineThai: string;
+  sourceName: string;
+  photoCredit: string;
+  sourceUrl: string;
+  imageUrl: string;
+}
 
 export interface PostEngagementStats {
   fbLikes: number;
@@ -54,6 +65,7 @@ export interface NewsroomPostRecord {
   subheadline: string;
   captionText: string;
   artworkPublicUrl: string;
+  monthlyHighlightItems?: MonthlyHighlightStoryItem[];
   promptTokens?: number;
   completionTokens?: number;
   totalTokens?: number;
@@ -89,6 +101,8 @@ export interface NewsroomSettings {
   publishTimeBkk: string; // default "08:30" (Morning Global STI)
   eveningPublishTimeBkk: string; // default "20:30" (Evening Practical Innovation)
   enableEveningSlot: boolean; // default true
+  enableMonthlyHighlights: boolean; // default true
+  monthlyHighlightsPublishTimeBkk: string; // default "12:00" (Noon on Last Day of Month)
   approvalScheduleMode: "weekday_plus_friday_weekend_batch" | "daily"; // default Option B
   enableEngagementLearning: boolean; // default true
   enableSoftStepTieIn: boolean; // default true
@@ -119,6 +133,8 @@ export const DEFAULT_NEWSROOM_SETTINGS: NewsroomSettings = {
   publishTimeBkk: "08:30",
   eveningPublishTimeBkk: "20:30",
   enableEveningSlot: true,
+  enableMonthlyHighlights: true,
+  monthlyHighlightsPublishTimeBkk: "12:00",
   approvalScheduleMode: "weekday_plus_friday_weekend_batch",
   enableEngagementLearning: true,
   enableSoftStepTieIn: true,
@@ -282,6 +298,70 @@ export function formatThaiShortDateFromIso(yyyyMmDd: string): string {
     "ธ.ค.",
   ];
   return `${dd} ${thaiShortMonths[mmIdx] || "ม.ค."} ${yyyy + 543}`;
+}
+
+export function getLastDayOfMonthNumber(year: number, month1to12: number): number {
+  return new Date(Date.UTC(year, month1to12, 0)).getUTCDate();
+}
+
+export function getLastDayOfMonthIso(year: number, month1to12: number): string {
+  const lastDay = getLastDayOfMonthNumber(year, month1to12);
+  return `${year}-${String(month1to12).padStart(2, "0")}-${String(
+    lastDay
+  ).padStart(2, "0")}`;
+}
+
+export function isLastDayOfMonthIso(yyyyMmDd: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(yyyyMmDd.trim());
+  if (!m) return false;
+  const yyyy = Number(m[1]);
+  const mm = Number(m[2]);
+  const dd = Number(m[3]);
+  return dd === getLastDayOfMonthNumber(yyyy, mm);
+}
+
+export function formatEnglishMonthYearUpper(yyyyMmOrIso: string): string {
+  const m = /^(\d{4})-(\d{2})/.exec(yyyyMmOrIso.trim());
+  const now = getBangkokDateParts(0);
+  const yyyy = m ? Number(m[1]) : now.yyyy;
+  const mmIdx = m ? Number(m[2]) - 1 : now.mmNum - 1;
+  const enMonths = [
+    "JANUARY",
+    "FEBRUARY",
+    "MARCH",
+    "APRIL",
+    "MAY",
+    "JUNE",
+    "JULY",
+    "AUGUST",
+    "SEPTEMBER",
+    "OCTOBER",
+    "NOVEMBER",
+    "DECEMBER",
+  ];
+  return `${enMonths[mmIdx] || "DECEMBER"} ${yyyy}`;
+}
+
+export function formatThaiFullMonthYear(yyyyMmOrIso: string): string {
+  const m = /^(\d{4})-(\d{2})/.exec(yyyyMmOrIso.trim());
+  const now = getBangkokDateParts(0);
+  const yyyy = m ? Number(m[1]) : now.yyyy;
+  const mmIdx = m ? Number(m[2]) - 1 : now.mmNum - 1;
+  const thaiMonths = [
+    "มกราคม",
+    "กุมภาพันธ์",
+    "มีนาคม",
+    "เมษายน",
+    "พฤษภาคม",
+    "มิถุนายน",
+    "กรกฎาคม",
+    "สิงหาคม",
+    "กันยายน",
+    "ตุลาคม",
+    "พฤศจิกายน",
+    "ธันวาคม",
+  ];
+  return `${thaiMonths[mmIdx] || "ธันวาคม"} ${yyyy + 543}`;
 }
 
 async function readOkrSettingRaw(key: string): Promise<string | null> {

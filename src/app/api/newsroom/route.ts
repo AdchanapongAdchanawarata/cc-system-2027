@@ -24,6 +24,7 @@ import {
   approvePostAndSyncFacebookPlanner,
   executePublishForApprovedPost,
   generateDraftAndDispatchTelegram,
+  generateMonthlyHighlightsAndDispatchTelegram,
   rejectPostAndCancelFacebookSchedule,
   updateOrReviseDraftPost,
 } from "@/services/newsroom/newsroomOrchestrator";
@@ -249,6 +250,30 @@ export async function POST(request: Request) {
               check.igUsername ? ` + IG @${check.igUsername}` : ""
             } พร้อมใช้งาน 100%`
           : check.error,
+      });
+    }
+
+    if (
+      action === "generate_monthly_highlights_now" ||
+      (action === "generate_draft_now" && body.slot === "monthly_highlights")
+    ) {
+      const res = await generateMonthlyHighlightsAndDispatchTelegram({
+        appOrigin,
+        targetPublishDate: body.targetPublishDate || undefined,
+        desiredCount: body.desiredCount ? Number(body.desiredCount) : 5,
+        sendToTelegram: body.sendToTelegram !== false,
+        actor: "Admin Sandbox Monthly Highlights",
+      });
+
+      return NextResponse.json({
+        success: true,
+        post: res.post,
+        telegramSent: res.telegramSent,
+        telegramError: res.telegramError,
+        engineUsed: res.engineUsed,
+        message: res.telegramSent
+          ? `สร้างคอลลาจ MONTHLY HIGHLIGHTS (12:00 น. วันสิ้นเดือน) + ส่งตรวจใน Telegram สำเร็จ!`
+          : "สร้างคอลลาจ MONTHLY HIGHLIGHTS สำเร็จแล้ว!",
       });
     }
 

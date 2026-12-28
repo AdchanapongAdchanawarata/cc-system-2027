@@ -15,6 +15,7 @@ import {
 import {
   approvePostAndSyncFacebookPlanner,
   generateDraftAndDispatchTelegram,
+  generateMonthlyHighlightsAndDispatchTelegram,
   rejectPostAndCancelFacebookSchedule,
   updateOrReviseDraftPost,
 } from "@/services/newsroom/newsroomOrchestrator";
@@ -85,7 +86,9 @@ export async function POST(request: Request) {
       if (action === "nr_ok") {
         const thaiDate = formatThaiShortDateFromIso(post.targetPublishDate);
         const slotTime =
-          (post.slot || "morning") === "evening"
+          post.slot === "monthly_highlights"
+            ? settings.monthlyHighlightsPublishTimeBkk || "12:00"
+            : (post.slot || "morning") === "evening"
             ? settings.eveningPublishTimeBkk || "20:30"
             : settings.publishTimeBkk || "08:30";
 
@@ -162,16 +165,25 @@ export async function POST(request: Request) {
           note: "กดปุ่มขอเปลี่ยนข่าวชิ้นใหม่ใน Telegram",
         });
 
-        await generateDraftAndDispatchTelegram({
-          appOrigin,
-          targetPublishDate: post.targetPublishDate,
-          slot: post.slot || "morning",
-          pillarOverride: post.pillar,
-          excludeUrls: [post.sourceUrl],
-          excludeSourceCredits: [post.photoCredit],
-          sendToTelegram: true,
-          actor: `${actorName} (Telegram Next Story)`,
-        });
+        if (post.slot === "monthly_highlights") {
+          await generateMonthlyHighlightsAndDispatchTelegram({
+            appOrigin,
+            targetPublishDate: post.targetPublishDate,
+            sendToTelegram: true,
+            actor: `${actorName} (Telegram Regenerate Monthly Highlights)`,
+          });
+        } else {
+          await generateDraftAndDispatchTelegram({
+            appOrigin,
+            targetPublishDate: post.targetPublishDate,
+            slot: post.slot || "morning",
+            pillarOverride: post.pillar,
+            excludeUrls: [post.sourceUrl],
+            excludeSourceCredits: [post.photoCredit],
+            sendToTelegram: true,
+            actor: `${actorName} (Telegram Next Story)`,
+          });
+        }
         return NextResponse.json({ ok: true });
       }
 
@@ -255,7 +267,9 @@ export async function POST(request: Request) {
           targetDraft.targetPublishDate
         );
         const slotTime =
-          (targetDraft.slot || "morning") === "evening"
+          targetDraft.slot === "monthly_highlights"
+            ? settings.monthlyHighlightsPublishTimeBkk || "12:00"
+            : (targetDraft.slot || "morning") === "evening"
             ? settings.eveningPublishTimeBkk || "20:30"
             : settings.publishTimeBkk || "08:30";
         const { fbPlannerSynced } = await approvePostAndSyncFacebookPlanner({

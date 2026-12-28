@@ -49,6 +49,7 @@ const PILLAR_LABELS_THAI: Record<ContentPillarKey, string> = {
   agritech_value: "นวัตกรรมเกษตร & แปรรูปเพิ่มมูลค่า",
   regional_economy: "เศรษฐกิจภูมิภาค & ธุรกิจภาคเหนือ",
   startup_playbook: "สตาร์ทอัพ & เคล็ดลับทำธุรกิจ SME",
+  monthly_highlights: "MONTHLY HIGHLIGHTS (สรุปข่าวเด่นสิ้นเดือน)",
 };
 
 const TRACKED_TOPIC_KEYWORDS = [

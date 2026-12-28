@@ -32,7 +32,8 @@ type ContentPillarKey =
   | "cosmetic_health_food"
   | "agritech_value"
   | "regional_economy"
-  | "startup_playbook";
+  | "startup_playbook"
+  | "monthly_highlights";
 
 const PILLAR_LABELS: Record<ContentPillarKey, string> = {
   global_viral_sti: "🌍 ข่าววิทย์-เทค & นวัตกรรมโลก",
@@ -40,6 +41,7 @@ const PILLAR_LABELS: Record<ContentPillarKey, string> = {
   agritech_value: "🌱 เกษตรมูลค่าสูง & แปรรูปเพิ่มรายได้",
   regional_economy: "📈 เศรษฐกิจภูมิภาค & ธุรกิจภาคเหนือ",
   startup_playbook: "💡 สตาร์ทอัพ & เคล็ดลับทำธุรกิจ SME",
+  monthly_highlights: "🌟 MONTHLY HIGHLIGHTS (สรุปข่าวเด่นเที่ยงวันสิ้นเดือน)",
 };
 
 interface AnalyzedSocialPostItem {
@@ -71,7 +73,7 @@ interface PillarEngagementSummary {
 interface NewsroomPost {
   id: string;
   targetPublishDate: string;
-  slot?: "morning" | "evening";
+  slot?: "morning" | "evening" | "monthly_highlights";
   pillar?: ContentPillarKey;
   status:
     | "draft_pending_approval"
@@ -302,7 +304,9 @@ export default function AiNewsroomSandboxHub() {
 
   const renderStatusBadge = (p: NewsroomPost) => {
     const slotTime =
-      p.slot === "evening"
+      p.slot === "monthly_highlights"
+        ? settings.monthlyHighlightsPublishTimeBkk || "12:00"
+        : p.slot === "evening"
         ? settings.eveningPublishTimeBkk || "20:30"
         : settings.publishTimeBkk || "08:30";
     switch (p.status) {
@@ -584,6 +588,29 @@ export default function AiNewsroomSandboxHub() {
 
           <button
             type="button"
+            disabled={busyAction !== null}
+            onClick={() =>
+              callAction("gen_monthly", {
+                action: "generate_monthly_highlights_now",
+                sendToTelegram: true,
+              })
+            }
+            className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-black text-[#FFC509] border border-[#FFC509]/40 font-bold text-xs flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
+          >
+            {busyAction === "gen_monthly" ? (
+              <RefreshCw size={14} className="animate-spin" />
+            ) : (
+              <Sparkles size={14} />
+            )}
+            <span>
+              {busyAction === "gen_monthly"
+                ? "กำลังสร้างคอลลาจ Monthly Highlights (3-5 ข่าวเด่น)..."
+                : "🌟 สร้าง Monthly Highlights สิ้นเดือน (12:00 น.) ส่ง Telegram"}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={fetchState}
             disabled={loading || busyAction !== null}
             className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 cursor-pointer ml-auto"
@@ -650,7 +677,11 @@ export default function AiNewsroomSandboxHub() {
               <div>
                 <div className="text-xs font-bold text-slate-800">
                   คิวโพสต์: {selectedPost.targetPublishDate} •{" "}
-                  {selectedPost.slot === "evening"
+                  {selectedPost.slot === "monthly_highlights"
+                    ? `🌟 Monthly Highlights สิ้นเดือน ${
+                        settings.monthlyHighlightsPublishTimeBkk || "12:00"
+                      } น.`
+                    : selectedPost.slot === "evening"
                     ? `🌙 รอบค่ำ ${settings.eveningPublishTimeBkk} น.`
                     : `🌅 รอบเช้า ${settings.publishTimeBkk} น.`}
                 </div>
@@ -673,8 +704,15 @@ export default function AiNewsroomSandboxHub() {
                   {posts.slice(0, 16).map((p) => (
                     <option key={p.id} value={p.id}>
                       [{p.targetPublishDate}{" "}
-                      {p.slot === "evening" ? "20:30" : "08:30"}]{" "}
-                      {p.headlineLines?.[0] || p.sourceTitle.slice(0, 26)}
+                      {p.slot === "monthly_highlights"
+                        ? "12:00 🌟"
+                        : p.slot === "evening"
+                        ? "20:30"
+                        : "08:30"}
+                      ]{" "}
+                      {p.slot === "monthly_highlights"
+                        ? `MONTHLY HIGHLIGHTS (${p.headlineLines?.[2] || ""})`
+                        : p.headlineLines?.[0] || p.sourceTitle.slice(0, 26)}
                     </option>
                   ))}
                 </select>
@@ -1416,6 +1454,21 @@ export default function AiNewsroomSandboxHub() {
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
+                  checked={settings.enableMonthlyHighlights !== false}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      enableMonthlyHighlights: e.target.checked,
+                    })
+                  }
+                />
+                <span>
+                  เปิดโพสต์ MONTHLY HIGHLIGHTS เที่ยงวัน (12:00 น.) ของวันสิ้นเดือนอัตโนมัติ
+                </span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
                   checked={settings.enableSoftStepTieIn !== false}
                   onChange={(e) =>
                     setSettings({
@@ -1450,6 +1503,10 @@ export default function AiNewsroomSandboxHub() {
                   publishTimeBkk: settings.publishTimeBkk,
                   eveningPublishTimeBkk: settings.eveningPublishTimeBkk,
                   enableEveningSlot: settings.enableEveningSlot,
+                  enableMonthlyHighlights:
+                    settings.enableMonthlyHighlights !== false,
+                  monthlyHighlightsPublishTimeBkk:
+                    settings.monthlyHighlightsPublishTimeBkk || "12:00",
                   enableSoftStepTieIn: settings.enableSoftStepTieIn,
                   postSourceInFirstComment: settings.postSourceInFirstComment,
                 };

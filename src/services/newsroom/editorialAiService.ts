@@ -277,7 +277,7 @@ function parseEditorialJson(raw: string): {
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter(Boolean)
-      .slice(0, 10);
+      .slice(0, 15);
     const topicHashtags = extractTag("HASHTAGS")
       .split(/[\s,]+/)
       .map((t) => t.trim())
@@ -319,12 +319,12 @@ function parseEditorialJson(raw: string): {
     ? obj.captionLines
         .map((s: any) => String(s || "").trim())
         .filter(Boolean)
-        .slice(0, 10)
+        .slice(0, 15)
     : String(obj.captionText || "")
         .split(/\r?\n/)
         .map((s) => s.trim())
         .filter(Boolean)
-        .slice(0, 10);
+        .slice(0, 15);
 
   const topicHashtags: string[] = Array.isArray(obj.topicHashtags)
     ? obj.topicHashtags
@@ -358,11 +358,25 @@ function formatCleanSourceCredit(
   return `${pc} (${sn})`;
 }
 
+function cleanTrackingParams(rawUrl: string): string {
+  if (!rawUrl) return "";
+  try {
+    const u = new URL(rawUrl);
+    ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "rss"].forEach((k) =>
+      u.searchParams.delete(k)
+    );
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
 function assembleFinalTenLineCaption(params: {
   captionLines: string[];
   topicHashtags: string[];
   photoCredit: string;
   sourceName: string;
+  sourceUrl?: string;
 }): string {
   const bodyLines = params.captionLines
     .map((line) => {
@@ -378,11 +392,18 @@ function assembleFinalTenLineCaption(params: {
         !/^ภาพและข้อมูล|^ที่มา\s*:|^อ้างอิง\s*:/i.test(l) &&
         !l.startsWith("#STeP")
     )
-    .slice(0, 9);
+    .slice(0, 14);
 
-  // Group into readable 2-3 line paragraphs so mobile FB/IG readers scan effortlessly
+  // Group into clean 3-4 line paragraphs for effortless mobile reading (up to ~12-15 lines total)
   const paragraphs: string[] = [];
-  if (bodyLines.length >= 6) {
+  if (bodyLines.length >= 9) {
+    paragraphs.push(bodyLines.slice(0, 3).join("\n"));
+    paragraphs.push(bodyLines.slice(3, 7).join("\n"));
+    paragraphs.push(bodyLines.slice(7, 10).join("\n"));
+    if (bodyLines.length > 10) {
+      paragraphs.push(bodyLines.slice(10).join("\n"));
+    }
+  } else if (bodyLines.length >= 6) {
     paragraphs.push(bodyLines.slice(0, 2).join("\n"));
     paragraphs.push(bodyLines.slice(2, 5).join("\n"));
     paragraphs.push(bodyLines.slice(5).join("\n"));
@@ -391,14 +412,19 @@ function assembleFinalTenLineCaption(params: {
   }
 
   const credit = formatCleanSourceCredit(params.photoCredit, params.sourceName);
+  const cleanUrl = cleanTrackingParams(params.sourceUrl || "");
+  const creditLine = cleanUrl
+    ? `ภาพและข้อมูลต้นฉบับ: ${credit} (${cleanUrl})`
+    : `ภาพและข้อมูลต้นฉบับ: ${credit}`;
+
   const customTags =
     params.topicHashtags.length > 0
       ? params.topicHashtags.slice(0, 3)
-      : ["#นวัตกรรม", "#เทคโนโลยี", "#ความรู้ธุรกิจ"];
+      : ["#นวัตกรรม", "#เทคโนโลยี", "#ต่อยอดธุรกิจ"];
 
   const hashtagLine = [...MANDATORY_STEP_HASHTAGS, ...customTags].join(" ");
 
-  return `${paragraphs.join("\n\n")}\n\nภาพและข้อมูลต้นฉบับ: ${credit}\n${hashtagLine}`;
+  return `${paragraphs.join("\n\n")}\n\n${creditLine}\n${hashtagLine}`;
 }
 
 function buildEditorialSystemPrompt(
@@ -443,16 +469,16 @@ ${pillarGuide[pillar]}
 
 กฎเหล็กสำคัญที่สุด (ต้องปฏิบัติตาม 100%):
 1. น้ำเสียงสุภาพ อบอุ่น จริงใจ สมเกียรติองค์กรมหาวิทยาลัยเชียงใหม่ (ใช้คำลงท้ายสุภาพ เช่น "ครับ", ไม่ใช้คำสแลงหยาบ) แต่ต้องอ่านเข้าใจง่ายที่สุดแบบ "ชาวบ้าน แม่ค้า หรือคนทั่วไปที่ไม่ใช่สายวิทย์อ่านรอบเดียวเข้าใจทันที"
-2. ห้ามใช้ศัพท์เทคนิคยากๆ ลอยๆ เด็ดขาด! ทุกครั้งที่มีกลไกวิทยาศาสตร์หรือธุรกิจซับซ้อน ต้องใช้ "การเปรียบเทียบกับสิ่งคุ้นเคยในชีวิตประจำวัน" เพื่อให้เห็นภาพชัดเจนและนำไปเล่าต่อได้ง่าย
+2. เมื่อมีคำศัพท์เฉพาะทาง ชื่อเทคโนโลยี ชื่อสารสำคัญ หรือแนวคิดสากล ให้เขียนคำภาษาไทยที่เข้าใจง่าย **พร้อมวงเล็บคำภาษาอังกฤษต้นฉบับกำกับไว้ด้วย** เช่น "อาหารแปรรูปขั้นสูง" (Ultra-Processed Food), "สารสกัดโพลีฟีนอล" (Polyphenols), "การเพิ่มมูลค่าวัสดุเหลือใช้" (Upcycling) แล้วอธิบายต่อด้วยการเปรียบเทียบกับสิ่งคุ้นเคยในชีวิตประจำวัน เพื่อให้ทั้งชาวบ้านเข้าใจทันทีและผู้ประกอบการนำคำศัพท์ไปค้นคว้าต่อยอดได้จริง
 3. ห้ามเขียนสำนวนแปลแข็งๆ หรือคำติดปาก AI เด็ดขาด (ห้ามใช้คำว่า "ปฏิเสธไม่ได้ว่า", "ในยุคปัจจุบัน", "ก้าวกระโดดครั้งสำคัญ", "ในโลกที่หมุนไปอย่างรวดเร็ว", ห้ามเรียง Bullet แข็งๆ, ใช้อีโมจิได้ไม่เกิน 1-2 จุดอย่างพอดี และห้ามเอ่ยชื่อหน่วยงาน NIA เด็ดขาด)
 4. พาดหัวบนภาพ Artwork (สไตล์ CMU STeP):
    - headlineLines: 3 บรรทัดสั้นๆ คมชัด ดึงดูดสายตา (บรรทัดละประมาณ 14-21 ตัวอักษร ไม่ตัดคำกลางพยางค์)
    - subheadline: พาดหัวรอง 1 บรรทัดสรุปประโยชน์ที่จับต้องได้ (ยาวประมาณ 26-44 ตัวอักษร)
-5. ความยาวเนื้อหาข่าว (captionLines): ความยาวประมาณ 8-9 บรรทัด (เมื่อรวมบรรทัดเครดิตและบรรทัด Hashtag ที่ระบบจะต่อท้ายให้ จะรวมเป็น ~10-11 บรรทัดพอดี):
-   - บรรทัด 1-2: เปิดเรื่องอย่างสุภาพน่าสนใจ ชวนให้หยุดอ่านว่าเกิดอะไรขึ้นและใกล้ตัวเราแค่ไหน
-   - บรรทัด 3-5: อธิบายหลักการหรือจุดเด่นด้วยการเปรียบเทียบง่ายๆ พร้อมตัวเลขหรือข้อเท็จจริงจากต้นฉบับ 100% (ห้ามแต่งตัวเลขเอง)
-   - บรรทัด 6-7: สรุปประโยชน์หรือไอเดียการนำไปประยุกต์ใช้จริงในชีวิตหรือธุรกิจ${softTieInRule}
-   - บรรทัดสุดท้ายของเนื้อหา: ประโยคคำถามสุภาพชวนให้ผู้อ่านร่วมแสดงความคิดเห็นแลกเปลี่ยนมุมมองกันใต้โพสต์
+5. ความยาวเนื้อหาข่าว (CAPTION): ความยาวประมาณ 10-13 บรรทัด (เมื่อรวมบรรทัดเครดิตและบรรทัด Hashtag จะรวมเป็น ~12-15 บรรทัด ครอบคลุมเนื้อหาครบถ้วน ไม่ตัดจบสั้นเกินไป จนผู้อ่านได้ไอเดียไปต่อยอดใช้งานได้จริง!):
+   - บรรทัด 1-2: เปิดเรื่องอย่างสุภาพน่าสนใจ ชวนให้หยุดอ่านว่าเกิดอะไรขึ้นและเกี่ยวข้องกับชีวิตหรือธุรกิจของเราอย่างไร
+   - บรรทัด 3-6: สรุปแก่นเนื้อหาสำคัญ กลไก หรือผลวิจัยจากต้นฉบับ (พร้อมวงเล็บคำศัพท์ภาษาอังกฤษเฉพาะจุดสำคัญ + เปรียบเทียบให้เห็นภาพง่ายๆ + ระบุตัวเลข/ข้อเท็จจริงที่แม่นยำ 100%)
+   - บรรทัด 7-10: **ส่วนสำคัญที่สุด — ชี้แนวทางและไอเดียการนำไปประยุกต์ต่อยอดจริง** (เช่น เอาไปปรับใช้กับสินค้าเกษตร เครื่องสำอาง อาหาร ร้านค้า หรือธุรกิจในไทย/ภาคเหนือได้อย่างไรเป็นรูปธรรม)${softTieInRule}
+   - บรรทัดสุดท้ายของเนื้อหา: ประโยคคำถามสุภาพชวนให้ผู้อ่านร่วมแลกเปลี่ยนมุมมองหรือไอเดียใต้โพสต์
 6. topicHashtags: คิดแฮชแท็กภาษาไทยหรืออังกฤษที่ตรงกับหัวใจของข่าวนั้นโดยเฉพาะ จำนวน 3 คำ (ห้ามซ้ำกับ #STeP #CMUSTeP #MakeInnovationSimple #มช #CMU เพราะระบบจะใส่ 5 คำหลักนี้ให้อัตโนมัติ)${recentBlock}
 
 ตอบกลับในรูปแบบแท็กต่อไปนี้เท่านั้น (ห้ามครอบด้วย JSON เพื่อป้องกันเครื่องหมายอัญประกาศภาษาไทยซ้อนกัน):
@@ -493,7 +519,7 @@ export async function composeHumanStiEditorial(
 - เนื้อหาต้นฉบับ:
 ${article.fullBodyExcerpt}
 
-กรุณาเรียบเรียงพาดหัว Artwork, เนื้อหาข่าวความยาวประมาณ 8-9 บรรทัด (ภาษามนุษย์ สุภาพ เปรียบเทียบเข้าใจง่ายชาวบ้านอ่านรู้เรื่องทันที) และแฮชแท็กเฉพาะข่าว 3 คำ ตามแท็ก <HEADLINE_1>..<HASHTAGS> ที่กำหนด`;
+กรุณาเรียบเรียงพาดหัว Artwork, เนื้อหาข่าวความยาวประมาณ 10-13 บรรทัด (ภาษามนุษย์ สุภาพ วงเล็บคำภาษาอังกฤษเฉพาะคำสำคัญ เปรียบเทียบเข้าใจง่าย และให้ไอเดียนำไปต่อยอดได้จริง) และแฮชแท็กเฉพาะข่าว 3 คำ ตามแท็ก <HEADLINE_1>..<HASHTAGS> ที่กำหนด`;
 
   const pass1 = await callClaudeOrFallbackJson(sysPrompt, pass1Prompt, settings);
 
@@ -508,7 +534,7 @@ ${pass1.text}
 1. ตรวจสอบตัวเลขและข้อเท็จจริงให้ตรงต้นฉบับ 100%
 2. เช็คภาษาให้สุภาพ รื่นหู ไม่มีกลิ่นอายสำนวนแปลจากภาษาอังกฤษ หากประโยคไหนยังดูวิชาการเกินไป ให้เปลี่ยนเป็นการเปรียบเทียบง่ายๆ ที่ชาวบ้านและผู้ประกอบการเข้าใจทันที
 3. เช็ค headlineLines 3 บรรทัด (บรรทัดละ 14-21 ตัวอักษร) และ subheadline 1 บรรทัด (26-44 ตัวอักษร) ไม่ให้ยาวล้นกรอบภาพ
-4. เช็ค CAPTION ให้มีความยาว 8-9 บรรทัดกำลังดี จบด้วยประโยคชวนคุยอย่างสุภาพ และมี HASHTAGS เฉพาะข่าวนั้นครบ 3 คำ
+4. เช็ค CAPTION ให้มีความยาว 10-13 บรรทัด เนื้อหาครบถ้วนนำไปต่อยอดได้จริง มีวงเล็บคำภาษาอังกฤษสำหรับคำเฉพาะสำคัญ จบด้วยประโยคชวนคุยอย่างสุภาพ และมี HASHTAGS เฉพาะข่าวนั้นครบ 3 คำ
 ส่งคืนเฉพาะแท็ก <HEADLINE_1> ถึง <HASHTAGS> เท่านั้น`;
 
   const pass2 = await callClaudeOrFallbackJson(sysPrompt, pass2Prompt, settings);
@@ -535,6 +561,7 @@ ${pass1.text}
     topicHashtags: parsed.topicHashtags,
     photoCredit: article.photoCredit,
     sourceName: article.sourceName,
+    sourceUrl: article.sourceUrl,
   });
 
   return {
@@ -556,6 +583,7 @@ export async function reviseEditorialWithFeedback(params: {
   sourceTitle: string;
   sourceSummary: string;
   sourceName: string;
+  sourceUrl?: string;
   photoCredit: string;
   slot?: NewsroomSlot;
   pillar?: ContentPillarKey;
@@ -583,7 +611,7 @@ export async function reviseEditorialWithFeedback(params: {
 - captionText:
 ${params.currentCaptionText}
 
-กรุณาปรับแก้ตามคำสั่งอย่างเคร่งครัด โดยยังคงภาษาสุภาพ เข้าใจง่ายแบบชาวบ้านอ่านรู้เรื่อง ความยาวเนื้อหาประมาณ 8-9 บรรทัด และมีแฮชแท็กเฉพาะข่าว 3 คำ ส่งคืนเฉพาะแท็ก <HEADLINE_1> ถึง <HASHTAGS> เท่านั้น`;
+กรุณาปรับแก้ตามคำสั่งอย่างเคร่งครัด โดยยังคงภาษาสุภาพ เข้าใจง่าย มีวงเล็บภาษาอังกฤษสำหรับคำเฉพาะ ความยาวเนื้อหาประมาณ 10-13 บรรทัดที่ได้ไอเดียต่อยอดจริง และมีแฮชแท็กเฉพาะข่าว 3 คำ ส่งคืนเฉพาะแท็ก <HEADLINE_1> ถึง <HASHTAGS> เท่านั้น`;
 
   const res = await callClaudeOrFallbackJson(sysPrompt, prompt, params.settings);
   const parsed = parseEditorialJson(res.text);
@@ -600,6 +628,7 @@ ${params.currentCaptionText}
     topicHashtags: parsed.topicHashtags,
     photoCredit: params.photoCredit,
     sourceName: params.sourceName,
+    sourceUrl: params.sourceUrl,
   });
 
   return {

@@ -213,6 +213,7 @@ export async function updateOrReviseDraftPost(params: {
       sourceTitle: existing.sourceTitle,
       sourceSummary: existing.sourceSummary,
       sourceName: existing.sourceName,
+      sourceUrl: existing.sourceUrl,
       photoCredit: existing.photoCredit,
       slot: existing.slot,
       pillar: existing.pillar,

@@ -74,6 +74,42 @@ export async function registerTelegramWebhook(params: {
   }
 }
 
+function formatCaptionHtmlForTelegramPreview(
+  rawCaption: string,
+  sourceUrl: string
+): string {
+  const lines = String(rawCaption || "").split(/\r?\n/);
+  return lines
+    .map((line) => {
+      const trimmed = line.trim();
+      // 1. Make "ภาพและข้อมูลต้นฉบับ: ..." line 100% clickable hyperlink in Telegram!
+      if (/^ภาพและข้อมูลต้นฉบับ\s*:/i.test(trimmed) && sourceUrl) {
+        const labelPart = trimmed
+          .replace(/^ภาพและข้อมูลต้นฉบับ\s*:\s*/i, "")
+          .replace(/\s*\(https?:\/\/[^)]+\)\s*$/, "")
+          .trim();
+        return `ภาพและข้อมูลต้นฉบับ: <a href="${escapeTelegramHtml(
+          sourceUrl
+        )}">${escapeTelegramHtml(labelPart || sourceUrl)}</a>`;
+      }
+
+      // 2. Fix Telegram's Thai vowel hashtag highlighting bug (e.g. สระอู / ไม้หันอากาศ breaking purple highlight mid-word)
+      // so every Thai & English hashtag renders 100% full clickable link from start to finish!
+      if (trimmed.includes("#")) {
+        return escapeTelegramHtml(line).replace(
+          /#([\p{L}\p{M}\p{N}_]+)/gu,
+          (_full, tagBody) =>
+            `<a href="https://www.facebook.com/hashtag/${encodeURIComponent(
+              tagBody
+            )}">#${tagBody}</a>`
+        );
+      }
+
+      return escapeTelegramHtml(line);
+    })
+    .join("\n");
+}
+
 export async function sendTelegramApprovalCard(params: {
   botToken: string;
   chatId: string;
@@ -105,15 +141,17 @@ export async function sendTelegramApprovalCard(params: {
         ).toLocaleString()} tokens</code>)`
       : "";
 
+    const formattedCaptionHtml = formatCaptionHtmlForTelegramPreview(
+      params.post.captionText,
+      params.post.sourceUrl
+    );
+
     const previewText =
       `${headerNote}🗞️ <b>ตรวจข่าวล่วงหน้า — กำหนดโพสต์ ${thaiDate}</b>\n` +
       `${slotBadge}\n` +
       `━━━━━━━━━━━━━━━━━━\n` +
-      `${escapeTelegramHtml(params.post.captionText)}\n` +
-      `━━━━━━━━━━━━━━━━━━\n` +
-      `🔗 <b>ต้นน้ำอ้างอิง:</b> <a href="${escapeTelegramHtml(
-        params.post.sourceUrl
-      )}">${escapeTelegramHtml(params.post.sourceName)}</a>` +
+      `${formattedCaptionHtml}\n` +
+      `━━━━━━━━━━━━━━━━━━` +
       `${budgetLine}\n\n` +
       `💡 <i>กด <b>"✅ OK อนุมัติ"</b> ด้านล่าง หรือกด Reply ข้อความนี้เพื่อสั่งแก้สำนวน/ส่งรูปใหม่มาแทนได้เลยครับ</i>`;
 

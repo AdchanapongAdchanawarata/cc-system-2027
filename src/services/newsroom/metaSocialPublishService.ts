@@ -444,13 +444,17 @@ export async function publishApprovedPostToMeta(params: {
     }
   }
 
-  // 2. Publish to Linked Instagram Business Account
+  // 2. Publish to Linked Instagram Business Account (strip raw https URL in IG caption since IG captions don't hyperlink URLs)
   if (params.settings.publishToInstagram && params.settings.metaIgBusinessId) {
+    const cleanIgCaption = params.post.captionText.replace(
+      /^(ภาพและข้อมูลต้นฉบับ\s*:[^\n(]+?)\s*\(https?:\/\/[^)]+\)\s*$/m,
+      "$1"
+    );
     const igRes = await publishToInstagramBusiness({
       igBusinessId: params.settings.metaIgBusinessId,
       pageAccessToken: token,
       artworkPublicJpegUrl: params.post.artworkPublicUrl,
-      captionText: params.post.captionText,
+      captionText: cleanIgCaption,
     });
     if (igRes.ok) {
       igMediaId = igRes.mediaId;

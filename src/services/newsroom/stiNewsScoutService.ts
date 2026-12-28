@@ -702,11 +702,21 @@ async function enrichArticleAndVerifyPhoto(
       }
     }
 
-    const fullBodyExcerpt = paragraphs.join("\n").slice(0, 3200) || ogDesc;
+    const fullBodyExcerpt = paragraphs.join("\n").slice(0, 3600) || ogDesc;
+
+    // Strip noisy UTM / RSS tracking parameters so source URLs are clean and professional
+    let cleanSourceUrl = candidate.link;
+    try {
+      const parsedUrl = new URL(candidate.link);
+      ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "rss"].forEach((p) =>
+        parsedUrl.searchParams.delete(p)
+      );
+      cleanSourceUrl = parsedUrl.toString();
+    } catch {}
 
     return {
       sourceName: candidate.source.name,
-      sourceUrl: candidate.link,
+      sourceUrl: cleanSourceUrl,
       title: candidate.title,
       summary: ogDesc || candidate.description,
       fullBodyExcerpt,

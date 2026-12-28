@@ -2,26 +2,48 @@
 
 import React, { useEffect, useState } from "react";
 import {
+  BarChart3,
   Bot,
   CheckCircle2,
   Clock,
+  DollarSign,
   ExternalLink,
   Image as ImageIcon,
   Link2,
   Lock,
+  Moon,
   RefreshCw,
   Send,
   Settings,
   ShieldCheck,
   Sparkles,
+  Sun,
+  TrendingUp,
   Upload,
   Wand2,
   XCircle,
 } from "lucide-react";
 
+type ContentPillarKey =
+  | "global_viral_sti"
+  | "cosmetic_health_food"
+  | "agritech_value"
+  | "regional_economy"
+  | "startup_playbook";
+
+const PILLAR_LABELS: Record<ContentPillarKey, string> = {
+  global_viral_sti: "🌍 ข่าววิทย์-เทค-นวัตกรรมไวรัลโลก",
+  cosmetic_health_food: "🧴 สุขภาพ • เครื่องสำอาง • อาหารอนาคต",
+  agritech_value: "🌱 เกษตรมูลค่าสูง & แปรรูปเพิ่มรายได้",
+  regional_economy: "📈 เศรษฐกิจภูมิภาค & โอกาสธุรกิจภาคเหนือ",
+  startup_playbook: "💡 ความรู้สตาร์ทอัพ & เคล็ดลับทำธุรกิจ",
+};
+
 interface NewsroomPost {
   id: string;
   targetPublishDate: string;
+  slot?: "morning" | "evening";
+  pillar?: ContentPillarKey;
   status:
     | "draft_pending_approval"
     | "approved_scheduled"
@@ -37,12 +59,33 @@ interface NewsroomPost {
   subheadline: string;
   captionText: string;
   artworkPublicUrl: string;
+  totalTokens?: number;
+  estimatedCostUsd?: number;
   approvedBy?: string;
-  approvedAt?: string;
   fbPermalink?: string;
   igPermalink?: string;
-  publishedAt?: string;
-  errorMessage?: string;
+  engagementStats?: {
+    fbLikes: number;
+    fbComments: number;
+    fbShares: number;
+    igLikes: number;
+    igComments: number;
+    totalScore: number;
+  };
+}
+
+interface ClaudeBudgetStatus {
+  connected: boolean;
+  limitUsd: number;
+  spendUsd: number;
+  remainingUsd: number;
+  resetsAt?: string;
+  monthlyTokensUsed: number;
+  monthlyPromptTokens: number;
+  monthlyCompletionTokens: number;
+  generationsCount: number;
+  modelActive: string;
+  error?: string;
 }
 
 export default function AiNewsroomSandboxHub() {
@@ -53,17 +96,25 @@ export default function AiNewsroomSandboxHub() {
     text: string;
   } | null>(null);
 
-  const [hasGeminiKey, setHasGeminiKey] = useState(false);
+  const [claudeBudget, setClaudeBudget] = useState<ClaudeBudgetStatus | null>(
+    null
+  );
+  const [engagementWeights, setEngagementWeights] = useState<any>(null);
   const [settings, setSettings] = useState<any>({
     enabled: false,
-    aiEngine: "gemini",
+    aiEngine: "claude",
+    claudeModel: "anthropic/claude-sonnet-5.6",
     draftTimeBkk: "10:00",
     publishTimeBkk: "08:30",
+    eveningPublishTimeBkk: "20:30",
+    enableEveningSlot: true,
+    approvalScheduleMode: "weekday_plus_friday_weekend_batch",
+    enableEngagementLearning: true,
+    enableSoftStepTieIn: true,
     accentColor: "#FFC509",
     postSourceInFirstComment: true,
     publishToFacebook: true,
     publishToInstagram: true,
-    enableCcKpiIntegration: false,
     telegramChatId: "",
     metaAppId: "",
     metaPageId: "",
@@ -72,16 +123,16 @@ export default function AiNewsroomSandboxHub() {
     metaIgUsername: "",
   });
 
-  // Token inputs (kept empty unless user pastes a new secret)
+  const [openRouterKeyInput, setOpenRouterKeyInput] = useState("");
   const [tgTokenInput, setTgTokenInput] = useState("");
   const [metaAppSecretInput, setMetaAppSecretInput] = useState("");
   const [metaRawTokenInput, setMetaRawTokenInput] = useState("");
   const [topicHint, setTopicHint] = useState("");
+  const [testPillar, setTestPillar] = useState<string>("auto");
 
   const [posts, setPosts] = useState<NewsroomPost[]>([]);
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
 
-  // Live Studio Editor fields for selected post
   const [editLine1, setEditLine1] = useState("");
   const [editLine2, setEditLine2] = useState("");
   const [editLine3, setEditLine3] = useState("");
@@ -109,7 +160,8 @@ export default function AiNewsroomSandboxHub() {
       const res = await fetch("/api/newsroom");
       const data = await res.json();
       if (data.success) {
-        setHasGeminiKey(Boolean(data.hasGeminiKey));
+        setClaudeBudget(data.claudeBudget || null);
+        setEngagementWeights(data.engagementWeights || null);
         setSettings((prev: any) => ({ ...prev, ...data.settings }));
         const list: NewsroomPost[] = data.posts || [];
         setPosts(list);
@@ -200,18 +252,31 @@ export default function AiNewsroomSandboxHub() {
     .map((s) => s.trim())
     .filter(Boolean).length;
 
-  const renderStatusBadge = (status: NewsroomPost["status"]) => {
-    switch (status) {
+  const budgetPercent = claudeBudget
+    ? Math.min(
+        100,
+        Math.round(
+          (claudeBudget.spendUsd / Math.max(0.01, claudeBudget.limitUsd)) * 100
+        )
+      )
+    : 0;
+
+  const renderStatusBadge = (p: NewsroomPost) => {
+    const slotTime =
+      p.slot === "evening"
+        ? settings.eveningPublishTimeBkk || "20:30"
+        : settings.publishTimeBkk || "08:30";
+    switch (p.status) {
       case "draft_pending_approval":
         return (
           <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-            ⏳ รอกด OK ใน Telegram
+            ⏳ รอกด OK ใน Telegram ({slotTime} น.)
           </span>
         );
       case "approved_scheduled":
         return (
           <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-            ✅ อนุมัติแล้ว (รอโพสต์ {settings.publishTimeBkk} น.)
+            ✅ อนุมัติแล้ว (รอโพสต์ {slotTime} น.)
           </span>
         );
       case "published":
@@ -236,57 +301,195 @@ export default function AiNewsroomSandboxHub() {
   };
 
   return (
-    <div className="space-y-6 pb-8">
-      {/* Top Sandbox Isolation Header */}
+    <div className="space-y-5 pb-8">
+      {/* Top Sandbox Header */}
       <div className="bg-slate-900 text-white rounded-2xl p-5 sm:p-6 border border-slate-800 shadow-lg flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#FFC509] text-slate-950">
-              <Bot size={13} /> CMU STeP Agentic AI Creator
+              <Bot size={13} /> CMU STeP Agentic AI Creator v2.0
             </span>
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-amber-300 border border-amber-500/30">
-              <Lock size={11} /> Admin Sandbox (ซ่อนจากหน้าบ้าน • ไม่นับรวม KPI / Save Cost)
+              <Lock size={11} /> Admin Sandbox (ซ่อนจากหน้าบ้าน • ไม่กระทบ KPI)
             </span>
           </div>
           <h3 className="text-lg sm:text-xl font-bold tracking-tight">
-            ระบบพนักงาน AI ข่าววิทยาศาสตร์ เทคโนโลยี &amp; นวัตกรรมโลก (Cloud 24 ชม.)
+            ระบบพนักงาน AI ข่าววิทย์-เทคโลก (08:30 น.) &amp; นวัตกรรมประยุกต์ใช้จริง 4 แกน (20:30 น.)
           </h3>
           <p className="text-xs text-slate-300 leading-relaxed">
-            คัดข่าวต่างประเทศน่าเชื่อถือ + ภาพถ่ายจริง + เรียบเรียงสำนวนมนุษย์ ≤ 5 บรรทัดด้วย{" "}
-            <strong className="text-[#FFC509]">Gemini Cloud (ฟรี)</strong> + เรนเดอร์ Artwork{" "}
-            <strong className="text-white">1080×1080 ฟอนต์ LINE Seed Sans TH</strong> ส่งตรวจล่วงหน้า 1 วันใน{" "}
-            <strong className="text-sky-300">Telegram ({settings.draftTimeBkk} น.)</strong> ก่อนโพสต์จริงลง{" "}
-            <strong className="text-emerald-300">FB Page (cmustep) &amp; IG ({settings.publishTimeBkk} น.)</strong>
+            เขียนด้วย <strong className="text-[#FFC509]">Claude API (ภาษาสุภาพ เข้าใจง่าย ~10 บรรทัด + Hashtags)</strong> • ภาพถ่ายต้นน้ำจริงเรนเดอร์{" "}
+            <strong className="text-white">@2x Ultra-HD (2160×2160) โลโก้ STeP คมกริบ</strong> • ตารางตรวจ{" "}
+            <strong className="text-sky-300">แบบ B (จ.–พฤ. รายวัน &amp; ศุกร์รวบยอดเสาร์–อาทิตย์)</strong>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={() =>
-              callAction("toggle_auto", {
-                action: "save_settings",
-                settings: { enabled: !settings.enabled },
-              })
-            }
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 border ${
-              settings.enabled
-                ? "bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-400 shadow-md"
-                : "bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700"
-            }`}
-          >
-            <Clock size={15} />
-            <span>
-              {settings.enabled
-                ? "🟢 เปิดรันอัตโนมัติทุกวัน (10:00 → 08:30)"
-                : "⚪ ปิดรันอัตโนมัติชั่วคราว (โหมดทดสอบมือ)"}
+        <button
+          type="button"
+          disabled={busyAction !== null}
+          onClick={() =>
+            callAction("toggle_auto", {
+              action: "save_settings",
+              settings: { enabled: !settings.enabled },
+            })
+          }
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 border shrink-0 ${
+            settings.enabled
+              ? "bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-400 shadow-md"
+              : "bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700"
+          }`}
+        >
+          <Clock size={15} />
+          <span>
+            {settings.enabled
+              ? "🟢 เปิดรันอัตโนมัติ (08:30 & 20:30)"
+              : "⚪ ปิดรันอัตโนมัติชั่วคราว"}
+          </span>
+        </button>
+      </div>
+
+      {/* Real-Time Claude $5/Month Budget & Token Usage Meter + Engagement Self-Learning Strip */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Claude $5/Month Meter */}
+        <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+                <DollarSign size={16} />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-slate-800">
+                  มาตรวัดโควต้า Claude API รายเดือน ($5.00 / เดือน)
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  โมเดลปัจจุบัน:{" "}
+                  <span className="font-mono font-semibold text-slate-700">
+                    {claudeBudget?.modelActive || "anthropic/claude-sonnet-5.6"}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <span
+              className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${
+                claudeBudget?.connected
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  : "bg-amber-50 text-amber-700 border-amber-200"
+              }`}
+            >
+              {claudeBudget?.connected
+                ? `คงเหลือ $${claudeBudget.remainingUsd.toFixed(4)}`
+                : "สำรอง Gemini พร้อมทำงาน"}
             </span>
-          </button>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-600 font-medium">
+                ยอดเงินที่ใช้ไปเดือนนี้:{" "}
+                <strong className="text-slate-900 font-mono">
+                  ${(claudeBudget?.spendUsd || 0).toFixed(4)}
+                </strong>{" "}
+                / ${(claudeBudget?.limitUsd || 5).toFixed(2)}
+              </span>
+              <span className="font-mono font-bold text-slate-700">
+                {budgetPercent}%
+              </span>
+            </div>
+            <div className="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  budgetPercent >= 85
+                    ? "bg-rose-500"
+                    : budgetPercent >= 60
+                    ? "bg-amber-500"
+                    : "bg-emerald-500"
+                }`}
+                style={{ width: `${Math.max(2, budgetPercent)}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
+            <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
+              <div className="text-slate-500">Tokens รวมเดือนนี้</div>
+              <div className="font-mono font-bold text-slate-900 text-xs">
+                {(claudeBudget?.monthlyTokensUsed || 0).toLocaleString()}
+              </div>
+            </div>
+            <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
+              <div className="text-slate-500">จำนวนข่าวที่เขียน</div>
+              <div className="font-mono font-bold text-slate-900 text-xs">
+                {claudeBudget?.generationsCount || 0} ครั้ง
+              </div>
+            </div>
+            <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
+              <div className="text-slate-500">รีเซ็ตโควต้ารอบถัดไป</div>
+              <div className="font-mono font-bold text-slate-900 text-xs">
+                {claudeBudget?.resetsAt
+                  ? claudeBudget.resetsAt.slice(0, 10)
+                  : "วันที่ 1 ของเดือน"}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Self-Learning Engagement Optimizer */}
+        <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs flex flex-col justify-between gap-3">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                <TrendingUp size={15} className="text-indigo-600" />
+                AI เรียนรู้ยอด Engagement จริง (cmustep)
+              </div>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() =>
+                  callAction("sync_engagement", { action: "sync_engagement" })
+                }
+                className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                {busyAction === "sync_engagement" ? (
+                  <RefreshCw size={11} className="animate-spin" />
+                ) : (
+                  <BarChart3 size={11} />
+                )}
+                <span>ซิงค์ยอดเพจตอนนี้</span>
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              ดึงยอด Like / Comment / Share จริงจากเพจ cmustep &amp; IG เพื่อให้น้ำหนักข่าวแนวที่ผู้ติดตามชอบเพิ่มขึ้นอัตโนมัติทุกสัปดาห์
+            </p>
+          </div>
+
+          {engagementWeights?.topPerformingExamples?.length > 0 ? (
+            <div className="space-y-1 bg-slate-50 p-2.5 rounded-xl border border-slate-100 text-[11px]">
+              <div className="font-bold text-slate-700">
+                หัวข้อที่ลูกเพจมีส่วนร่วมสูงสุดล่าสุด:
+              </div>
+              {engagementWeights.topPerformingExamples
+                .slice(0, 2)
+                .map((ex: any, i: number) => (
+                  <div
+                    key={i}
+                    className="flex items-center justify-between gap-2 text-slate-600"
+                  >
+                    <span className="truncate">• {ex.headline}</span>
+                    <span className="font-mono font-bold text-indigo-700 shrink-0">
+                      {ex.score} pts
+                    </span>
+                  </div>
+                ))}
+            </div>
+          ) : (
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-[11px] text-slate-500">
+              กดปุ่ม &ldquo;ซิงค์ยอดเพจตอนนี้&rdquo; เพื่อให้ AI วิเคราะห์โพสต์ยอดนิยมบนเพจ cmustep เป็นฐานข้อมูลเริ่มต้นได้ทันที
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Status Toast */}
+      {/* Toast */}
       {toast && (
         <div
           className={`p-3.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-3 ${
@@ -308,46 +511,95 @@ export default function AiNewsroomSandboxHub() {
         </div>
       )}
 
-      {/* Quick Action Bar: Generate New Draft Immediately */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex-1 flex flex-col sm:flex-row sm:items-center gap-2.5">
+      {/* Dual-Slot Manual Test Generator */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
+        <div className="flex flex-col md:flex-row gap-2.5">
           <input
             type="text"
             value={topicHint}
             onChange={(e) => setTopicHint(e.target.value)}
-            placeholder="ระบุหัวข้อที่อยากเน้น (เว้นว่างเพื่อให้ AI เลือกข่าววิทย์/เทคโลกที่กำลังเป็นกระแสสูงสุดอัตโนมัติ)"
+            placeholder="ระบุคีย์เวิร์ดที่อยากเน้น (เว้นว่างให้ AI เลือกข่าวต้นน้ำที่มีโอกาสไวรัลสูงสุดและไม่ซ้ำอัตโนมัติ)"
             className="flex-1 text-xs border border-slate-200 rounded-xl px-3.5 py-2.5 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-400"
           />
+          <select
+            value={testPillar}
+            onChange={(e) => setTestPillar(e.target.value)}
+            className="text-xs border border-slate-200 rounded-xl px-3 py-2.5 bg-slate-50 font-semibold text-slate-700"
+          >
+            <option value="auto">หมวดรอบค่ำ: หมุนเวียนตามวันอัตโนมัติ</option>
+            <option value="cosmetic_health_food">
+              🧴 แกน 1: สุขภาพ • เครื่องสำอาง • อาหารอนาคต
+            </option>
+            <option value="agritech_value">
+              🌱 แกน 2: เกษตรมูลค่าสูง &amp; แปรรูป
+            </option>
+            <option value="regional_economy">
+              📈 แกน 3: เศรษฐกิจ &amp; ธุรกิจภาคเหนือ
+            </option>
+            <option value="startup_playbook">
+              💡 แกน 4: สตาร์ทอัพ &amp; เคล็ดลับทำธุรกิจ
+            </option>
+          </select>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             disabled={busyAction !== null}
             onClick={() =>
-              callAction("generate_draft_now", {
+              callAction("gen_morning", {
                 action: "generate_draft_now",
+                slot: "morning",
                 preferredTopicHint: topicHint.trim() || undefined,
                 sendToTelegram: true,
               })
             }
             className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
           >
-            {busyAction === "generate_draft_now" ? (
+            {busyAction === "gen_morning" ? (
               <RefreshCw size={14} className="animate-spin" />
             ) : (
-              <Sparkles size={14} />
+              <Sun size={14} />
             )}
             <span>
-              {busyAction === "generate_draft_now"
-                ? "กำลังค้นข่าวต่างประเทศ + เรนเดอร์ภาพ STeP..."
-                : "⚡ ทดลองคัดข่าว + สร้าง Artwork ส่ง Telegram ทันที"}
+              {busyAction === "gen_morning"
+                ? "Claude กำลังเขียนข่าวรอบเช้า + เรนเดอร์ @2x..."
+                : "🌅 ทดลองสร้างข่าวรอบเช้า 08:30 (Global STI) ส่ง Telegram"}
             </span>
           </button>
+
+          <button
+            type="button"
+            disabled={busyAction !== null}
+            onClick={() =>
+              callAction("gen_evening", {
+                action: "generate_draft_now",
+                slot: "evening",
+                pillarOverride:
+                  testPillar !== "auto" ? testPillar : undefined,
+                preferredTopicHint: topicHint.trim() || undefined,
+                sendToTelegram: true,
+              })
+            }
+            className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
+          >
+            {busyAction === "gen_evening" ? (
+              <RefreshCw size={14} className="animate-spin" />
+            ) : (
+              <Moon size={14} />
+            )}
+            <span>
+              {busyAction === "gen_evening"
+                ? "Claude กำลังย่อยงานวิจัยต้นน้ำรอบค่ำ + เรนเดอร์ @2x..."
+                : "🌙 ทดลองสร้างข่าวรอบค่ำ 20:30 (ประยุกต์ใช้ในไทย/ภาคเหนือ) ส่ง Telegram"}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={fetchState}
             disabled={loading || busyAction !== null}
-            className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 cursor-pointer"
+            className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 cursor-pointer ml-auto"
             title="รีเฟรชข้อมูล"
           >
             <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
@@ -358,14 +610,13 @@ export default function AiNewsroomSandboxHub() {
       {/* Live Artwork & Editorial Studio */}
       {selectedPost && (
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Left: Rendered 1080x1080 STeP Artwork */}
           <div className="lg:col-span-5 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                 <ImageIcon size={14} className="text-amber-500" />
-                ตัวอย่างภาพจริง 1080×1080 (LINE Seed Sans TH)
+                Artwork @2x Retina (2160×2160 • โลโก้ STeP ต้นฉบับ)
               </span>
-              {renderStatusBadge(selectedPost.status)}
+              {renderStatusBadge(selectedPost)}
             </div>
 
             <div className="aspect-square w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-950 shadow-md">
@@ -377,52 +628,44 @@ export default function AiNewsroomSandboxHub() {
               />
             </div>
 
-            <div className="text-[11px] text-slate-500 flex items-center justify-between gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-              <span className="truncate">
-                แหล่งข่าว: <strong className="text-slate-700">{selectedPost.sourceName}</strong>
-              </span>
-              <a
-                href={selectedPost.sourceUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="text-blue-600 hover:underline font-semibold inline-flex items-center gap-1 shrink-0"
-              >
-                ต้นฉบับ <ExternalLink size={11} />
-              </a>
-            </div>
-
-            {(selectedPost.fbPermalink || selectedPost.igPermalink) && (
-              <div className="flex flex-wrap gap-2 pt-1">
-                {selectedPost.fbPermalink && (
-                  <a
-                    href={selectedPost.fbPermalink}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-xs font-bold px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 inline-flex items-center gap-1"
-                  >
-                    📘 ดูโพสต์จริงบน Facebook <ExternalLink size={12} />
-                  </a>
-                )}
-                {selectedPost.igPermalink && (
-                  <a
-                    href={selectedPost.igPermalink}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-xs font-bold px-3 py-1.5 rounded-lg bg-pink-50 text-pink-700 border border-pink-200 inline-flex items-center gap-1"
-                  >
-                    📸 ดูโพสต์จริงบน IG <ExternalLink size={12} />
-                  </a>
-                )}
+            <div className="text-[11px] text-slate-600 space-y-1 bg-slate-50 p-3 rounded-xl border border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-slate-800">
+                  {selectedPost.pillar
+                    ? PILLAR_LABELS[selectedPost.pillar]
+                    : "🌍 ข่าววิทย์-เทคโลก"}
+                </span>
+                {selectedPost.totalTokens ? (
+                  <span className="font-mono text-[10px] text-slate-500">
+                    {selectedPost.totalTokens.toLocaleString()} tok (~$
+                    {(selectedPost.estimatedCostUsd || 0).toFixed(4)})
+                  </span>
+                ) : null}
               </div>
-            )}
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate">
+                  ต้นน้ำ: <strong>{selectedPost.sourceName}</strong>
+                </span>
+                <a
+                  href={selectedPost.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-blue-600 hover:underline font-semibold inline-flex items-center gap-1 shrink-0"
+                >
+                  เปิดต้นฉบับ <ExternalLink size={11} />
+                </a>
+              </div>
+            </div>
           </div>
 
-          {/* Right: Headline, 5-Line Caption & Interactive Controls */}
           <div className="lg:col-span-7 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div>
                 <div className="text-xs font-bold text-slate-800">
-                  กำหนดโพสต์วันที่: {selectedPost.targetPublishDate} (เวลา {settings.publishTimeBkk} น.)
+                  คิวโพสต์: {selectedPost.targetPublishDate} •{" "}
+                  {selectedPost.slot === "evening"
+                    ? `🌙 รอบค่ำ ${settings.eveningPublishTimeBkk} น.`
+                    : `🌅 รอบเช้า ${settings.publishTimeBkk} น.`}
                 </div>
                 <div className="text-[11px] text-slate-500">
                   ปรับแก้ข้อความหรือจุดโฟกัสรูปด้านล่าง แล้วกดเรนเดอร์ใหม่ได้ทันที
@@ -433,15 +676,18 @@ export default function AiNewsroomSandboxHub() {
                 <select
                   value={selectedPost.id}
                   onChange={(e) => {
-                    const found = posts.find((p) => p.id === e.target.value) || null;
+                    const found =
+                      posts.find((p) => p.id === e.target.value) || null;
                     setSelectedPostId(e.target.value);
                     syncEditorWithPost(found);
                   }}
-                  className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-slate-50 font-semibold text-slate-700"
+                  className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-slate-50 font-semibold text-slate-700 max-w-[290px]"
                 >
-                  {posts.slice(0, 12).map((p) => (
+                  {posts.slice(0, 16).map((p) => (
                     <option key={p.id} value={p.id}>
-                      [{p.targetPublishDate}] {p.headlineLines?.[0] || p.sourceTitle.slice(0, 28)}
+                      [{p.targetPublishDate}{" "}
+                      {p.slot === "evening" ? "20:30" : "08:30"}]{" "}
+                      {p.headlineLines?.[0] || p.sourceTitle.slice(0, 26)}
                     </option>
                   ))}
                 </select>
@@ -517,33 +763,26 @@ export default function AiNewsroomSandboxHub() {
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-[11px] font-bold text-slate-600">
-                  แคปชันโพสต์ FB &amp; IG (กฎเหล็ก ≤ 5 บรรทัด • สำนวนเป็นกันเอง • ชวนคุย)
+                  เนื้อหาแคปชัน (~10 บรรทัด • ภาษาสุภาพเข้าใจง่าย + #STeP #CMUSTeP #MakeInnovationSimple #มช #CMU + 3 #)
                 </label>
-                <span
-                  className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                    captionLineCount <= 5
-                      ? "bg-emerald-100 text-emerald-800"
-                      : "bg-rose-100 text-rose-800"
-                  }`}
-                >
-                  {captionLineCount} / 5 บรรทัด
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                  {captionLineCount} บรรทัดข้อความ
                 </span>
               </div>
               <textarea
-                rows={5}
+                rows={9}
                 value={editCaption}
                 onChange={(e) => setEditCaption(e.target.value)}
                 className="w-full text-xs border border-slate-200 rounded-xl p-3 leading-relaxed"
               />
             </div>
 
-            {/* AI Instruction Bar */}
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
                 value={aiFeedbackPrompt}
                 onChange={(e) => setAiFeedbackPrompt(e.target.value)}
-                placeholder="หรือสั่ง AI แก้สำนวน เช่น 'ขอพาดหัวตื่นเต้นขึ้น' / 'ชวนคุยเรื่องผลกระทบในไทย'"
+                placeholder="สั่ง Claude ปรับสำนวน เช่น 'เปรียบเทียบให้ชาวบ้านเข้าใจง่ายขึ้นอีก' หรือ 'เชื่อมโอกาสธุรกิจเชียงใหม่เพิ่ม'"
                 className="flex-1 text-xs border border-slate-200 rounded-xl px-3 py-2 bg-slate-50"
               />
               <button
@@ -571,11 +810,10 @@ export default function AiNewsroomSandboxHub() {
                 ) : (
                   <Wand2 size={13} />
                 )}
-                <span>เรนเดอร์ใหม่ &amp; ส่ง Telegram</span>
+                <span>เรนเดอร์ @2x ใหม่ &amp; ส่ง Telegram</span>
               </button>
             </div>
 
-            {/* Approval & Direct Publish Buttons */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -594,7 +832,7 @@ export default function AiNewsroomSandboxHub() {
                   className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                 >
                   <CheckCircle2 size={14} />
-                  <span>✅ OK อนุมัติรอโพสต์ {settings.publishTimeBkk} น.</span>
+                  <span>✅ OK อนุมัติเข้าคิวโพสต์</span>
                 </button>
 
                 <button
@@ -619,7 +857,7 @@ export default function AiNewsroomSandboxHub() {
                 onClick={() => {
                   if (
                     confirm(
-                      "ยืนยันโพสต์ข่าวและภาพ Artwork นี้ขึ้นเพจ Facebook (cmustep) และ Instagram ทันทีใช่หรือไม่?"
+                      "ยืนยันโพสต์ข่าวและภาพ Artwork นี้ขึ้นเพจ Facebook (cmustep) และ Instagram (@cmustep) ทันทีใช่หรือไม่?"
                     )
                   ) {
                     callAction("publish_now", {
@@ -642,14 +880,14 @@ export default function AiNewsroomSandboxHub() {
         </div>
       )}
 
-      {/* Configuration Grid: 1) Telegram Bot  2) Facebook (cmustep) & IG  3) Brand Logo & Schedule */}
+      {/* Configuration Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Card 1: Telegram Approval Bot */}
+        {/* Card 1: Telegram Bot */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3.5">
           <div className="flex items-center justify-between">
             <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <Send size={16} className="text-sky-500" />
-              1. ตั้งค่า Telegram ตรวจข่าว (D-1)
+              1. Telegram ตรวจข่าว (แบบ B)
             </h4>
             {settings.telegramBotTokenMasked && (
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200">
@@ -661,14 +899,14 @@ export default function AiNewsroomSandboxHub() {
           <div className="space-y-2.5 text-xs">
             <div>
               <label className="block font-semibold text-slate-600 mb-1">
-                Telegram Bot Token (จาก @BotFather)
+                Telegram Bot Token
               </label>
               <input
                 type="password"
                 value={tgTokenInput}
                 onChange={(e) => setTgTokenInput(e.target.value)}
                 placeholder={
-                  settings.telegramBotTokenMasked || "วางรหัส เช่น 78123456:AAF..."
+                  settings.telegramBotTokenMasked || "วางรหัส Bot Token"
                 }
                 className="w-full border border-slate-200 rounded-lg px-3 py-2 font-mono text-xs"
               />
@@ -676,7 +914,7 @@ export default function AiNewsroomSandboxHub() {
 
             <div>
               <label className="block font-semibold text-slate-600 mb-1">
-                Telegram Chat ID ผู้ตรวจ / กลุ่มตรวจข่าว
+                Telegram Chat ID
               </label>
               <input
                 type="text"
@@ -684,9 +922,34 @@ export default function AiNewsroomSandboxHub() {
                 onChange={(e) =>
                   setSettings({ ...settings, telegramChatId: e.target.value })
                 }
-                placeholder="เช่น 123456789 หรือ -100123456789"
                 className="w-full border border-slate-200 rounded-lg px-3 py-2 font-mono text-xs"
               />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">
+                ตารางส่งตรวจใน Telegram
+              </label>
+              <select
+                value={
+                  settings.approvalScheduleMode ||
+                  "weekday_plus_friday_weekend_batch"
+                }
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    approvalScheduleMode: e.target.value,
+                  })
+                }
+                className="w-full border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-semibold bg-white"
+              >
+                <option value="weekday_plus_friday_weekend_batch">
+                  แบบ B: จ.–พฤ. รายวัน + ศุกร์รวบยอดเสาร์–อาทิตย์
+                </option>
+                <option value="daily">
+                  แบบ A: ส่งตรวจทุกวัน (จ.–อา.) ล่วงหน้า 1 วัน
+                </option>
+              </select>
             </div>
 
             <div className="flex flex-col gap-2 pt-1">
@@ -696,6 +959,7 @@ export default function AiNewsroomSandboxHub() {
                 onClick={async () => {
                   const patch: Record<string, any> = {
                     telegramChatId: settings.telegramChatId,
+                    approvalScheduleMode: settings.approvalScheduleMode,
                   };
                   if (tgTokenInput.trim()) {
                     patch.telegramBotToken = tgTokenInput.trim();
@@ -713,7 +977,7 @@ export default function AiNewsroomSandboxHub() {
                 }}
                 className="w-full py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs cursor-pointer"
               >
-                💾 บันทึก &amp; ส่งข้อความทดสอบเข้า Telegram
+                💾 บันทึก &amp; ทดสอบ Telegram
               </button>
 
               <button
@@ -728,87 +992,69 @@ export default function AiNewsroomSandboxHub() {
                 className="w-full py-2 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-800 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Link2 size={13} />
-                <span>ผูกปุ่มกด OK อัตโนมัติ (Register Webhook)</span>
+                <span>ผูก Webhook รับปุ่มกด OK</span>
               </button>
             </div>
           </div>
         </div>
 
-        {/* Card 2: Meta Graph API (Facebook Page cmustep + Instagram) */}
+        {/* Card 2: Meta Graph API */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3.5">
           <div className="flex items-center justify-between">
             <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <ShieldCheck size={16} className="text-blue-600" />
-              2. เชื่อมเพจ FB (cmustep) &amp; IG
+              2. เพจ FB (cmustep) &amp; IG
             </h4>
-            {settings.metaPageName && (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 truncate max-w-[140px]">
-                {settings.metaPageName}
+            {settings.metaPageId && (
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                Token ถาวรพร้อมใช้
               </span>
             )}
           </div>
 
           <div className="space-y-2 text-xs">
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block font-semibold text-slate-600 mb-1">
-                  Meta App ID (ถ้ามี)
-                </label>
-                <input
-                  type="text"
-                  value={settings.metaAppId || ""}
-                  onChange={(e) =>
-                    setSettings({ ...settings, metaAppId: e.target.value })
-                  }
-                  placeholder="App ID"
-                  className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-600 mb-1">
-                  App Secret (แปลง Token ถาวร)
-                </label>
-                <input
-                  type="password"
-                  value={metaAppSecretInput}
-                  onChange={(e) => setMetaAppSecretInput(e.target.value)}
-                  placeholder={settings.metaAppSecretMasked || "App Secret"}
-                  className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 font-mono text-xs"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block font-semibold text-slate-600 mb-1">
-                วาง Access Token (ระบบแปลงเป็น Token ถาวร + ดึง ID เพจ/IG ให้อัตโนมัติ)
-              </label>
-              <input
-                type="password"
-                value={metaRawTokenInput}
-                onChange={(e) => setMetaRawTokenInput(e.target.value)}
-                placeholder={
-                  settings.metaPageAccessTokenMasked || "EAABwzLixnjYBO..."
-                }
-                className="w-full border border-slate-200 rounded-lg px-3 py-2 font-mono text-xs"
-              />
-            </div>
-
             {settings.metaPageId && (
               <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-[11px] space-y-0.5 text-slate-700">
-                <div>
-                  📘 <strong>FB Page:</strong> {settings.metaPageName || "-"}{" "}
-                  <span className="font-mono text-slate-400">
-                    ({settings.metaPageId})
-                  </span>
+                <div className="truncate">
+                  📘 <strong>FB:</strong> {settings.metaPageName}
                 </div>
                 <div>
-                  📸 <strong>Instagram:</strong>{" "}
+                  📸 <strong>IG:</strong>{" "}
                   {settings.metaIgUsername
-                    ? `@${settings.metaIgUsername} (${settings.metaIgBusinessId})`
-                    : "ยังไม่พบ IG Business ผูกกับเพจ"}
+                    ? `@${settings.metaIgUsername}`
+                    : "-"}
                 </div>
               </div>
             )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={settings.metaAppId || ""}
+                onChange={(e) =>
+                  setSettings({ ...settings, metaAppId: e.target.value })
+                }
+                placeholder="Meta App ID"
+                className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 font-mono text-xs"
+              />
+              <input
+                type="password"
+                value={metaAppSecretInput}
+                onChange={(e) => setMetaAppSecretInput(e.target.value)}
+                placeholder={settings.metaAppSecretMasked || "App Secret"}
+                className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 font-mono text-xs"
+              />
+            </div>
+
+            <input
+              type="password"
+              value={metaRawTokenInput}
+              onChange={(e) => setMetaRawTokenInput(e.target.value)}
+              placeholder={
+                settings.metaPageAccessTokenMasked || "วาง Token ใหม่หากต้องการเปลี่ยน"
+              }
+              className="w-full border border-slate-200 rounded-lg px-3 py-2 font-mono text-xs"
+            />
 
             <div className="flex flex-col gap-2 pt-1">
               <button
@@ -826,7 +1072,7 @@ export default function AiNewsroomSandboxHub() {
                 }}
                 className="w-full py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs cursor-pointer disabled:opacity-40"
               >
-                🪄 แปลงเป็น Token ถาวร &amp; ดึงเพจ cmustep + IG อัตโนมัติ
+                🪄 แปลงเป็น Token ถาวร &amp; ผูกเพจ/IG
               </button>
 
               <button
@@ -835,27 +1081,33 @@ export default function AiNewsroomSandboxHub() {
                 onClick={() => callAction("test_meta", { action: "test_meta" })}
                 className="w-full py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs cursor-pointer disabled:opacity-40"
               >
-                🔍 ตรวจสอบสถานะการเชื่อมต่อ FB &amp; IG
+                🔍 ตรวจสอบการเชื่อมต่อ FB &amp; IG
               </button>
             </div>
           </div>
         </div>
 
-        {/* Card 3: AI Engine, Official STeP Logo & Schedule */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3.5">
+        {/* Card 3: Claude Key, Master STeP Logo & Dual Schedule */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
           <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
             <Settings size={16} className="text-amber-500" />
-            3. โลโก้ STeP, เวลาโพสต์ &amp; AI Engine
+            3. Claude API, โลโก้ &amp; เวลาโพสต์ 2 รอบ
           </h4>
 
-          <div className="space-y-2.5 text-xs">
-            <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center justify-between">
-              <span>
-                🧠 <strong>Gemini Cloud Engine:</strong>
-              </span>
-              <span className="font-bold">
-                {hasGeminiKey ? "พร้อมใช้งาน (ฟรี 0 บาท)" : "รอตั้งค่า GEMINI_API_KEY"}
-              </span>
+          <div className="space-y-2 text-xs">
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">
+                Claude API Key (OpenRouter sk-or-v1-...)
+              </label>
+              <input
+                type="password"
+                value={openRouterKeyInput}
+                onChange={(e) => setOpenRouterKeyInput(e.target.value)}
+                placeholder={
+                  settings.openRouterApiKeyMasked || "sk-or-v1-..."
+                }
+                className="w-full border border-slate-200 rounded-lg px-3 py-1.5 font-mono text-xs"
+              />
             </div>
 
             <div className="p-2.5 rounded-xl bg-slate-900 flex items-center justify-between gap-3">
@@ -864,12 +1116,12 @@ export default function AiNewsroomSandboxHub() {
                 src={
                   settings.customLogoDataUri || "/step_artwork_logo_white.png"
                 }
-                alt="STeP Logo"
+                alt="STeP Master Logo"
                 className="h-8 w-auto object-contain"
               />
               <label className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1 shrink-0">
                 <Upload size={12} />
-                <span>เปลี่ยนโลโก้</span>
+                <span>อัปโหลดโลโก้ใหม่</span>
                 <input
                   type="file"
                   accept="image/png,image/svg+xml"
@@ -879,10 +1131,10 @@ export default function AiNewsroomSandboxHub() {
               </label>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-1.5">
               <div>
-                <label className="block font-semibold text-slate-600 mb-1">
-                  ส่งตรวจ (D-1)
+                <label className="block font-semibold text-slate-600 mb-1 text-[11px]">
+                  ส่งตรวจ
                 </label>
                 <input
                   type="time"
@@ -890,12 +1142,12 @@ export default function AiNewsroomSandboxHub() {
                   onChange={(e) =>
                     setSettings({ ...settings, draftTimeBkk: e.target.value })
                   }
-                  className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold"
+                  className="w-full border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-slate-600 mb-1">
-                  โพสต์จริง (Day D)
+                <label className="block font-semibold text-slate-600 mb-1 text-[11px]">
+                  โพสต์เช้า
                 </label>
                 <input
                   type="time"
@@ -903,37 +1155,53 @@ export default function AiNewsroomSandboxHub() {
                   onChange={(e) =>
                     setSettings({ ...settings, publishTimeBkk: e.target.value })
                   }
-                  className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold"
+                  className="w-full border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1 text-[11px]">
+                  โพสต์ค่ำ
+                </label>
+                <input
+                  type="time"
+                  value={settings.eveningPublishTimeBkk || "20:30"}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      eveningPublishTimeBkk: e.target.value,
+                    })
+                  }
+                  className="w-full border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold"
                 />
               </div>
             </div>
 
-            <div className="space-y-1.5 pt-1">
+            <div className="space-y-1 pt-0.5 text-[11px]">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={Boolean(settings.publishToFacebook)}
+                  checked={settings.enableEveningSlot !== false}
                   onChange={(e) =>
                     setSettings({
                       ...settings,
-                      publishToFacebook: e.target.checked,
+                      enableEveningSlot: e.target.checked,
                     })
                   }
                 />
-                <span>โพสต์ลง Facebook Page (cmustep)</span>
+                <span>เปิดรอบค่ำ 20:30 น. (4 แกนประยุกต์ใช้ในไทย/ภาคเหนือ)</span>
               </label>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={Boolean(settings.publishToInstagram)}
+                  checked={settings.enableSoftStepTieIn !== false}
                   onChange={(e) =>
                     setSettings({
                       ...settings,
-                      publishToInstagram: e.target.checked,
+                      enableSoftStepTieIn: e.target.checked,
                     })
                   }
                 />
-                <span>โพสต์ลง Instagram Business คู่ขนาน</span>
+                <span>แทรกประโยคเชื่อมบริการ STeP แบบสุภาพในรอบค่ำที่ตรงสาย</span>
               </label>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
@@ -946,28 +1214,35 @@ export default function AiNewsroomSandboxHub() {
                     })
                   }
                 />
-                <span>วางลิงก์ข่าวต้นฉบับใน First Comment (รักษา Reach)</span>
+                <span>วางลิงก์ต้นฉบับใน First Comment บน Facebook</span>
               </label>
             </div>
 
             <button
               type="button"
               disabled={busyAction !== null}
-              onClick={() =>
-                callAction("save_prefs", {
+              onClick={async () => {
+                const patch: Record<string, any> = {
+                  draftTimeBkk: settings.draftTimeBkk,
+                  publishTimeBkk: settings.publishTimeBkk,
+                  eveningPublishTimeBkk: settings.eveningPublishTimeBkk,
+                  enableEveningSlot: settings.enableEveningSlot,
+                  enableSoftStepTieIn: settings.enableSoftStepTieIn,
+                  postSourceInFirstComment: settings.postSourceInFirstComment,
+                };
+                if (openRouterKeyInput.trim()) {
+                  patch.openRouterApiKey = openRouterKeyInput.trim();
+                  patch.aiEngine = "claude";
+                }
+                await callAction("save_prefs", {
                   action: "save_settings",
-                  settings: {
-                    draftTimeBkk: settings.draftTimeBkk,
-                    publishTimeBkk: settings.publishTimeBkk,
-                    publishToFacebook: settings.publishToFacebook,
-                    publishToInstagram: settings.publishToInstagram,
-                    postSourceInFirstComment: settings.postSourceInFirstComment,
-                  },
-                })
-              }
+                  settings: patch,
+                });
+                setOpenRouterKeyInput("");
+              }}
               className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs cursor-pointer"
             >
-              💾 บันทึกเวลาและช่องทางโพสต์
+              💾 บันทึกการตั้งค่าทั้งหมด
             </button>
           </div>
         </div>

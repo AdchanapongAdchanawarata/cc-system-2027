@@ -82,6 +82,10 @@ export async function POST(request: Request) {
 
       if (action === "nr_ok") {
         const thaiDate = formatThaiShortDateFromIso(post.targetPublishDate);
+        const slotTime =
+          (post.slot || "morning") === "evening"
+            ? settings.eveningPublishTimeBkk || "20:30"
+            : settings.publishTimeBkk || "08:30";
         const approved = await upsertNewsroomPost({
           ...post,
           status: "approved_scheduled",
@@ -100,7 +104,7 @@ export async function POST(request: Request) {
         await answerTelegramCallbackQuery({
           botToken: settings.telegramBotToken,
           callbackQueryId: cq.id,
-          text: `✅ อนุมัติแล้ว! ระบบจะโพสต์วันที่ ${thaiDate} เวลา ${settings.publishTimeBkk} น.`,
+          text: `✅ อนุมัติแล้ว! ระบบจะโพสต์วันที่ ${thaiDate} เวลา ${slotTime} น.`,
         });
 
         await sendTelegramTextMessage({
@@ -109,7 +113,7 @@ export async function POST(request: Request) {
           replyToMessageId: cq.message?.message_id,
           htmlText:
             `✅ <b>อนุมัติข่าวเรียบร้อยแล้วครับ</b> (โดย ${escapeTelegramHtml(actorName)})\n` +
-            `📅 กำหนดโพสต์อัตโนมัติลง Facebook & IG: <b>${thaiDate} เวลา ${settings.publishTimeBkk} น.</b>\n` +
+            `📅 กำหนดโพสต์อัตโนมัติลง FB &amp; IG: <b>${thaiDate} เวลา ${slotTime} น.</b>\n` +
             `📌 พาดหัว: <i>${escapeTelegramHtml(approved.headlineLines.join(" "))}</i>`,
         });
 
@@ -157,7 +161,10 @@ export async function POST(request: Request) {
         await generateDraftAndDispatchTelegram({
           appOrigin,
           targetPublishDate: post.targetPublishDate,
+          slot: post.slot || "morning",
+          pillarOverride: post.pillar,
           excludeUrls: [post.sourceUrl],
+          excludeSourceCredits: [post.photoCredit],
           sendToTelegram: true,
           actor: `${actorName} (Telegram Next Story)`,
         });

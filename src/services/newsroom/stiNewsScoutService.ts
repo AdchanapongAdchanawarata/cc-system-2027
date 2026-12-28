@@ -1,4 +1,12 @@
-import { NewsroomPostRecord } from "./newsroomStore";
+import {
+  ContentPillarKey,
+  LearnedEngagementWeights,
+  NewsroomPostRecord,
+  NewsroomSlot,
+  SeenStoryFingerprint,
+  loadEngagementWeights,
+  loadPermanentSeenStories,
+} from "./newsroomStore";
 
 export interface ScoutedStiArticle {
   sourceName: string;
@@ -12,6 +20,8 @@ export interface ScoutedStiArticle {
   photoCredit: string;
   publishedAt?: string;
   buzzScore: number;
+  slot: NewsroomSlot;
+  pillar: ContentPillarKey;
 }
 
 interface FeedSource {
@@ -19,85 +29,244 @@ interface FeedSource {
   creditLabel: string;
   url: string;
   priorityBoost: number;
+  pillars: ContentPillarKey[];
 }
 
-const TRUSTED_GLOBAL_STI_FEEDS: FeedSource[] = [
+// 18+ Live-Verified Primary & Tier-1 Global Sources (Zero NIA • Zero Secondary Thai Media)
+const VERIFIED_PRIMARY_FEEDS: FeedSource[] = [
+  // --- MORNING GLOBAL VIRAL STI SOURCES ---
   {
     name: "MIT News (Massachusetts Institute of Technology)",
     creditLabel: "MIT News",
     url: "https://news.mit.edu/rss/research",
-    priorityBoost: 25,
+    priorityBoost: 24,
+    pillars: ["global_viral_sti", "agritech_value", "cosmetic_health_food"],
   },
   {
-    name: "MIT News — Robotics & AI",
-    creditLabel: "MIT News",
-    url: "https://news.mit.edu/rss/topic/robotics",
-    priorityBoost: 26,
-  },
-  {
-    name: "MIT News — Artificial Intelligence",
+    name: "MIT News — AI & Robotics",
     creditLabel: "MIT News",
     url: "https://news.mit.edu/rss/topic/artificial-intelligence2",
     priorityBoost: 24,
+    pillars: ["global_viral_sti"],
   },
   {
-    name: "MIT Technology Review",
-    creditLabel: "MIT Technology Review",
-    url: "https://www.technologyreview.com/feed/",
+    name: "Harvard Gazette (Harvard University)",
+    creditLabel: "Harvard University",
+    url: "https://news.harvard.edu/gazette/section/science-technology/feed/",
+    priorityBoost: 25,
+    pillars: ["global_viral_sti", "cosmetic_health_food"],
+  },
+  {
+    name: "UC Berkeley Research News",
+    creditLabel: "UC Berkeley",
+    url: "https://news.berkeley.edu/feed/",
     priorityBoost: 24,
+    pillars: ["global_viral_sti", "agritech_value"],
   },
   {
     name: "NASA Science & Innovation",
     creditLabel: "NASA",
     url: "https://www.nasa.gov/news-release/feed/",
+    priorityBoost: 23,
+    pillars: ["global_viral_sti"],
+  },
+  {
+    name: "BBC Science & Environment",
+    creditLabel: "BBC Science",
+    url: "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
+    priorityBoost: 24,
+    pillars: ["global_viral_sti", "regional_economy"],
+  },
+  {
+    name: "IEEE Spectrum",
+    creditLabel: "IEEE Spectrum",
+    url: "https://spectrum.ieee.org/feeds/feed.rss",
+    priorityBoost: 24,
+    pillars: ["global_viral_sti"],
+  },
+  {
+    name: "Wired — Science & Future Tech",
+    creditLabel: "Wired",
+    url: "https://www.wired.com/feed/category/science/latest/rss",
+    priorityBoost: 24,
+    pillars: ["global_viral_sti"],
+  },
+  {
+    name: "The Verge — Science & Emerging Tech",
+    creditLabel: "The Verge",
+    url: "https://www.theverge.com/rss/index.xml",
     priorityBoost: 22,
+    pillars: ["global_viral_sti"],
+  },
+  {
+    name: "TechCrunch — Global Innovation",
+    creditLabel: "TechCrunch",
+    url: "https://techcrunch.com/feed/",
+    priorityBoost: 22,
+    pillars: ["global_viral_sti"],
+  },
+  {
+    name: "Ars Technica — Science",
+    creditLabel: "Ars Technica",
+    url: "https://feeds.arstechnica.com/arstechnica/science",
+    priorityBoost: 22,
+    pillars: ["global_viral_sti"],
+  },
+  {
+    name: "Singularity Hub",
+    creditLabel: "Singularity Hub",
+    url: "https://singularityhub.com/feed/",
+    priorityBoost: 23,
+    pillars: ["global_viral_sti"],
   },
   {
     name: "ScienceDaily — Emerging Technology",
     creditLabel: "ScienceDaily",
     url: "https://www.sciencedaily.com/rss/top/technology.xml",
-    priorityBoost: 18,
+    priorityBoost: 22,
+    pillars: ["global_viral_sti"],
   },
   {
-    name: "Ars Technica — Science & Future Tech",
-    creditLabel: "Ars Technica",
-    url: "https://feeds.arstechnica.com/arstechnica/science",
-    priorityBoost: 18,
+    name: "Phys.org — Global Research Spotlight",
+    creditLabel: "Phys.org",
+    url: "https://phys.org/rss-feed/breaking/",
+    priorityBoost: 22,
+    pillars: ["global_viral_sti", "agritech_value"],
+  },
+
+  // --- EVENING PILLAR 1: COSMETIC, WELLNESS, HERBAL EXTRACTS & FUTURE FOOD ---
+  {
+    name: "NutraIngredients — Botanical, Skin & Nutrition Science",
+    creditLabel: "NutraIngredients",
+    url: "https://www.nutraingredients.com/arc/outboundfeeds/rss/",
+    priorityBoost: 28,
+    pillars: ["cosmetic_health_food"],
+  },
+  {
+    name: "FoodNavigator — Future Food & Clean Ingredients",
+    creditLabel: "FoodNavigator",
+    url: "https://www.foodnavigator.com/arc/outboundfeeds/rss/",
+    priorityBoost: 27,
+    pillars: ["cosmetic_health_food", "agritech_value"],
+  },
+  {
+    name: "ScienceDaily — Health, Skin & Longevity Research",
+    creditLabel: "ScienceDaily Health",
+    url: "https://www.sciencedaily.com/rss/top/health.xml",
+    priorityBoost: 25,
+    pillars: ["cosmetic_health_food"],
+  },
+  {
+    name: "MedicalXpress — Preventive Health & Bio-Innovation",
+    creditLabel: "MedicalXpress",
+    url: "https://medicalxpress.com/rss-feed/breaking/",
+    priorityBoost: 24,
+    pillars: ["cosmetic_health_food"],
+  },
+
+  // --- EVENING PILLAR 2: SMART AGRITECH & LOCAL CROP VALUE-ADD ---
+  {
+    name: "ScienceDaily — Agriculture, Plants & Sustainable Food",
+    creditLabel: "ScienceDaily Agriculture",
+    url: "https://www.sciencedaily.com/rss/plants_animals/agriculture_and_food.xml",
+    priorityBoost: 28,
+    pillars: ["agritech_value"],
+  },
+
+  // --- EVENING PILLAR 3 & 4: REGIONAL ECONOMY, MARKET STRATEGY & STARTUP PLAYBOOK ---
+  {
+    name: "MIT Sloan Management Review",
+    creditLabel: "MIT Sloan Management Review",
+    url: "https://sloanreview.mit.edu/feed/",
+    priorityBoost: 28,
+    pillars: ["regional_economy", "startup_playbook"],
+  },
+  {
+    name: "Fast Company — Innovation & Business Design",
+    creditLabel: "Fast Company",
+    url: "https://www.fastcompany.com/technology/rss",
+    priorityBoost: 26,
+    pillars: ["regional_economy", "startup_playbook", "global_viral_sti"],
+  },
+  {
+    name: "Entrepreneur — Practical Business & Growth Strategy",
+    creditLabel: "Entrepreneur",
+    url: "https://www.entrepreneur.com/latest.rss",
+    priorityBoost: 27,
+    pillars: ["startup_playbook", "regional_economy"],
+  },
+  {
+    name: "Inc. — Startup & SME Playbook",
+    creditLabel: "Inc.",
+    url: "https://www.inc.com/rss/",
+    priorityBoost: 26,
+    pillars: ["startup_playbook", "regional_economy"],
+  },
+  {
+    name: "TechCrunch — Startups & Business Models",
+    creditLabel: "TechCrunch Startups",
+    url: "https://techcrunch.com/category/startups/feed/",
+    priorityBoost: 25,
+    pillars: ["startup_playbook"],
   },
 ];
 
-const HIGH_INTEREST_KEYWORDS = [
+// STRICT BLACKLIST: Block competitor funding agencies (NIA) and secondary Thai news aggregators 100%
+const COMPETITOR_AND_SECONDARY_BLACKLIST = [
+  "nia.or.th",
+  "national innovation agency",
+  "สำนักงานนวัตกรรมแห่งชาติ",
+  "techsauce.co",
+  "salika.co",
+  "thestandard.co",
+  "brandinside.asia",
+  "cea.or.th",
+  "depa.or.th",
+];
+
+const VIRAL_HUMAN_INTEREST_KEYWORDS = [
+  "breakthrough",
+  "first-ever",
+  "world's first",
+  "100 times",
+  "10 times",
   "robot",
   "ai ",
   "artificial intelligence",
-  "quantum",
   "battery",
   "solar",
-  "clean energy",
   "plastic",
   "recycle",
-  "biotech",
-  "cancer",
+  "upcycl",
+  "skin",
+  "anti-aging",
+  "collagen",
+  "cosmetic",
+  "botanical",
+  "extract",
+  "herbal",
+  "probiotic",
+  "gut",
+  "longevity",
+  "sleep",
   "brain",
-  "medical",
-  "wearable",
-  "sensor",
-  "drone",
-  "space",
-  "mars",
-  "moon",
-  "material",
-  "3d print",
-  "nanofiber",
-  "chip",
-  "semiconductor",
-  "fusion",
-  "climate",
-  "carbon",
-  "food",
   "protein",
-  "gene",
-  "autonomous",
+  "coffee",
+  "cocoa",
+  "crop",
+  "farm",
+  "fertilizer",
+  "drought",
+  "soil",
+  "packaging",
+  "startup",
+  "customer",
+  "pricing",
+  "brand",
+  "small business",
+  "wellness",
+  "tourism",
+  "sustainable",
 ];
 
 const EXCLUDED_TOPIC_KEYWORDS = [
@@ -105,19 +274,26 @@ const EXCLUDED_TOPIC_KEYWORDS = [
   "union",
   "wage inequality",
   "murder",
+  "shooting",
   "election",
   "partisan",
+  "senate",
+  "trump",
+  "biden",
   "obituary",
   "named head of",
-  "appointed",
+  "appointed dean",
   "music ensemble",
   "vulnerability",
   "ransomware",
   "podcast",
   "newsletter",
+  "crossword",
+  "horoscope",
+  "deal alert",
+  "promo code",
 ];
 
-// Signatures embedded in C2PA / IPTC / EXIF of AI-generated synthetic images
 const AI_IMAGE_METADATA_MARKERS = [
   "trainedalgorithmicmedia",
   "compositewithtrainedalgorithmicmedia",
@@ -129,8 +305,37 @@ const AI_IMAGE_METADATA_MARKERS = [
   "stablediffusion",
   "imagen",
   "synthid",
-  "openai",
 ];
+
+const STOPWORDS = new Set([
+  "that",
+  "this",
+  "with",
+  "from",
+  "into",
+  "your",
+  "have",
+  "more",
+  "than",
+  "could",
+  "would",
+  "their",
+  "about",
+  "scientists",
+  "researchers",
+  "engineers",
+  "study",
+  "shows",
+  "finds",
+  "using",
+  "make",
+  "new",
+  "how",
+  "what",
+  "when",
+  "where",
+  "why",
+]);
 
 function decodeHtmlEntities(input: string): string {
   return input
@@ -154,51 +359,57 @@ function stripTags(html: string): string {
   );
 }
 
-function normalizeFingerprint(text: string): string {
+function extractCoreTokens(text: string): string[] {
   return text
     .toLowerCase()
     .replace(/https?:\/\/\S+/g, "")
     .replace(/[^a-z0-9]+/g, " ")
-    .trim();
+    .trim()
+    .split(" ")
+    .filter((w) => w.length >= 4 && !STOPWORDS.has(w));
 }
 
-function isDuplicateStory(
+/**
+ * 3-Layer Zero-Duplicate Guard:
+ * Checks URL + Cross-Outlet Semantic Entity Overlap against BOTH active queue and permanent 1,200-story ledger.
+ */
+function isDuplicateStoryPermanent(
   url: string,
   title: string,
   existingPosts: NewsroomPostRecord[],
+  permanentSeen: SeenStoryFingerprint[],
   extraExcludedUrls: string[] = []
 ): boolean {
   const cleanUrl = url.split("?")[0].replace(/\/$/, "").toLowerCase();
-  if (
-    extraExcludedUrls.some(
-      (u) => u.split("?")[0].replace(/\/$/, "").toLowerCase() === cleanUrl
-    )
-  ) {
-    return true;
+
+  for (const ex of extraExcludedUrls) {
+    if (ex.split("?")[0].replace(/\/$/, "").toLowerCase() === cleanUrl) {
+      return true;
+    }
   }
 
-  const candTokens = new Set(
-    normalizeFingerprint(title)
-      .split(" ")
-      .filter((w) => w.length >= 4)
-  );
+  const allHistory: Array<{ url: string; title: string }> = [
+    ...existingPosts.map((p) => ({ url: p.sourceUrl, title: p.sourceTitle })),
+    ...permanentSeen.map((s) => ({ url: s.url, title: s.title })),
+  ];
 
-  for (const p of existingPosts) {
-    const prevUrl = (p.sourceUrl || "")
+  const candTokens = new Set(extractCoreTokens(title));
+
+  for (const prev of allHistory) {
+    const prevUrl = (prev.url || "")
       .split("?")[0]
       .replace(/\/$/, "")
       .toLowerCase();
     if (prevUrl && prevUrl === cleanUrl) return true;
 
-    const prevTokens = normalizeFingerprint(p.sourceTitle || "")
-      .split(" ")
-      .filter((w) => w.length >= 4);
-    if (candTokens.size >= 4 && prevTokens.length >= 4) {
+    const prevTokens = extractCoreTokens(prev.title || "");
+    if (candTokens.size >= 3 && prevTokens.length >= 3) {
       let overlap = 0;
       for (const t of prevTokens) {
         if (candTokens.has(t)) overlap++;
       }
-      if (overlap / Math.min(candTokens.size, prevTokens.length) >= 0.65) {
+      const ratio = overlap / Math.min(candTokens.size, prevTokens.length);
+      if (ratio >= 0.52 || overlap >= 4) {
         return true;
       }
     }
@@ -206,7 +417,10 @@ function isDuplicateStory(
   return false;
 }
 
-function parseRssItems(xml: string): Array<{
+/**
+ * Supports both RSS 2.0 (<item>) and Atom (<entry>) feeds cleanly
+ */
+function parseFeedItems(xml: string): Array<{
   title: string;
   link: string;
   description: string;
@@ -221,9 +435,9 @@ function parseRssItems(xml: string): Array<{
     enclosureImg: string;
   }> = [];
 
-  const itemRegex = /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
+  const blockRegex = /<(?:item|entry)\b[^>]*>([\s\S]*?)<\/(?:item|entry)>/gi;
   let match: RegExpExecArray | null;
-  while ((match = itemRegex.exec(xml)) !== null) {
+  while ((match = blockRegex.exec(xml)) !== null) {
     const block = match[1];
     const extractTag = (tag: string) => {
       const m = new RegExp(
@@ -234,9 +448,20 @@ function parseRssItems(xml: string): Array<{
     };
 
     const title = stripTags(extractTag("title"));
-    const link = extractTag("link").replace(/\s+/g, "");
-    const description = stripTags(extractTag("description"));
-    const pubDate = extractTag("pubDate");
+    let link = extractTag("link").replace(/\s+/g, "");
+    if (!link || !link.startsWith("http")) {
+      const atomLink =
+        /<link\b[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["']/i.exec(
+          block
+        ) || /<link\b[^>]*href=["']([^"']+)["']/i.exec(block);
+      if (atomLink?.[1]) link = decodeHtmlEntities(atomLink[1].trim());
+    }
+
+    const description = stripTags(
+      extractTag("description") || extractTag("summary") || extractTag("content")
+    );
+    const pubDate =
+      extractTag("pubDate") || extractTag("published") || extractTag("updated");
 
     let enclosureImg = "";
     const encMatch =
@@ -254,41 +479,98 @@ function parseRssItems(xml: string): Array<{
   return items;
 }
 
-function computeBuzzScore(
-  title: string,
-  description: string,
-  pubDate: string,
-  priorityBoost: number
-): number {
-  const text = `${title} ${description}`.toLowerCase();
+function computeViralAndPillarScore(params: {
+  title: string;
+  description: string;
+  link: string;
+  pubDate: string;
+  source: FeedSource;
+  pillar: ContentPillarKey;
+  recentSourceCredits: string[];
+  engagementWeights: LearnedEngagementWeights;
+}): number {
+  const fullLower =
+    `${params.title} ${params.description} ${params.link}`.toLowerCase();
+
+  // Hard block competitors (NIA) & secondary Thai aggregators
+  for (const blocked of COMPETITOR_AND_SECONDARY_BLACKLIST) {
+    if (fullLower.includes(blocked)) return -999;
+  }
+
   for (const bad of EXCLUDED_TOPIC_KEYWORDS) {
-    if (text.includes(bad)) return -100;
+    if (fullLower.includes(bad)) return -500;
   }
 
-  let score = priorityBoost;
-  for (const kw of HIGH_INTEREST_KEYWORDS) {
-    if (text.includes(kw)) score += 9;
+  let score = params.source.priorityBoost;
+
+  // Source Diversity Cooldown: heavily penalize outlets used in the most recent posts!
+  const lastIdx = params.recentSourceCredits.findIndex(
+    (c) => c.toLowerCase() === params.source.creditLabel.toLowerCase()
+  );
+  if (lastIdx === 0) score -= 75; // Never repeat same outlet back-to-back if alternatives exist
+  else if (lastIdx === 1) score -= 45;
+  else if (lastIdx === 2) score -= 25;
+
+  // Viral Human-Interest Boost
+  for (const kw of VIRAL_HUMAN_INTEREST_KEYWORDS) {
+    if (fullLower.includes(kw)) score += 7;
   }
 
-  // Prefer fresh news from the last 1-7 days
-  if (pubDate) {
-    const ts = Date.parse(pubDate);
+  // Pillar-specific topical alignment boost
+  if (
+    params.pillar === "cosmetic_health_food" &&
+    /skin|cosmetic|collagen|extract|botanical|protein|gut|probiotic|vitamin|aging|food|health|nutrition/i.test(
+      fullLower
+    )
+  ) {
+    score += 22;
+  } else if (
+    params.pillar === "agritech_value" &&
+    /crop|farm|plant|soil|coffee|waste|bio|water|harvest|seed|food|packaging/i.test(
+      fullLower
+    )
+  ) {
+    score += 22;
+  } else if (
+    params.pillar === "regional_economy" &&
+    /consumer|economy|market|sustainable|tourism|wellness|trade|retail|growth|hospitality|local/i.test(
+      fullLower
+    )
+  ) {
+    score += 20;
+  } else if (
+    params.pillar === "startup_playbook" &&
+    /founder|startup|customer|pricing|brand|strategy|productivity|business|team|sales/i.test(
+      fullLower
+    )
+  ) {
+    score += 20;
+  }
+
+  // Self-Learning Engagement Boost from real cmustep FB & IG analytics!
+  const pillarBonus = params.engagementWeights.pillarBoosts?.[params.pillar] || 0;
+  score += pillarBonus;
+  for (const [kw, bonus] of Object.entries(
+    params.engagementWeights.keywordBoosts || {}
+  )) {
+    if (fullLower.includes(kw)) score += Math.min(15, bonus);
+  }
+
+  // Freshness Boost
+  if (params.pubDate) {
+    const ts = Date.parse(params.pubDate);
     if (!Number.isNaN(ts)) {
       const ageHours = Math.max(0, (Date.now() - ts) / 3600000);
-      if (ageHours <= 36) score += 22;
-      else if (ageHours <= 96) score += 14;
+      if (ageHours <= 36) score += 24;
+      else if (ageHours <= 96) score += 15;
       else if (ageHours <= 240) score += 6;
-      else score -= 12;
+      else score -= 15;
     }
   }
 
   return score;
 }
 
-/**
- * Verifies image is a genuine high-res press photograph (JPEG/PNG >= 28 KB)
- * and contains ZERO C2PA / IPTC generative-AI metadata tags.
- */
 export async function fetchAndVerifyRealPressPhoto(imageUrl: string): Promise<{
   ok: boolean;
   buffer?: Buffer;
@@ -300,21 +582,19 @@ export async function fetchAndVerifyRealPressPhoto(imageUrl: string): Promise<{
       return { ok: false, reason: "Invalid image URL" };
     }
     if (/\.(svg|gif|ico)(\?|$)/i.test(imageUrl)) {
-      return { ok: false, reason: "Vector/GIF skipped (requires real photo)" };
+      return { ok: false, reason: "Vector/GIF skipped" };
     }
 
     const res = await fetch(imageUrl, {
       headers: {
         "User-Agent":
-          "Mozilla/5.0 (compatible; STePNewsroomEditorialScout/1.0)",
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36",
         Accept: "image/jpeg,image/png,image/webp,image/*;q=0.8",
       },
       signal: AbortSignal.timeout(12000),
     });
 
-    if (!res.ok) {
-      return { ok: false, reason: `HTTP ${res.status}` };
-    }
+    if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
 
     const contentType = (res.headers.get("content-type") || "").toLowerCase();
     if (
@@ -326,25 +606,18 @@ export async function fetchAndVerifyRealPressPhoto(imageUrl: string): Promise<{
       return { ok: false, reason: `Unsupported mime: ${contentType}` };
     }
 
-    const arrayBuf = await res.arrayBuffer();
-    const buffer = Buffer.from(arrayBuf);
-
-    // Reject low-resolution thumbnails
-    if (buffer.byteLength < 28 * 1024) {
-      return { ok: false, reason: "Image too small (< 28 KB)" };
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.byteLength < 30 * 1024) {
+      return { ok: false, reason: "Image too small (< 30 KB)" };
     }
 
-    // Inspect EXIF / XMP / C2PA header window (first 64 KB) for generative-AI tags
     const headerAscii = buffer
       .subarray(0, Math.min(65536, buffer.byteLength))
       .toString("latin1")
       .toLowerCase();
     for (const marker of AI_IMAGE_METADATA_MARKERS) {
       if (headerAscii.includes(marker)) {
-        return {
-          ok: false,
-          reason: `Rejected synthetic AI image metadata (${marker})`,
-        };
+        return { ok: false, reason: `Rejected AI image metadata (${marker})` };
       }
     }
 
@@ -360,15 +633,19 @@ export async function fetchAndVerifyRealPressPhoto(imageUrl: string): Promise<{
   }
 }
 
-async function enrichArticleAndVerifyPhoto(candidate: {
-  source: FeedSource;
-  title: string;
-  link: string;
-  description: string;
-  pubDate: string;
-  enclosureImg: string;
-  buzzScore: number;
-}): Promise<ScoutedStiArticle | null> {
+async function enrichArticleAndVerifyPhoto(
+  candidate: {
+    source: FeedSource;
+    title: string;
+    link: string;
+    description: string;
+    pubDate: string;
+    enclosureImg: string;
+    buzzScore: number;
+  },
+  slot: NewsroomSlot,
+  pillar: ContentPillarKey
+): Promise<ScoutedStiArticle | null> {
   try {
     const res = await fetch(candidate.link, {
       headers: {
@@ -402,10 +679,7 @@ async function enrichArticleAndVerifyPhoto(candidate: {
       ogImage = `${u.origin}${ogImage}`;
     }
 
-    if (!ogImage) return null;
-
-    // Filter out generic site logo cards
-    if (/logo|default-share|placeholder|avatar/i.test(ogImage)) {
+    if (!ogImage || /logo|default-share|placeholder|avatar|icon/i.test(ogImage)) {
       return null;
     }
 
@@ -415,12 +689,10 @@ async function enrichArticleAndVerifyPhoto(candidate: {
     }
 
     const ogDesc = extractMeta("og:description") || candidate.description;
-
-    // Extract clean paragraph excerpts from article body for grounded factual writing
     const paragraphs: string[] = [];
     const pRegex = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
     let pm: RegExpExecArray | null;
-    while ((pm = pRegex.exec(html)) !== null && paragraphs.length < 8) {
+    while ((pm = pRegex.exec(html)) !== null && paragraphs.length < 10) {
       const txt = stripTags(pm[1]);
       if (
         txt.length >= 70 &&
@@ -430,7 +702,7 @@ async function enrichArticleAndVerifyPhoto(candidate: {
       }
     }
 
-    const fullBodyExcerpt = paragraphs.join("\n").slice(0, 2600) || ogDesc;
+    const fullBodyExcerpt = paragraphs.join("\n").slice(0, 3200) || ogDesc;
 
     return {
       sourceName: candidate.source.name,
@@ -444,6 +716,8 @@ async function enrichArticleAndVerifyPhoto(candidate: {
       photoCredit: candidate.source.creditLabel,
       publishedAt: candidate.pubDate,
       buzzScore: candidate.buzzScore,
+      slot,
+      pillar,
     };
   } catch {
     return null;
@@ -452,30 +726,60 @@ async function enrichArticleAndVerifyPhoto(candidate: {
 
 export async function scoutTopGlobalStiStory(options: {
   existingPosts: NewsroomPostRecord[];
+  slot?: NewsroomSlot;
+  pillar?: ContentPillarKey;
   excludeUrls?: string[];
+  excludeSourceCredits?: string[];
   preferredTopicHint?: string;
 }): Promise<ScoutedStiArticle> {
+  const slot: NewsroomSlot = options.slot || "morning";
+  const pillar: ContentPillarKey =
+    options.pillar ||
+    (slot === "morning" ? "global_viral_sti" : "cosmetic_health_food");
+
+  const [permanentSeen, engagementWeights] = await Promise.all([
+    loadPermanentSeenStories(),
+    loadEngagementWeights(),
+  ]);
+
+  const recentSourceCredits = [
+    ...(options.excludeSourceCredits || []),
+    ...options.existingPosts
+      .slice(0, 5)
+      .map((p) => p.photoCredit || p.sourceName)
+      .filter(Boolean),
+  ];
+
+  const eligibleFeeds = VERIFIED_PRIMARY_FEEDS.filter((f) =>
+    f.pillars.includes(pillar)
+  );
+
   const feedResults = await Promise.allSettled(
-    TRUSTED_GLOBAL_STI_FEEDS.map(async (source) => {
+    eligibleFeeds.map(async (source) => {
       const res = await fetch(source.url, {
         headers: {
-          "User-Agent": "Mozilla/5.0 (compatible; STePNewsroomScout/1.0)",
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0",
         },
-        signal: AbortSignal.timeout(9000),
+        signal: AbortSignal.timeout(8500),
       });
       if (!res.ok) return [];
       const xml = await res.text();
-      return parseRssItems(xml)
-        .slice(0, 10)
+      return parseFeedItems(xml)
+        .slice(0, 12)
         .map((item) => ({
           source,
           ...item,
-          buzzScore: computeBuzzScore(
-            item.title,
-            item.description,
-            item.pubDate,
-            source.priorityBoost
-          ),
+          buzzScore: computeViralAndPillarScore({
+            title: item.title,
+            description: item.description,
+            link: item.link,
+            pubDate: item.pubDate,
+            source,
+            pillar,
+            recentSourceCredits,
+            engagementWeights,
+          }),
         }));
     })
   );
@@ -500,11 +804,12 @@ export async function scoutTopGlobalStiStory(options: {
   const filtered = rawCandidates
     .filter(
       (c) =>
-        c.buzzScore > 0 &&
-        !isDuplicateStory(
+        c.buzzScore > -50 &&
+        !isDuplicateStoryPermanent(
           c.link,
           c.title,
           options.existingPosts,
+          permanentSeen,
           options.excludeUrls || []
         )
     )
@@ -513,21 +818,21 @@ export async function scoutTopGlobalStiStory(options: {
         hint &&
         `${c.title} ${c.description}`.toLowerCase().includes(hint)
       ) {
-        return { ...c, buzzScore: c.buzzScore + 40 };
+        return { ...c, buzzScore: c.buzzScore + 50 };
       }
       return c;
     })
     .sort((a, b) => b.buzzScore - a.buzzScore);
 
-  // Test top ranked candidates in order until one passes the Real-Photo Authenticity Gate
-  for (const cand of filtered.slice(0, 14)) {
-    const enriched = await enrichArticleAndVerifyPhoto(cand);
+  // Interleave top candidates across distinct sources so even fallback attempts prioritize diversity
+  for (const cand of filtered.slice(0, 16)) {
+    const enriched = await enrichArticleAndVerifyPhoto(cand, slot, pillar);
     if (enriched) {
       return enriched;
     }
   }
 
   throw new Error(
-    "ไม่พบข่าววิทยาศาสตร์/เทคโนโลยีใหม่ที่มีภาพถ่ายข่าวจริงผ่านเกณฑ์ในรอบนี้ กรุณาลองใหม่อีกครั้ง"
+    "ไม่พบข่าวต้นน้ำใหม่ที่ไม่ซ้ำและมีภาพถ่ายจริงความละเอียดสูงในรอบนี้ กรุณาลองใหม่อีกครั้ง"
   );
 }

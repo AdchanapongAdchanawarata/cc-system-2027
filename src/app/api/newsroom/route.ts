@@ -3,11 +3,14 @@ import {
   formatThaiShortDateFromIso,
   getBangkokDateParts,
   getNewsroomPostById,
+  loadEngagementWeights,
   loadNewsroomPosts,
   loadNewsroomSettings,
+  saveMasterStepLogoDataUri,
   saveNewsroomSettings,
   upsertNewsroomPost,
 } from "@/services/newsroom/newsroomStore";
+import { fetchOpenRouterBudgetStatus } from "@/services/newsroom/editorialAiService";
 import {
   registerTelegramWebhook,
   sendTelegramTextMessage,
@@ -22,21 +25,25 @@ import {
   generateDraftAndDispatchTelegram,
   updateOrReviseDraftPost,
 } from "@/services/newsroom/newsroomOrchestrator";
+import { syncSocialEngagementAndLearn } from "@/services/newsroom/engagementLearningService";
 
 export const maxDuration = 60;
 
 function maskToken(t?: string): string {
   if (!t) return "";
   if (t.length <= 10) return "••••••••";
-  return `${t.slice(0, 6)}••••••${t.slice(-4)}`;
+  return `${t.slice(0, 8)}••••••${t.slice(-4)}`;
 }
 
 export async function GET() {
   try {
-    const [settings, posts] = await Promise.all([
-      loadNewsroomSettings(),
+    const settings = await loadNewsroomSettings();
+    const [posts, claudeBudget, engagementWeights] = await Promise.all([
       loadNewsroomPosts(),
+      fetchOpenRouterBudgetStatus(settings),
+      loadEngagementWeights(),
     ]);
+
     const hasGeminiKey = Boolean(
       process.env.GEMINI_API_KEY ||
         process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
@@ -48,12 +55,19 @@ export async function GET() {
       bangkokNow: getBangkokDateParts(0),
       bangkokTomorrow: getBangkokDateParts(1),
       hasGeminiKey,
+      claudeBudget,
+      engagementWeights,
       settings: {
         ...settings,
+        openRouterApiKey: undefined,
+        telegramBotToken: undefined,
+        metaPageAccessToken: undefined,
+        metaAppSecret: undefined,
+        anthropicApiKey: undefined,
+        openRouterApiKeyMasked: maskToken(settings.openRouterApiKey),
         telegramBotTokenMasked: maskToken(settings.telegramBotToken),
         metaPageAccessTokenMasked: maskToken(settings.metaPageAccessToken),
         metaAppSecretMasked: maskToken(settings.metaAppSecret),
-        anthropicApiKeyMasked: maskToken(settings.anthropicApiKey),
       },
       posts,
     });
@@ -77,6 +91,9 @@ export async function POST(request: Request) {
 
     if (action === "save_settings") {
       const patch = body.settings || {};
+      if (patch.customLogoDataUri) {
+        await saveMasterStepLogoDataUri(String(patch.customLogoDataUri));
+      }
       const saved = await saveNewsroomSettings(patch);
       return NextResponse.json({
         success: true,
@@ -85,10 +102,28 @@ export async function POST(request: Request) {
       });
     }
 
+    if (action === "sync_engagement") {
+      const res = await syncSocialEngagementAndLearn();
+      return NextResponse.json({
+        success: true,
+        syncedCount: res.syncedCount,
+        engagementWeights: res.weights,
+        message: `เรียนรู้ยอด Engagement จริงจากเพจสำเร็จ (${res.syncedCount} โพสต์) และปรับน้ำหนักการคัดข่าวอัตโนมัติแล้ว!`,
+      });
+    }
+
     if (action === "test_telegram") {
       const current = await loadNewsroomSettings();
-      const token = (body.telegramBotToken || current.telegramBotToken || "").trim();
-      const chatId = (body.telegramChatId || current.telegramChatId || "").trim();
+      const token = (
+        body.telegramBotToken ||
+        current.telegramBotToken ||
+        ""
+      ).trim();
+      const chatId = (
+        body.telegramChatId ||
+        current.telegramChatId ||
+        ""
+      ).trim();
 
       const botCheck = await verifyTelegramBot(token);
       if (!botCheck.ok) {
@@ -106,8 +141,8 @@ export async function POST(request: Request) {
           htmlText:
             `✅ <b>เชื่อมต่อ Telegram สำเร็จ!</b>\n` +
             `🤖 บอท: <b>@${botCheck.username}</b>\n` +
-            `📅 รอบส่งข่าวตรวจล่วงหน้า: ทุกวัน <b>${current.draftTimeBkk} น.</b>\n` +
-            `🚀 รอบโพสต์จริงวันถัดไป: <b>${current.publishTimeBkk} น.</b>`,
+            `📅 รอบส่งตรวจ: <b>จันทร์–พฤหัส รายวัน และศุกร์รวบยอดเสาร์–อาทิตย์ (${current.draftTimeBkk} น.)</b>\n` +
+            `🚀 รอบโพสต์จริง: <b>เช้า ${current.publishTimeBkk} น. &amp; ค่ำ ${current.eveningPublishTimeBkk} น.</b>`,
         });
       }
 
@@ -118,15 +153,22 @@ export async function POST(request: Request) {
         message: chatId
           ? chatSent
             ? `เชื่อมต่อ @${botCheck.username} และส่งข้อความทดสอบเข้าแชทสำเร็จ!`
-            : `พบ @${botCheck.username} แต่ส่งเข้า Chat ID ${chatId} ไม่สำเร็จ (กรุณากด Start บอทใน Telegram ก่อน)`
-          : `ตรวจสอบ Token สำเร็จ (@${botCheck.username}) — กรุณาระบุ Chat ID`,
+            : `พบ @${botCheck.username} แต่ส่งเข้า Chat ID ${chatId} ไม่สำเร็จ`
+          : `ตรวจสอบ Token สำเร็จ (@${botCheck.username})`,
       });
     }
 
     if (action === "register_telegram_webhook") {
       const current = await loadNewsroomSettings();
-      const token = (body.telegramBotToken || current.telegramBotToken || "").trim();
-      const webhookUrl = `${appOrigin.replace(/\/$/, "")}/api/newsroom/telegram-webhook`;
+      const token = (
+        body.telegramBotToken ||
+        current.telegramBotToken ||
+        ""
+      ).trim();
+      const webhookUrl = `${appOrigin.replace(
+        /\/$/,
+        ""
+      )}/api/newsroom/telegram-webhook`;
       const secret =
         current.telegramWebhookSecret ||
         `step_nr_${Math.random().toString(36).slice(2, 12)}`;
@@ -165,7 +207,6 @@ export async function POST(request: Request) {
         );
       }
 
-      // Prefer CMU STeP page automatically if multiple pages are managed
       const chosen =
         ex.pages.find((p) =>
           /step|science and technology park|อุทยานวิทยาศาสตร์/i.test(p.pageName)
@@ -189,7 +230,7 @@ export async function POST(request: Request) {
         settings: saved,
         message: chosen.igUsername
           ? `เชื่อมต่อเพจ "${chosen.pageName}" และ IG "@${chosen.igUsername}" พร้อมสร้าง Never-Expiring Token สำเร็จ!`
-          : `เชื่อมต่อเพจ "${chosen.pageName}" สำเร็จ! (ยังไม่พบบัญชี IG Business ที่ผูกกับเพจนี้)`,
+          : `เชื่อมต่อเพจ "${chosen.pageName}" สำเร็จ!`,
       });
     }
 
@@ -210,8 +251,11 @@ export async function POST(request: Request) {
     }
 
     if (action === "generate_draft_now") {
+      const slot = body.slot === "evening" ? "evening" : "morning";
       const res = await generateDraftAndDispatchTelegram({
         appOrigin,
+        slot,
+        pillarOverride: body.pillarOverride || undefined,
         targetPublishDate: body.targetPublishDate || undefined,
         preferredTopicHint: body.preferredTopicHint || undefined,
         sendToTelegram: body.sendToTelegram !== false,
@@ -225,8 +269,8 @@ export async function POST(request: Request) {
         telegramError: res.telegramError,
         engineUsed: res.engineUsed,
         message: res.telegramSent
-          ? "คัดข่าว + เรนเดอร์ Artwork STeP + ส่งเข้า Telegram ให้ตรวจเรียบร้อยแล้ว!"
-          : "คัดข่าวและเรนเดอร์ Artwork STeP สำเร็จแล้ว! (ยังไม่ได้ส่ง Telegram เนื่องจากยังไม่ตั้งค่าบอท)",
+          ? `คัดข่าว (${slot === "evening" ? "รอบค่ำ 20:30" : "รอบเช้า 08:30"}) + เขียนด้วย ${res.engineUsed} + เรนเดอร์ @2x ส่ง Telegram สำเร็จ!`
+          : "คัดข่าวและเรนเดอร์ Artwork STeP สำเร็จแล้ว!",
       });
     }
 
@@ -248,7 +292,7 @@ export async function POST(request: Request) {
         success: true,
         post: res.post,
         telegramSent: res.telegramSent,
-        message: "อัปเดตพาดหัว/แคปชันและเรนเดอร์ Artwork ใหม่สำเร็จแล้ว",
+        message: "อัปเดตเนื้อหาและเรนเดอร์ Artwork @2x ใหม่สำเร็จแล้ว",
       });
     }
 
@@ -323,7 +367,7 @@ export async function POST(request: Request) {
         post: pub.post,
         errors: pub.errors,
         message: pub.ok
-          ? "โพสต์ขึ้น Facebook Page และ Instagram สำเร็จเรียบร้อยแล้ว!"
+          ? "โพสต์ขึ้น Facebook Page (cmustep) และ Instagram (@cmustep) สำเร็จเรียบร้อยแล้ว!"
           : `โพสต์บางช่องทางไม่สำเร็จ: ${pub.errors.join(" | ")}`,
       });
     }

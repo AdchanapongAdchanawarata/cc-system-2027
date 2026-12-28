@@ -2,14 +2,15 @@ import fs from "fs";
 import path from "path";
 import puppeteer from "puppeteer-core";
 import chromium from "@sparticuz/chromium";
+import { loadMasterStepLogoDataUri } from "./newsroomStore";
 
 export interface RenderStepArtworkParams {
   photoDataUri: string;
-  thaiDateShort: string; // e.g. "26 ธ.ค. 2569"
-  headlineLines: string[]; // 2-3 lines
-  subheadline: string; // 1 line
-  accentColor?: string; // default "#FFC509"
-  photoPosition?: string; // default "50% 20%"
+  thaiDateShort: string;
+  headlineLines: string[];
+  subheadline: string;
+  accentColor?: string;
+  photoPosition?: string;
   customLogoDataUri?: string;
 }
 
@@ -27,7 +28,10 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-export function buildStepArtworkHtml(params: RenderStepArtworkParams): string {
+export function buildStepArtworkHtml(
+  params: RenderStepArtworkParams,
+  resolvedLogoUri: string
+): string {
   const fontRgUri = readPublicFileAsDataUri(
     "fonts/lineseed/LINESeedSansTH_Rg.ttf",
     "font/ttf"
@@ -40,9 +44,6 @@ export function buildStepArtworkHtml(params: RenderStepArtworkParams): string {
     "fonts/lineseed/LINESeedSansTH_XBd.ttf",
     "font/ttf"
   );
-  const logoUri =
-    params.customLogoDataUri ||
-    readPublicFileAsDataUri("step_artwork_logo_white.png", "image/png");
 
   const accentColor = params.accentColor || "#FFC509";
   const photoPosition = params.photoPosition || "50% 20%";
@@ -125,24 +126,24 @@ export function buildStepArtworkHtml(params: RenderStepArtworkParams): string {
       z-index: 2;
     }
 
-    /* Layer 3A: Top Header Vignette */
+    /* Layer 3A: Enhanced Top Header Contrast Shield so white STeP logo & date are razor-sharp even on bright sky/white photos */
     .top-scrim {
       position: absolute;
       left: 0;
       right: 0;
       top: 0;
-      height: 175px;
+      height: 205px;
       background: linear-gradient(
         180deg,
-        rgba(0, 0, 0, 0.50) 0%,
-        rgba(0, 0, 0, 0.18) 58%,
+        rgba(0, 0, 0, 0.64) 0%,
+        rgba(0, 0, 0, 0.34) 48%,
         rgba(0, 0, 0, 0) 100%
       );
       z-index: 3;
       pointer-events: none;
     }
 
-    /* Layer 3B: Bottom Editorial Dark Gradient Scrim (fades both photo & left bar into #000000) */
+    /* Layer 3B: Bottom Editorial Dark Gradient Scrim (fades both photo & left gold bar into #000000) */
     .bottom-scrim {
       position: absolute;
       left: 0;
@@ -162,10 +163,10 @@ export function buildStepArtworkHtml(params: RenderStepArtworkParams): string {
       pointer-events: none;
     }
 
-    /* Layer 4: Top Header (Official STeP White Logo + Thai Date) */
+    /* Layer 4: Top Header (Master STeP White Logo + Thai Date) */
     .top-header {
       position: absolute;
-      top: 48px;
+      top: 46px;
       left: 58px;
       right: 58px;
       display: flex;
@@ -175,12 +176,13 @@ export function buildStepArtworkHtml(params: RenderStepArtworkParams): string {
     }
 
     .brand-logo {
-      width: 178px;
-      max-height: 62px;
+      width: 196px;
+      max-height: 68px;
       height: auto;
       object-fit: contain;
       display: block;
-      filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.35));
+      image-rendering: -webkit-optimize-contrast;
+      filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.55));
     }
 
     .post-date {
@@ -190,7 +192,7 @@ export function buildStepArtworkHtml(params: RenderStepArtworkParams): string {
       font-size: 38px;
       line-height: 1;
       letter-spacing: 0.2px;
-      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.60);
     }
 
     /* Layer 5: Bottom Headlines (LINE Seed Sans TH) */
@@ -241,7 +243,7 @@ export function buildStepArtworkHtml(params: RenderStepArtworkParams): string {
     <div class="bottom-scrim"></div>
 
     <header class="top-header">
-      <img class="brand-logo" src="${logoUri}" alt="STeP CMU" />
+      <img class="brand-logo" src="${resolvedLogoUri}" alt="STeP CMU" />
       <div class="post-date">${escapeHtml(params.thaiDateShort)}</div>
     </header>
 
@@ -284,7 +286,6 @@ export function buildStepArtworkHtml(params: RenderStepArtworkParams): string {
 }
 
 async function resolveBrowserLaunchOptions() {
-  // Local Windows / macOS dev paths
   const localCandidates = [
     process.env.CHROME_EXECUTABLE_PATH || "",
     "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
@@ -308,7 +309,6 @@ async function resolveBrowserLaunchOptions() {
     }
   }
 
-  // Vercel Serverless Linux (@sparticuz/chromium)
   const executablePath = await chromium.executablePath();
   return {
     executablePath,
@@ -318,18 +318,25 @@ async function resolveBrowserLaunchOptions() {
 }
 
 /**
- * Renders 1080x1080 sRGB JPEG buffer (zero AI metadata, ready for FB, IG, and Telegram).
+ * Renders @2x Ultra-HD Retina (2160x2160 px) sRGB JPEG buffer using the uploaded master STeP LOGO.png
+ * so every letter of the STeP logo and LINE Seed Sans TH typography is razor-sharp on FB, IG, and Telegram.
  */
 export async function renderStepArtworkJpegBuffer(
   params: RenderStepArtworkParams
 ): Promise<Buffer> {
-  const html = buildStepArtworkHtml(params);
+  const cloudMasterLogo =
+    params.customLogoDataUri ||
+    (await loadMasterStepLogoDataUri()) ||
+    readPublicFileAsDataUri("step_artwork_logo_white.png", "image/png");
+
+  const html = buildStepArtworkHtml(params, cloudMasterLogo);
   const launchOpts = await resolveBrowserLaunchOptions();
   const browser = await puppeteer.launch(launchOpts);
 
   try {
     const page = await browser.newPage();
-    await page.setViewport({ width: 1080, height: 1080, deviceScaleFactor: 1 });
+    // @2x Retina Super-Sampling (2160 x 2160 actual output pixels!)
+    await page.setViewport({ width: 1080, height: 1080, deviceScaleFactor: 2 });
     await page.setContent(html, { waitUntil: "load" });
     await page.evaluate(async () => {
       await document.fonts.ready;
@@ -338,7 +345,7 @@ export async function renderStepArtworkJpegBuffer(
 
     const uint8 = await page.screenshot({
       type: "jpeg",
-      quality: 94,
+      quality: 93,
     });
     return Buffer.from(uint8);
   } finally {

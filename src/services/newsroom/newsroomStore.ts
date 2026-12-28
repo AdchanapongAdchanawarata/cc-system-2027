@@ -18,9 +18,30 @@ export type NewsroomPostStatus =
   | "rejected"
   | "failed";
 
+export type NewsroomSlot = "morning" | "evening";
+
+export type ContentPillarKey =
+  | "global_viral_sti"
+  | "cosmetic_health_food"
+  | "agritech_value"
+  | "regional_economy"
+  | "startup_playbook";
+
+export interface PostEngagementStats {
+  fbLikes: number;
+  fbComments: number;
+  fbShares: number;
+  igLikes: number;
+  igComments: number;
+  totalScore: number;
+  syncedAt: string;
+}
+
 export interface NewsroomPostRecord {
   id: string;
   targetPublishDate: string; // YYYY-MM-DD (Bangkok date)
+  slot?: NewsroomSlot; // "morning" (08:30) | "evening" (20:30)
+  pillar?: ContentPillarKey;
   status: NewsroomPostStatus;
   sourceName: string;
   sourceUrl: string;
@@ -28,11 +49,16 @@ export interface NewsroomPostRecord {
   sourceSummary: string;
   sourceImageUrl: string;
   photoCredit: string;
-  photoPosition: string; // e.g. "50% 20%"
-  headlineLines: string[]; // 2-3 punchy lines
-  subheadline: string; // 1 line
-  captionText: string; // <= 5 lines + source attribution
+  photoPosition: string;
+  headlineLines: string[];
+  subheadline: string;
+  captionText: string;
   artworkPublicUrl: string;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  estimatedCostUsd?: number;
+  engagementStats?: PostEngagementStats;
   telegramMessageId?: number;
   telegramChatId?: string;
   approvedBy?: string;
@@ -54,16 +80,23 @@ export interface NewsroomPostRecord {
 
 export interface NewsroomSettings {
   enabled: boolean;
-  aiEngine: "gemini" | "claude";
+  aiEngine: "claude" | "gemini";
+  openRouterApiKey?: string;
+  claudeModel?: string; // default "anthropic/claude-sonnet-5.6"
   anthropicApiKey?: string;
-  draftTimeBkk: string; // default "10:00" (D-1)
-  publishTimeBkk: string; // default "08:30" (Day D)
-  accentColor: string; // default "#FFC509" (STeP Gold)
-  customLogoDataUri?: string; // optional override; defaults to /step_artwork_logo_white.png
-  postSourceInFirstComment: boolean; // default true
-  publishToFacebook: boolean; // default true
-  publishToInstagram: boolean; // default true
-  enableCcKpiIntegration: boolean; // default false (Admin Sandbox Isolation)
+  draftTimeBkk: string; // default "10:00"
+  publishTimeBkk: string; // default "08:30" (Morning Global STI)
+  eveningPublishTimeBkk: string; // default "20:30" (Evening Practical Innovation)
+  enableEveningSlot: boolean; // default true
+  approvalScheduleMode: "weekday_plus_friday_weekend_batch" | "daily"; // default Option B
+  enableEngagementLearning: boolean; // default true
+  enableSoftStepTieIn: boolean; // default true
+  accentColor: string; // default "#FFC509"
+  customLogoDataUri?: string;
+  postSourceInFirstComment: boolean;
+  publishToFacebook: boolean;
+  publishToInstagram: boolean;
+  enableCcKpiIntegration: boolean;
   telegramBotToken?: string;
   telegramChatId?: string;
   telegramWebhookSecret?: string;
@@ -79,9 +112,15 @@ export interface NewsroomSettings {
 
 export const DEFAULT_NEWSROOM_SETTINGS: NewsroomSettings = {
   enabled: false,
-  aiEngine: "gemini",
+  aiEngine: "claude",
+  claudeModel: "anthropic/claude-sonnet-5.6",
   draftTimeBkk: "10:00",
   publishTimeBkk: "08:30",
+  eveningPublishTimeBkk: "20:30",
+  enableEveningSlot: true,
+  approvalScheduleMode: "weekday_plus_friday_weekend_batch",
+  enableEngagementLearning: true,
+  enableSoftStepTieIn: true,
   accentColor: "#FFC509",
   postSourceInFirstComment: true,
   publishToFacebook: true,
@@ -89,9 +128,43 @@ export const DEFAULT_NEWSROOM_SETTINGS: NewsroomSettings = {
   enableCcKpiIntegration: false,
 };
 
+export interface SeenStoryFingerprint {
+  url: string;
+  title: string;
+  sourceName: string;
+  date: string;
+}
+
+export interface ClaudeTokenLedger {
+  monthKey: string; // YYYY-MM
+  totalPromptTokens: number;
+  totalCompletionTokens: number;
+  totalTokens: number;
+  totalEstimatedCostUsd: number;
+  generationsCount: number;
+  updatedAt: string;
+}
+
+export interface LearnedEngagementWeights {
+  pillarBoosts: Partial<Record<ContentPillarKey, number>>;
+  keywordBoosts: Record<string, number>;
+  topPerformingExamples: Array<{
+    headline: string;
+    pillar: ContentPillarKey;
+    score: number;
+  }>;
+  lastSyncedAt?: string;
+}
+
 const SETTINGS_KEY = "CONFIG_AI_NEWSROOM_SETTINGS_JSON";
 const QUEUE_KEY = "CONFIG_AI_NEWSROOM_QUEUE_JSON";
+const SEEN_LEDGER_KEY = "CONFIG_AI_NEWSROOM_SEEN_LEDGER_JSON";
+const TOKEN_LEDGER_KEY = "CONFIG_AI_NEWSROOM_TOKEN_LEDGER_JSON";
+const ENGAGEMENT_WEIGHTS_KEY = "CONFIG_AI_NEWSROOM_ENGAGEMENT_WEIGHTS_JSON";
+const MASTER_LOGO_KEY = "CONFIG_AI_NEWSROOM_MASTER_LOGO_URI";
 const ARTWORK_PREFIX = "CONFIG_AI_NEWSROOM_IMG_";
+
+let cachedMasterLogoUri: string | null = null;
 
 export function getBangkokDateParts(offsetDays = 0) {
   const base = new Date(Date.now() + offsetDays * 86400000);
@@ -115,7 +188,9 @@ export function getBangkokDateParts(offsetDays = 0) {
   const mm = String(mmNum).padStart(2, "0");
   const dd = String(ddNum).padStart(2, "0");
   const dateStr = `${yyyy}-${mm}-${dd}`;
+  const monthKey = `${yyyy}-${mm}`;
   const timeStr = `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+  const dayOfWeek = new Date(Date.UTC(yyyy, mmNum - 1, ddNum)).getUTCDay(); // 0=Sun..6=Sat
 
   const thaiShortMonths = [
     "ม.ค.",
@@ -133,7 +208,56 @@ export function getBangkokDateParts(offsetDays = 0) {
   ];
   const thaiDateShort = `${ddNum} ${thaiShortMonths[mmNum - 1]} ${yyyy + 543}`;
 
-  return { yyyy, mmNum, ddNum, hours, minutes, dateStr, timeStr, thaiDateShort };
+  return {
+    yyyy,
+    mmNum,
+    ddNum,
+    hours,
+    minutes,
+    dayOfWeek,
+    dateStr,
+    monthKey,
+    timeStr,
+    thaiDateShort,
+  };
+}
+
+export function getEveningPillarForDate(yyyyMmDd: string): {
+  pillar: ContentPillarKey;
+  labelThai: string;
+} {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(yyyyMmDd.trim());
+  const dow = m
+    ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay()
+    : getBangkokDateParts(1).dayOfWeek;
+
+  // 4-Pillar Weekly Rotation for 20:30 Evening Practical Slot
+  // Mon (1) & Thu (4): Cosmetic, Wellness & Future Food
+  // Tue (2) & Sat (6): Smart AgriTech & Local Crop Value-Add
+  // Wed (3) & Sun (0): Regional Economy & Northern Thailand Business
+  // Fri (5): Startup & SME Practical Business Playbook
+  if (dow === 1 || dow === 4) {
+    return {
+      pillar: "cosmetic_health_food",
+      labelThai: "นวัตกรรมสุขภาพ • เครื่องสำอาง • อาหารอนาคต",
+    };
+  }
+  if (dow === 2 || dow === 6) {
+    return {
+      pillar: "agritech_value",
+      labelThai: "นวัตกรรมเกษตรมูลค่าสูง & แปรรูปเพิ่มรายได้",
+    };
+  }
+  if (dow === 3 || dow === 0) {
+    return {
+      pillar: "regional_economy",
+      labelThai: "เศรษฐกิจภูมิภาค & โอกาสธุรกิจภาคเหนือ",
+    };
+  }
+  return {
+    pillar: "startup_playbook",
+    labelThai: "ความรู้สตาร์ทอัพ & เคล็ดลับทำธุรกิจใช้ได้จริง",
+  };
 }
 
 export function formatThaiShortDateFromIso(yyyyMmDd: string): string {
@@ -159,22 +283,33 @@ export function formatThaiShortDateFromIso(yyyyMmDd: string): string {
   return `${dd} ${thaiShortMonths[mmIdx] || "ม.ค."} ${yyyy + 543}`;
 }
 
-async function readOkrSettingJson<T>(key: string, fallback: T): Promise<T> {
+async function readOkrSettingRaw(key: string): Promise<string | null> {
   const supabase = getNewsroomSupabase();
-  if (!supabase) return fallback;
+  if (!supabase) return null;
   try {
     const { data } = await supabase
       .from("okr_settings")
       .select("target_value")
       .eq("description", key)
       .maybeSingle();
-    if (data?.target_value) {
-      return { ...fallback, ...JSON.parse(data.target_value) };
-    }
-  } catch (err) {
-    console.warn(`[NewsroomStore] Read warning (${key}):`, err);
+    return data?.target_value || null;
+  } catch {
+    return null;
   }
-  return fallback;
+}
+
+async function readOkrSettingJson<T>(key: string, fallback: T): Promise<T> {
+  const raw = await readOkrSettingRaw(key);
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(fallback)) {
+      return (Array.isArray(parsed) ? parsed : fallback) as T;
+    }
+    return { ...fallback, ...parsed };
+  } catch {
+    return fallback;
+  }
 }
 
 async function writeOkrSettingRaw(key: string, rawString: string): Promise<void> {
@@ -201,6 +336,21 @@ async function writeOkrSettingRaw(key: string, rawString: string): Promise<void>
   }
 }
 
+export async function loadMasterStepLogoDataUri(): Promise<string | null> {
+  if (cachedMasterLogoUri) return cachedMasterLogoUri;
+  const raw = await readOkrSettingRaw(MASTER_LOGO_KEY);
+  if (raw && raw.startsWith("data:image/")) {
+    cachedMasterLogoUri = raw;
+    return raw;
+  }
+  return null;
+}
+
+export async function saveMasterStepLogoDataUri(dataUri: string): Promise<void> {
+  cachedMasterLogoUri = dataUri;
+  await writeOkrSettingRaw(MASTER_LOGO_KEY, dataUri);
+}
+
 export async function loadNewsroomSettings(): Promise<NewsroomSettings> {
   const stored = await readOkrSettingJson<NewsroomSettings>(
     SETTINGS_KEY,
@@ -210,17 +360,25 @@ export async function loadNewsroomSettings(): Promise<NewsroomSettings> {
   return {
     ...DEFAULT_NEWSROOM_SETTINGS,
     ...stored,
-    telegramBotToken: stored.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || "",
-    telegramChatId: stored.telegramChatId || process.env.TELEGRAM_APPROVAL_CHAT_ID || "",
+    openRouterApiKey:
+      stored.openRouterApiKey || process.env.OPENROUTER_API_KEY || "",
+    anthropicApiKey:
+      stored.anthropicApiKey || process.env.ANTHROPIC_API_KEY || "",
+    telegramBotToken:
+      stored.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || "",
+    telegramChatId:
+      stored.telegramChatId || process.env.TELEGRAM_APPROVAL_CHAT_ID || "",
     telegramWebhookSecret:
-      stored.telegramWebhookSecret || process.env.TELEGRAM_WEBHOOK_SECRET || "",
+      stored.telegramWebhookSecret ||
+      process.env.TELEGRAM_WEBHOOK_SECRET ||
+      "",
     metaAppId: stored.metaAppId || process.env.META_APP_ID || "",
     metaAppSecret: stored.metaAppSecret || process.env.META_APP_SECRET || "",
     metaPageId: stored.metaPageId || process.env.META_PAGE_ID || "",
-    metaIgBusinessId: stored.metaIgBusinessId || process.env.META_IG_BUSINESS_ID || "",
+    metaIgBusinessId:
+      stored.metaIgBusinessId || process.env.META_IG_BUSINESS_ID || "",
     metaPageAccessToken:
       stored.metaPageAccessToken || process.env.META_PAGE_ACCESS_TOKEN || "",
-    anthropicApiKey: stored.anthropicApiKey || process.env.ANTHROPIC_API_KEY || "",
   };
 }
 
@@ -241,28 +399,102 @@ export async function saveNewsroomSettings(
 }
 
 export async function loadNewsroomPosts(): Promise<NewsroomPostRecord[]> {
-  const supabase = getNewsroomSupabase();
-  if (!supabase) return [];
+  const raw = await readOkrSettingRaw(QUEUE_KEY);
+  if (!raw) return [];
   try {
-    const { data } = await supabase
-      .from("okr_settings")
-      .select("target_value")
-      .eq("description", QUEUE_KEY)
-      .maybeSingle();
-    if (data?.target_value) {
-      const parsed = JSON.parse(data.target_value);
-      if (Array.isArray(parsed)) {
-        return parsed.sort((a, b) =>
-          (b.targetPublishDate + b.createdAt).localeCompare(
-            a.targetPublishDate + a.createdAt
-          )
-        );
-      }
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.sort((a, b) =>
+        `${b.targetPublishDate}_${b.slot || "morning"}_${b.createdAt}`.localeCompare(
+          `${a.targetPublishDate}_${a.slot || "morning"}_${a.createdAt}`
+        )
+      );
     }
-  } catch (err) {
-    console.warn("[NewsroomStore] Queue read warning:", err);
-  }
+  } catch {}
   return [];
+}
+
+/**
+ * Permanent Zero-Duplicate Ledger (stores up to 1,200 past stories across all months)
+ */
+export async function loadPermanentSeenStories(): Promise<
+  SeenStoryFingerprint[]
+> {
+  return readOkrSettingJson<SeenStoryFingerprint[]>(SEEN_LEDGER_KEY, []);
+}
+
+export async function recordPermanentSeenStory(
+  entry: SeenStoryFingerprint
+): Promise<void> {
+  const list = await loadPermanentSeenStories();
+  const cleanUrl = entry.url.split("?")[0].replace(/\/$/, "").toLowerCase();
+  if (
+    list.some(
+      (x) => x.url.split("?")[0].replace(/\/$/, "").toLowerCase() === cleanUrl
+    )
+  ) {
+    return;
+  }
+  const updated = [entry, ...list].slice(0, 1200);
+  await writeOkrSettingRaw(SEEN_LEDGER_KEY, JSON.stringify(updated));
+}
+
+export async function loadClaudeTokenLedger(): Promise<ClaudeTokenLedger> {
+  const curMonth = getBangkokDateParts(0).monthKey;
+  const fallback: ClaudeTokenLedger = {
+    monthKey: curMonth,
+    totalPromptTokens: 0,
+    totalCompletionTokens: 0,
+    totalTokens: 0,
+    totalEstimatedCostUsd: 0,
+    generationsCount: 0,
+    updatedAt: new Date().toISOString(),
+  };
+  const stored = await readOkrSettingJson<ClaudeTokenLedger>(
+    TOKEN_LEDGER_KEY,
+    fallback
+  );
+  if (stored.monthKey !== curMonth) {
+    return fallback;
+  }
+  return stored;
+}
+
+export async function recordClaudeTokenUsage(usage: {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  costUsd: number;
+}): Promise<ClaudeTokenLedger> {
+  const ledger = await loadClaudeTokenLedger();
+  const updated: ClaudeTokenLedger = {
+    ...ledger,
+    totalPromptTokens: ledger.totalPromptTokens + (usage.promptTokens || 0),
+    totalCompletionTokens:
+      ledger.totalCompletionTokens + (usage.completionTokens || 0),
+    totalTokens: ledger.totalTokens + (usage.totalTokens || 0),
+    totalEstimatedCostUsd: Number(
+      (ledger.totalEstimatedCostUsd + (usage.costUsd || 0)).toFixed(6)
+    ),
+    generationsCount: ledger.generationsCount + 1,
+    updatedAt: new Date().toISOString(),
+  };
+  await writeOkrSettingRaw(TOKEN_LEDGER_KEY, JSON.stringify(updated));
+  return updated;
+}
+
+export async function loadEngagementWeights(): Promise<LearnedEngagementWeights> {
+  return readOkrSettingJson<LearnedEngagementWeights>(ENGAGEMENT_WEIGHTS_KEY, {
+    pillarBoosts: {},
+    keywordBoosts: {},
+    topPerformingExamples: [],
+  });
+}
+
+export async function saveEngagementWeights(
+  weights: LearnedEngagementWeights
+): Promise<void> {
+  await writeOkrSettingRaw(ENGAGEMENT_WEIGHTS_KEY, JSON.stringify(weights));
 }
 
 export async function upsertNewsroomPost(
@@ -278,54 +510,25 @@ export async function upsertNewsroomPost(
     all.unshift(updatedPost);
   }
 
-  // Keep latest 75 records so JSON stays compact while preserving 60+ days deduplication history
-  const trimmed = all
-    .sort((a, b) =>
-      (b.targetPublishDate + b.createdAt).localeCompare(
-        a.targetPublishDate + a.createdAt
-      )
-    )
-    .slice(0, 75);
-
-  await writeOkrSettingRaw(QUEUE_KEY, JSON.stringify(trimmed));
-
-  // Best-effort mirror to dedicated cc_social_posts table if SQL migration was applied
-  const supabase = getNewsroomSupabase();
-  if (supabase) {
-    try {
-      await supabase.from("cc_social_posts").upsert({
-        id: updatedPost.id,
-        target_publish_date: updatedPost.targetPublishDate,
-        status: updatedPost.status,
-        source_name: updatedPost.sourceName,
-        source_url: updatedPost.sourceUrl,
-        source_title: updatedPost.sourceTitle,
-        source_summary: updatedPost.sourceSummary,
-        source_image_url: updatedPost.sourceImageUrl,
-        photo_credit: updatedPost.photoCredit,
-        photo_position: updatedPost.photoPosition,
-        headline_lines: updatedPost.headlineLines,
-        subheadline: updatedPost.subheadline,
-        caption_text: updatedPost.captionText,
-        artwork_public_url: updatedPost.artworkPublicUrl,
-        telegram_message_id: updatedPost.telegramMessageId || null,
-        telegram_chat_id: updatedPost.telegramChatId || null,
-        approved_by: updatedPost.approvedBy || null,
-        approved_at: updatedPost.approvedAt || null,
-        fb_post_id: updatedPost.fbPostId || null,
-        fb_permalink: updatedPost.fbPermalink || null,
-        ig_media_id: updatedPost.igMediaId || null,
-        ig_permalink: updatedPost.igPermalink || null,
-        published_at: updatedPost.publishedAt || null,
-        error_message: updatedPost.errorMessage || null,
-        revision_history: updatedPost.revisionHistory || [],
-        updated_at: nowIso,
-      });
-    } catch {
-      // Optional mirror table; okr_settings primary queue is already persisted
-    }
+  // Record into permanent Zero-Duplicate ledger immediately
+  if (updatedPost.sourceUrl && updatedPost.sourceTitle) {
+    await recordPermanentSeenStory({
+      url: updatedPost.sourceUrl,
+      title: updatedPost.sourceTitle,
+      sourceName: updatedPost.sourceName,
+      date: updatedPost.targetPublishDate,
+    });
   }
 
+  const trimmed = all
+    .sort((a, b) =>
+      `${b.targetPublishDate}_${b.slot || "morning"}_${b.createdAt}`.localeCompare(
+        `${a.targetPublishDate}_${a.slot || "morning"}_${a.createdAt}`
+      )
+    )
+    .slice(0, 90);
+
+  await writeOkrSettingRaw(QUEUE_KEY, JSON.stringify(trimmed));
   return updatedPost;
 }
 
@@ -336,10 +539,6 @@ export async function getNewsroomPostById(
   return all.find((p) => p.id === id) || null;
 }
 
-/**
- * Persist rendered 1080x1080 JPEG buffer so `/api/newsroom/artwork/[id]` can serve it
- * over public HTTPS for Instagram Graph API, Facebook Page API, Telegram, and Back-Office preview.
- */
 export async function saveRenderedArtworkBuffer(
   postId: string,
   jpegBuffer: Buffer,
@@ -348,7 +547,7 @@ export async function saveRenderedArtworkBuffer(
   const b64 = jpegBuffer.toString("base64");
   await writeOkrSettingRaw(`${ARTWORK_PREFIX}${postId}`, b64);
 
-  // Prune old image blobs beyond the 15 most recent posts to save Supabase DB space
+  // Keep latest 24 artwork buffers (supports Friday weekend batch + active week comfortably)
   const supabase = getNewsroomSupabase();
   if (supabase) {
     try {
@@ -357,8 +556,8 @@ export async function saveRenderedArtworkBuffer(
         .select("id, description")
         .like("description", `${ARTWORK_PREFIX}%`)
         .order("id", { ascending: false });
-      if (rows && rows.length > 15) {
-        const oldIds = rows.slice(15).map((r) => r.id);
+      if (rows && rows.length > 24) {
+        const oldIds = rows.slice(24).map((r) => r.id);
         await supabase.from("okr_settings").delete().in("id", oldIds);
       }
     } catch {}
@@ -375,20 +574,8 @@ export async function saveRenderedArtworkBuffer(
 export async function loadRenderedArtworkBuffer(
   postId: string
 ): Promise<Buffer | null> {
-  const supabase = getNewsroomSupabase();
-  if (!supabase) return null;
-  try {
-    const cleanId = postId.replace(/\.(jpg|jpeg|png)$/i, "");
-    const { data } = await supabase
-      .from("okr_settings")
-      .select("target_value")
-      .eq("description", `${ARTWORK_PREFIX}${cleanId}`)
-      .maybeSingle();
-    if (data?.target_value) {
-      return Buffer.from(data.target_value, "base64");
-    }
-  } catch (err) {
-    console.warn("[NewsroomStore] Image read warning:", err);
-  }
-  return null;
+  const cleanId = postId.replace(/\.(jpg|jpeg|png)$/i, "");
+  const raw = await readOkrSettingRaw(`${ARTWORK_PREFIX}${cleanId}`);
+  if (!raw) return null;
+  return Buffer.from(raw, "base64");
 }

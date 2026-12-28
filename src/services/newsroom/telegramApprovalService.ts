@@ -1,4 +1,9 @@
-import { NewsroomPostRecord, formatThaiShortDateFromIso } from "./newsroomStore";
+import {
+  NewsroomPostRecord,
+  formatThaiShortDateFromIso,
+  getEveningPillarForDate,
+} from "./newsroomStore";
+import { OpenRouterBudgetStatus } from "./editorialAiService";
 
 export interface TelegramBotProfile {
   ok: boolean;
@@ -75,27 +80,48 @@ export async function sendTelegramApprovalCard(params: {
   post: NewsroomPostRecord;
   jpegBuffer: Buffer;
   publishTimeBkk: string;
+  budgetStatus?: OpenRouterBudgetStatus;
   notePrefix?: string;
 }): Promise<{ ok: boolean; messageId?: number; error?: string }> {
   try {
     const thaiDate = formatThaiShortDateFromIso(params.post.targetPublishDate);
-    const headerNote = params.notePrefix
-      ? `${params.notePrefix}\n\n`
+    const slot = params.post.slot || "morning";
+    const slotBadge =
+      slot === "evening"
+        ? `🌙 <b>รอบค่ำ ${params.publishTimeBkk} น. (${
+            getEveningPillarForDate(params.post.targetPublishDate).labelThai
+          })</b>`
+        : `🌅 <b>รอบเช้า ${params.publishTimeBkk} น. (ข่าววิทย์-เทค-นวัตกรรมโลก)</b>`;
+
+    const headerNote = params.notePrefix ? `${params.notePrefix}\n\n` : "";
+
+    const budgetLine = params.budgetStatus
+      ? `\n💳 <b>งบ Claude เดือนนี้:</b> ใช้ไป <code>$${params.budgetStatus.spendUsd.toFixed(
+          4
+        )} / $${params.budgetStatus.limitUsd.toFixed(2)}</code> (คงเหลือ <code>$${params.budgetStatus.remainingUsd.toFixed(
+          3
+        )}</code> • ข่าวนี้ <code>${(
+          params.post.totalTokens || 0
+        ).toLocaleString()} tokens</code>)`
       : "";
 
     const previewText =
-      `${headerNote}🗞️ <b>ตรวจข่าวล่วงหน้า 1 วัน (สำหรับโพสต์ ${thaiDate} เวลา ${params.publishTimeBkk} น.)</b>\n` +
+      `${headerNote}🗞️ <b>ตรวจข่าวล่วงหน้า — กำหนดโพสต์ ${thaiDate}</b>\n` +
+      `${slotBadge}\n` +
       `━━━━━━━━━━━━━━━━━━\n` +
       `${escapeTelegramHtml(params.post.captionText)}\n` +
       `━━━━━━━━━━━━━━━━━━\n` +
-      `🔗 <b>ต้นฉบับ:</b> <a href="${escapeTelegramHtml(params.post.sourceUrl)}">${escapeTelegramHtml(params.post.sourceName)}</a>\n\n` +
-      `💡 <i>กด <b>"✅ OK อนุมัติ"</b> ด้านล่าง หรือพิมพ์ตอบกลับ (Reply) ข้อความนี้เพื่อสั่งแก้พาดหัว/แคปชัน หรือส่งรูปจริงใบใหม่มาแทนได้เลยครับ</i>`;
+      `🔗 <b>ต้นน้ำอ้างอิง:</b> <a href="${escapeTelegramHtml(
+        params.post.sourceUrl
+      )}">${escapeTelegramHtml(params.post.sourceName)}</a>` +
+      `${budgetLine}\n\n` +
+      `💡 <i>กด <b>"✅ OK อนุมัติ"</b> ด้านล่าง หรือกด Reply ข้อความนี้เพื่อสั่งแก้สำนวน/ส่งรูปใหม่มาแทนได้เลยครับ</i>`;
 
     const replyMarkup = {
       inline_keyboard: [
         [
           {
-            text: `✅ OK อนุมัติ (โพสต์ ${thaiDate} ${params.publishTimeBkk} น.)`,
+            text: `✅ OK อนุมัติ (${thaiDate} • ${params.publishTimeBkk} น.)`,
             callback_data: `nr_ok:${params.post.id}`,
           },
         ],
@@ -118,17 +144,15 @@ export async function sendTelegramApprovalCard(params: {
       ],
     };
 
-    // First send the 1080x1080 Artwork Photo directly via multipart FormData
     const form = new FormData();
     form.append("chat_id", params.chatId.trim());
     form.append(
       "photo",
       new Blob([new Uint8Array(params.jpegBuffer)], { type: "image/jpeg" }),
-      `step_sti_${params.post.targetPublishDate}.jpg`
+      `step_${slot}_${params.post.targetPublishDate}.jpg`
     );
 
-    // Telegram photo captions allow up to 1,024 chars; our 5-line caption + header fits comfortably!
-    if (previewText.length <= 1000) {
+    if (previewText.length <= 1005) {
       form.append("caption", previewText);
       form.append("parse_mode", "HTML");
       form.append("reply_markup", JSON.stringify(replyMarkup));
@@ -138,7 +162,7 @@ export async function sendTelegramApprovalCard(params: {
         {
           method: "POST",
           body: form,
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.timeout(22000),
         }
       );
       const data = await res.json();
@@ -151,13 +175,21 @@ export async function sendTelegramApprovalCard(params: {
       return { ok: true, messageId: data.result?.message_id };
     }
 
-    // Fallback if caption exceeds 1,000 chars: send photo first, then interactive caption card
+    // For 10-line full captions (> 1,005 chars), send Retina Artwork photo first, then reply with full caption + buttons
+    const shortPhotoCaption = `🖼️ <b>Artwork ${thaiDate} (${
+      slot === "evening" ? "รอบค่ำ" : "รอบเช้า"
+    } ${params.publishTimeBkk} น.)</b> — ${escapeTelegramHtml(
+      params.post.headlineLines.join(" ")
+    )}`;
+    form.append("caption", shortPhotoCaption);
+    form.append("parse_mode", "HTML");
+
     const photoRes = await fetch(
       `https://api.telegram.org/bot${params.botToken.trim()}/sendPhoto`,
       {
         method: "POST",
         body: form,
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(22000),
       }
     );
     const photoData = await photoRes.json();
@@ -177,6 +209,7 @@ export async function sendTelegramApprovalCard(params: {
           chat_id: params.chatId.trim(),
           text: previewText,
           parse_mode: "HTML",
+          disable_web_page_preview: true,
           reply_to_message_id: photoData.result?.message_id,
           reply_markup: replyMarkup,
         }),

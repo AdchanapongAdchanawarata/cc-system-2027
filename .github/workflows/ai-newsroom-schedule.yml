@@ -2,20 +2,34 @@ name: CMU STeP AI STI Newsroom 24/7 Cloud Schedule
 
 on:
   schedule:
-    # 08:30 น. เวลาไทย (01:30 UTC) ทุกวัน: โพสต์ข่าวที่อนุมัติแล้วลงเพจ cmustep & IG
+    # 08:30 น. เวลาไทย (01:30 UTC) ทุกวัน: โพสต์ข่าวรอบเช้าที่อนุมัติแล้วลงเพจ cmustep & IG
     - cron: '30 1 * * *'
-    # 10:00 น. เวลาไทย (03:00 UTC) ทุกวัน: คัดข่าวต่างประเทศ + สร้าง Artwork STeP ส่งเข้า Telegram ล่วงหน้า 1 วัน
-    - cron: '0 3 * * *'
-    # 17:00 น. เวลาไทย (10:00 UTC) ทุกวัน: แจ้งเตือนกันลืมใน Telegram หากข่าวของวันพรุ่งนี้ยังไม่ได้กด OK
-    - cron: '0 10 * * *'
+    # 10:00 น. เวลาไทย (03:00 UTC) จันทร์–ศุกร์: ส่งตรวจข่าวแบบ B (จ.-พฤ. ส่งแพ็กคู่พรุ่งนี้ • ศุกร์ ส่งรวบยอดเสาร์-อาทิตย์-จันทร์)
+    - cron: '0 3 * * 1-5'
+    # 17:00 น. เวลาไทย (10:00 UTC) จันทร์–ศุกร์: แจ้งเตือนกันลืมใน Telegram หากยังมีข่าวรอกด OK
+    - cron: '0 10 * * 1-5'
+    # 20:30 น. เวลาไทย (13:30 UTC) ทุกวัน: โพสต์ข่าวรอบค่ำ (4 แกนนวัตกรรมประยุกต์ใช้ในไทย/ภาคเหนือ) ลงเพจ cmustep & IG
+    - cron: '30 13 * * *'
+    # วันอาทิตย์ 10:00 น.: ซิงค์ยอด Like/Comment/Share จริงจากเพจ cmustep & IG เพื่อให้ AI เรียนรู้ความชอบลูกเพจ
+    - cron: '5 3 * * 0'
   workflow_dispatch:
 
 jobs:
   trigger-cloud-newsroom:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger CC System Cloud Newsroom Cycle
+      - name: Trigger CC System Cloud Newsroom Cycle (Multi-Batch Safe)
         env:
           APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL || 'https://ccteam.vercel.app' }}
         run: |
-          curl -sS --max-time 65 "${APP_URL%/}/api/newsroom/cron"
+          # Loop up to 3 sequential calls (each call generates at most 2 @2x Retina drafts within 60s)
+          # so Friday's 6-post Weekend Batch completes 100% reliably without serverless timeout!
+          for pass in 1 2 3; do
+            echo "=== Cloud Newsroom Pass $pass ==="
+            RESP=$(curl -sS --max-time 65 "${APP_URL%/}/api/newsroom/cron" || true)
+            echo "$RESP"
+            if ! echo "$RESP" | grep -q "drafted_"; then
+              break
+            fi
+            sleep 8
+          done

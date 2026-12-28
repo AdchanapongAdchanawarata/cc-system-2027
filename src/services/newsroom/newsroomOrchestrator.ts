@@ -14,6 +14,7 @@ import {
 } from "./newsroomStore";
 import {
   fetchAndVerifyRealPressPhoto,
+  fetchArticleFullBodyExcerpt,
   scoutTopGlobalStiStory,
 } from "./stiNewsScoutService";
 import {
@@ -206,12 +207,17 @@ export async function updateOrReviseDraftPost(params: {
   let addCost = 0;
 
   if (params.feedbackInstruction) {
+    const sourceFullBodyExcerpt = await fetchArticleFullBodyExcerpt(
+      existing.sourceUrl,
+      existing.sourceSummary
+    );
     const revised = await reviseEditorialWithFeedback({
       currentHeadlineLines: headlineLines,
       currentSubheadline: subheadline,
       currentCaptionText: captionText,
       sourceTitle: existing.sourceTitle,
       sourceSummary: existing.sourceSummary,
+      sourceFullBodyExcerpt,
       sourceName: existing.sourceName,
       sourceUrl: existing.sourceUrl,
       photoCredit: existing.photoCredit,

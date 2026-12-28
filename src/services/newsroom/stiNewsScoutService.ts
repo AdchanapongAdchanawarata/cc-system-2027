@@ -160,8 +160,8 @@ const VERIFIED_PRIMARY_FEEDS: FeedSource[] = [
     name: "MedicalXpress — Preventive Health & Bio-Innovation",
     creditLabel: "MedicalXpress",
     url: "https://medicalxpress.com/rss-feed/breaking/",
-    priorityBoost: 24,
-    pillars: ["cosmetic_health_food"],
+    priorityBoost: 23,
+    pillars: ["global_viral_sti"],
   },
 
   // --- EVENING PILLAR 2: SMART AGRITECH & LOCAL CROP VALUE-ADD ---
@@ -523,14 +523,24 @@ function computeViralAndPillarScore(params: {
     if (fullLower.includes(kw)) score += 7;
   }
 
+  // Clinical/hospital pathology guard: keep disease/oncology/surgery breakthroughs in Morning global_viral_sti,
+  // never in Evening practical SME/consumer product pillars!
+  const isClinicalDiseaseStory =
+    /\b(cancer|tumor|tumour|leukemia|chemotherapy|immunotherapy|oncology|alzheimer|parkinson|schizophrenia|stroke|heart failure|surgery|surgical|hospital|mortality|sepsis|transplant|gene therapy|carcinoma)\b/i.test(
+      fullLower
+    );
+  if (params.pillar !== "global_viral_sti" && isClinicalDiseaseStory) {
+    score -= 260;
+  }
+
   // Pillar-specific topical alignment boost
   if (
     params.pillar === "cosmetic_health_food" &&
-    /skin|cosmetic|collagen|extract|botanical|protein|gut|probiotic|vitamin|aging|food|health|nutrition/i.test(
+    /skin|cosmetic|collagen|extract|botanical|protein|gut|probiotic|vitamin|aging|food|wellness|nutrition|supplement|antioxidant|beverage/i.test(
       fullLower
     )
   ) {
-    score += 22;
+    score += 24;
   } else if (
     params.pillar === "agritech_value" &&
     /crop|farm|plant|soil|coffee|waste|bio|water|harvest|seed|food|packaging/i.test(
@@ -576,6 +586,39 @@ function computeViralAndPillarScore(params: {
   }
 
   return score;
+}
+
+export async function fetchArticleFullBodyExcerpt(
+  sourceUrl: string,
+  fallbackSummary = ""
+): Promise<string> {
+  if (!sourceUrl || !/^https?:\/\//i.test(sourceUrl)) return fallbackSummary;
+  try {
+    const res = await fetch(sourceUrl, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
+      },
+      signal: AbortSignal.timeout(9000),
+    });
+    if (!res.ok) return fallbackSummary;
+    const html = await res.text();
+    const paragraphs: string[] = [];
+    const pRegex = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
+    let pm: RegExpExecArray | null;
+    while ((pm = pRegex.exec(html)) !== null && paragraphs.length < 12) {
+      const txt = stripTags(pm[1]);
+      if (
+        txt.length >= 70 &&
+        !/cookie|subscribe|newsletter|copyright|all rights reserved/i.test(txt)
+      ) {
+        paragraphs.push(txt);
+      }
+    }
+    return paragraphs.join("\n").slice(0, 3800) || fallbackSummary;
+  } catch {
+    return fallbackSummary;
+  }
 }
 
 export async function fetchAndVerifyRealPressPhoto(imageUrl: string): Promise<{

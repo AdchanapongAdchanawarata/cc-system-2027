@@ -895,14 +895,14 @@ export function buildMonthlyHighlightsArtworkHtml(
     <!-- Top-Left Official STeP Logo in Solid Black -->
     <img class="brand-logo-black" src="${resolvedLogoUri}" alt="STeP CMU" />
 
-    <!-- Subtle Editorial Confetti / Sparkle Accents -->
-    <span class="sparkle" style="left: 342px; top: 96px; font-size: 26px; color: ${escapeHtml(ciYellow)};">✦</span>
-    <span class="sparkle" style="left: 710px; top: 82px; font-size: 22px; color: #1D63ED;">✦</span>
-    <span class="sparkle" style="left: 150px; top: 388px; font-size: 24px; color: ${escapeHtml(ciYellow)};">★</span>
-    <span class="sparkle" style="right: 136px; top: 376px; font-size: 24px; color: #6D3DF7;">✦</span>
-    <span class="sparkle" style="left: 520px; bottom: 295px; font-size: 22px; color: #109856;">+</span>
-    <span class="sparkle" style="left: 140px; top: 690px; font-size: 22px; color: #1D63ED;">+</span>
-    <span class="sparkle" style="right: 145px; top: 685px; font-size: 26px; color: ${escapeHtml(ciYellow)};">★</span>
+    <!-- Crisp Inline SVG Vector Sparkle Accents (100% OS/Linux-font independent!) -->
+    <svg class="sparkle" style="left: 340px; top: 96px; width: 24px; height: 24px;" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}"><path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2Z"/></svg>
+    <svg class="sparkle" style="left: 712px; top: 82px; width: 20px; height: 20px;" viewBox="0 0 24 24" fill="#1D63ED"><path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2Z"/></svg>
+    <svg class="sparkle" style="left: 148px; top: 386px; width: 22px; height: 22px;" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}"><path d="M12 1.5L15.1 8.2L22.5 9.1L17 14.2L18.5 21.5L12 17.9L5.5 21.5L7 14.2L1.5 9.1L8.9 8.2Z"/></svg>
+    <svg class="sparkle" style="right: 136px; top: 374px; width: 22px; height: 22px;" viewBox="0 0 24 24" fill="#6D3DF7"><path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2Z"/></svg>
+    <svg class="sparkle" style="left: 522px; bottom: 294px; width: 18px; height: 18px;" viewBox="0 0 24 24" fill="#109856"><path d="M10 3H14V10H21V14H14V21H10V14H3V10H10Z"/></svg>
+    <svg class="sparkle" style="left: 138px; top: 688px; width: 18px; height: 18px;" viewBox="0 0 24 24" fill="#1D63ED"><path d="M10 3H14V10H21V14H14V21H10V14H3V10H10Z"/></svg>
+    <svg class="sparkle" style="right: 144px; top: 682px; width: 24px; height: 24px;" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}"><path d="M12 1.5L15.1 8.2L22.5 9.1L17 14.2L18.5 21.5L12 17.9L5.5 21.5L7 14.2L1.5 9.1L8.9 8.2Z"/></svg>
 
     <!-- 3 to 5 Real News Highlight Photos Mixed Around Center -->
     ${cardsHtml}

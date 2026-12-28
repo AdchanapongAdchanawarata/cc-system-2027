@@ -81,6 +81,69 @@ export async function exchangeAndDiscoverMetaAccounts(params: {
       return { ok: true, pages };
     }
 
+    // Step 2B: Business-Portfolio-owned Pages omit /me/accounts unless business_management is requested;
+    // inspect granular_scopes target_ids via debug_token and query those Page IDs directly!
+    if (params.appId?.trim() && params.appSecret?.trim()) {
+      const dbgUrl = new URL(
+        `https://graph.facebook.com/${META_GRAPH_VERSION}/debug_token`
+      );
+      dbgUrl.searchParams.set("input_token", workingUserOrSystemToken);
+      dbgUrl.searchParams.set(
+        "access_token",
+        `${params.appId.trim()}|${params.appSecret.trim()}`
+      );
+      const dbgRes = await fetch(dbgUrl.toString(), {
+        signal: AbortSignal.timeout(10000),
+      });
+      const dbgData = await dbgRes.json();
+      const granular: any[] = dbgData?.data?.granular_scopes || [];
+      const pageTargetIds = new Set<string>();
+      for (const g of granular) {
+        if (
+          (g.scope === "pages_manage_posts" || g.scope === "pages_show_list") &&
+          Array.isArray(g.target_ids)
+        ) {
+          for (const tid of g.target_ids) pageTargetIds.add(String(tid));
+        }
+      }
+
+      if (pageTargetIds.size > 0) {
+        const discovered: DiscoveredMetaPageAccount[] = [];
+        for (const pid of pageTargetIds) {
+          const pUrl = new URL(
+            `https://graph.facebook.com/${META_GRAPH_VERSION}/${pid}`
+          );
+          pUrl.searchParams.set(
+            "fields",
+            "id,name,access_token,instagram_business_account{id,username}"
+          );
+          pUrl.searchParams.set("access_token", workingUserOrSystemToken);
+          const pRes = await fetch(pUrl.toString(), {
+            signal: AbortSignal.timeout(10000),
+          });
+          const pData = await pRes.json();
+          if (pData?.id && !pData?.error) {
+            discovered.push({
+              pageId: String(pData.id),
+              pageName: String(pData.name || "Facebook Page"),
+              pageAccessToken: String(
+                pData.access_token || workingUserOrSystemToken
+              ),
+              igBusinessId: pData.instagram_business_account?.id
+                ? String(pData.instagram_business_account.id)
+                : undefined,
+              igUsername: pData.instagram_business_account?.username
+                ? String(pData.instagram_business_account.username)
+                : undefined,
+            });
+          }
+        }
+        if (discovered.length > 0) {
+          return { ok: true, pages: discovered };
+        }
+      }
+    }
+
     // Step 3: If the token is ALREADY a direct Page Access Token (not a User Token), inspect /me directly
     const meUrl = new URL(
       `https://graph.facebook.com/${META_GRAPH_VERSION}/me`

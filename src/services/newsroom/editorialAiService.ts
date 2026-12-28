@@ -168,7 +168,7 @@ async function callClaudeOrFallbackJson(
             body: JSON.stringify({
               model,
               temperature: 0.55,
-              max_tokens: 1800,
+              max_tokens: 2600,
               messages: [
                 { role: "system", content: systemInstruction },
                 { role: "user", content: userPrompt },
@@ -225,7 +225,6 @@ async function callClaudeOrFallbackJson(
             contents: [{ role: "user", parts: [{ text: userPrompt }] }],
             generationConfig: {
               temperature: 0.55,
-              responseMimeType: "application/json",
             },
           }),
           signal: AbortSignal.timeout(22000),
@@ -261,6 +260,41 @@ function parseEditorialJson(raw: string): {
   captionLines: string[];
   topicHashtags: string[];
 } {
+  const extractTag = (tag: string): string => {
+    const m = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, "i").exec(raw);
+    return m?.[1]?.trim() || "";
+  };
+
+  // Bulletproof XML-tag extraction (immune to unescaped Thai quotes "..." and newlines!)
+  if (/<HEADLINE_1>/i.test(raw) && /<CAPTION>/i.test(raw)) {
+    const headlineLines = [
+      extractTag("HEADLINE_1"),
+      extractTag("HEADLINE_2"),
+      extractTag("HEADLINE_3"),
+    ].filter(Boolean);
+    const subheadline = extractTag("SUBHEADLINE");
+    const captionLines = extractTag("CAPTION")
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 10);
+    const topicHashtags = extractTag("HASHTAGS")
+      .split(/[\s,]+/)
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .map((t) => (t.startsWith("#") ? t : `#${t}`))
+      .filter(
+        (t) =>
+          t.length > 1 &&
+          !MANDATORY_STEP_HASHTAGS.some(
+            (m) => m.toLowerCase() === t.toLowerCase()
+          )
+      )
+      .slice(0, 3);
+
+    return { headlineLines, subheadline, captionLines, topicHashtags };
+  }
+
   const cleaned = raw
     .replace(/^```json\s*/i, "")
     .replace(/^```\s*/i, "")
@@ -421,22 +455,22 @@ ${pillarGuide[pillar]}
    - บรรทัดสุดท้ายของเนื้อหา: ประโยคคำถามสุภาพชวนให้ผู้อ่านร่วมแสดงความคิดเห็นแลกเปลี่ยนมุมมองกันใต้โพสต์
 6. topicHashtags: คิดแฮชแท็กภาษาไทยหรืออังกฤษที่ตรงกับหัวใจของข่าวนั้นโดยเฉพาะ จำนวน 3 คำ (ห้ามซ้ำกับ #STeP #CMUSTeP #MakeInnovationSimple #มช #CMU เพราะระบบจะใส่ 5 คำหลักนี้ให้อัตโนมัติ)${recentBlock}
 
-ตอบกลับเป็น JSON เท่านั้นตามโครงสร้างนี้:
-{
-  "headlineLines": ["บรรทัด 1", "บรรทัด 2", "บรรทัด 3"],
-  "subheadline": "พาดหัวรอง 1 บรรทัด",
-  "captionLines": [
-    "บรรทัด 1 ...",
-    "บรรทัด 2 ...",
-    "บรรทัด 3 ...",
-    "บรรทัด 4 ...",
-    "บรรทัด 5 ...",
-    "บรรทัด 6 ...",
-    "บรรทัด 7 ...",
-    "บรรทัด 8 คำถามสุภาพชวนแสดงความคิดเห็น ... ครับ"
-  ],
-  "topicHashtags": ["#คำเฉพาะ1", "#คำเฉพาะ2", "#คำเฉพาะ3"]
-}`;
+ตอบกลับในรูปแบบแท็กต่อไปนี้เท่านั้น (ห้ามครอบด้วย JSON เพื่อป้องกันเครื่องหมายอัญประกาศภาษาไทยซ้อนกัน):
+<HEADLINE_1>พาดหัวหลักบรรทัดที่ 1</HEADLINE_1>
+<HEADLINE_2>พาดหัวหลักบรรทัดที่ 2</HEADLINE_2>
+<HEADLINE_3>พาดหัวหลักบรรทัดที่ 3</HEADLINE_3>
+<SUBHEADLINE>พาดหัวรอง 1 บรรทัดกระชับ</SUBHEADLINE>
+<CAPTION>
+บรรทัดที่ 1 ...
+บรรทัดที่ 2 ...
+บรรทัดที่ 3 ...
+บรรทัดที่ 4 ...
+บรรทัดที่ 5 ...
+บรรทัดที่ 6 ...
+บรรทัดที่ 7 ...
+บรรทัดที่ 8 คำถามสุภาพชวนแสดงความคิดเห็น ... ครับ
+</CAPTION>
+<HASHTAGS>#คำเฉพาะ1 #คำเฉพาะ2 #คำเฉพาะ3</HASHTAGS>`;
 }
 
 export async function composeHumanStiEditorial(
@@ -459,7 +493,7 @@ export async function composeHumanStiEditorial(
 - เนื้อหาต้นฉบับ:
 ${article.fullBodyExcerpt}
 
-กรุณาเรียบเรียงพาดหัว Artwork, เนื้อหาข่าวความยาวประมาณ 8-9 บรรทัด (ภาษามนุษย์ สุภาพ เปรียบเทียบเข้าใจง่ายชาวบ้านอ่านรู้เรื่องทันที) และแฮชแท็กเฉพาะข่าว 3 คำ ตาม JSON ที่กำหนด`;
+กรุณาเรียบเรียงพาดหัว Artwork, เนื้อหาข่าวความยาวประมาณ 8-9 บรรทัด (ภาษามนุษย์ สุภาพ เปรียบเทียบเข้าใจง่ายชาวบ้านอ่านรู้เรื่องทันที) และแฮชแท็กเฉพาะข่าว 3 คำ ตามแท็ก <HEADLINE_1>..<HASHTAGS> ที่กำหนด`;
 
   const pass1 = await callClaudeOrFallbackJson(sysPrompt, pass1Prompt, settings);
 
@@ -474,8 +508,8 @@ ${pass1.text}
 1. ตรวจสอบตัวเลขและข้อเท็จจริงให้ตรงต้นฉบับ 100%
 2. เช็คภาษาให้สุภาพ รื่นหู ไม่มีกลิ่นอายสำนวนแปลจากภาษาอังกฤษ หากประโยคไหนยังดูวิชาการเกินไป ให้เปลี่ยนเป็นการเปรียบเทียบง่ายๆ ที่ชาวบ้านและผู้ประกอบการเข้าใจทันที
 3. เช็ค headlineLines 3 บรรทัด (บรรทัดละ 14-21 ตัวอักษร) และ subheadline 1 บรรทัด (26-44 ตัวอักษร) ไม่ให้ยาวล้นกรอบภาพ
-4. เช็ค captionLines ให้มีความยาว 8-9 บรรทัดกำลังดี จบด้วยประโยคชวนคุยอย่างสุภาพ และมี topicHashtags เฉพาะข่าวนั้นครบ 3 คำ
-ส่งคืนเฉพาะ JSON เท่านั้น`;
+4. เช็ค CAPTION ให้มีความยาว 8-9 บรรทัดกำลังดี จบด้วยประโยคชวนคุยอย่างสุภาพ และมี HASHTAGS เฉพาะข่าวนั้นครบ 3 คำ
+ส่งคืนเฉพาะแท็ก <HEADLINE_1> ถึง <HASHTAGS> เท่านั้น`;
 
   const pass2 = await callClaudeOrFallbackJson(sysPrompt, pass2Prompt, settings);
   const parsed = parseEditorialJson(pass2.text);
@@ -549,7 +583,7 @@ export async function reviseEditorialWithFeedback(params: {
 - captionText:
 ${params.currentCaptionText}
 
-กรุณาปรับแก้ตามคำสั่งอย่างเคร่งครัด โดยยังคงภาษาสุภาพ เข้าใจง่ายแบบชาวบ้านอ่านรู้เรื่อง ความยาวเนื้อหาประมาณ 8-9 บรรทัด และมี topicHashtags เฉพาะข่าว 3 คำ ส่งคืนเฉพาะ JSON เท่านั้น`;
+กรุณาปรับแก้ตามคำสั่งอย่างเคร่งครัด โดยยังคงภาษาสุภาพ เข้าใจง่ายแบบชาวบ้านอ่านรู้เรื่อง ความยาวเนื้อหาประมาณ 8-9 บรรทัด และมีแฮชแท็กเฉพาะข่าว 3 คำ ส่งคืนเฉพาะแท็ก <HEADLINE_1> ถึง <HASHTAGS> เท่านั้น`;
 
   const res = await callClaudeOrFallbackJson(sysPrompt, prompt, params.settings);
   const parsed = parseEditorialJson(res.text);

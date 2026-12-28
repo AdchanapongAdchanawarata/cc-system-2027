@@ -982,9 +982,15 @@ export default function AiNewsroomSandboxHub() {
                         {s.avgEngagementScore.toFixed(1)}
                       </td>
                       <td className="py-2.5 px-3.5 text-right">
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 font-mono">
-                          +{s.learnedWeightBoost} คะแนนคัดข่าว
-                        </span>
+                        {s.postCount > 0 ? (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 font-mono">
+                            +{s.learnedWeightBoost} คะแนนคัดข่าว
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200 font-mono">
+                            +0 (รอเก็บสถิติโพสต์แรก)
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -995,9 +1001,9 @@ export default function AiNewsroomSandboxHub() {
 
         {/* Table 2: Per-Post Real Engagement Table (cmustep FB & IG) */}
         {sortedAnalyzedPosts.length > 0 ? (
-          <div className="overflow-x-auto rounded-xl border border-slate-200 max-h-[420px] overflow-y-auto custom-scrollbar">
+          <div className="overflow-x-auto rounded-xl border border-slate-200 max-h-[420px] overflow-y-auto custom-scrollbar relative">
             <table className="w-full text-left border-collapse text-xs">
-              <thead className="sticky top-0 bg-slate-100 text-slate-700 border-b border-slate-200 z-10">
+              <thead className="sticky top-0 bg-slate-100 text-slate-700 shadow-xs z-20">
                 <tr>
                   <th className="py-2.5 px-3.5 font-bold whitespace-nowrap">
                     วันที่โพสต์

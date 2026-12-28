@@ -355,9 +355,9 @@ export async function syncSocialEngagementAndLearn(): Promise<{
   const pillarSummaries: PillarEngagementSummary[] = rawSummaries
     .map((s) => {
       const boost =
-        s.postCount > 0
+        s.postCount > 0 && maxAvg > 0
           ? Math.round((s.avgEngagementScore / maxAvg) * 22)
-          : 8;
+          : 0;
       pillarBoosts[s.pillar] = boost;
       return { ...s, learnedWeightBoost: boost };
     })

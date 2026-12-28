@@ -149,13 +149,13 @@ export function buildStepArtworkHtml(
       left: 0;
       right: 0;
       bottom: 0;
-      height: 590px;
+      height: 620px;
       background: linear-gradient(
         180deg,
         rgba(0, 0, 0, 0) 0%,
-        rgba(0, 0, 0, 0.45) 26%,
-        rgba(0, 0, 0, 0.78) 48%,
-        rgba(0, 0, 0, 0.94) 68%,
+        rgba(0, 0, 0, 0.48) 26%,
+        rgba(0, 0, 0, 0.80) 48%,
+        rgba(0, 0, 0, 0.95) 68%,
         #000000 88%,
         #000000 100%
       );
@@ -195,12 +195,13 @@ export function buildStepArtworkHtml(
       text-shadow: 0 2px 12px rgba(0, 0, 0, 0.60);
     }
 
-    /* Layer 5: Bottom Headlines (LINE Seed Sans TH) */
+    /* Layer 5: Full-Width Balanced Bottom Editorial Grid Box (x: 60..1020 = 960px wide) */
     .headline-block {
       position: absolute;
       left: 60px;
-      right: 52px;
-      bottom: 62px;
+      right: 60px;
+      bottom: 56px;
+      width: 960px;
       z-index: 4;
       color: #FFFFFF;
     }
@@ -208,9 +209,11 @@ export function buildStepArtworkHtml(
     .headline-main {
       font-family: 'LINE Seed Sans TH', sans-serif;
       font-weight: 700;
-      font-size: 78px;
-      line-height: 1.18;
-      letter-spacing: -0.4px;
+      font-size: 84px;
+      /* 1.38 prevents Thai lower vowels (ุ / ู) from EVER colliding with stacked upper vowels + tone marks (ึ้ / ี้ / ั้) on the next line */
+      line-height: 1.38;
+      letter-spacing: -0.2px;
+      font-feature-settings: "kern" 1, "mark" 1, "mkmk" 1;
       color: #FFFFFF;
       text-shadow: 0 3px 16px rgba(0, 0, 0, 0.45);
     }
@@ -222,12 +225,13 @@ export function buildStepArtworkHtml(
     }
 
     .headline-sub {
-      margin-top: 16px;
+      margin-top: 20px;
       font-family: 'LINE Seed Sans TH', sans-serif;
       font-weight: 700;
-      font-size: 44px;
-      line-height: 1.30;
-      letter-spacing: -0.2px;
+      font-size: 46px;
+      line-height: 1.38;
+      letter-spacing: -0.1px;
+      font-feature-settings: "kern" 1, "mark" 1, "mkmk" 1;
       color: #FFFFFF;
       opacity: 0.98;
       width: fit-content;
@@ -256,30 +260,72 @@ export function buildStepArtworkHtml(
   </div>
 
   <script>
-    function fitNoWrapLines() {
-      const maxWidth = 964;
+    /**
+     * Scales headline & subheadline to fill the 960px horizontal Editorial Grid harmoniously
+     * (target ~84%-95% width, max total block height 430px) so short lines don't huddle in the bottom-left corner
+     * and long lines never overflow the right edge.
+     */
+    function fitToEditorialGrid() {
+      const gridMaxWidth = 956;
+      const gridTargetMinWidth = 815;
+      const maxTotalBlockHeight = 435;
+
+      const blockEl = document.querySelector('.headline-block');
       const mainEl = document.getElementById('mainHeadline');
-      let mainSize = 78;
-      while (mainSize > 44) {
+      const subEl = document.getElementById('subHeadline');
+      const lines = Array.from(mainEl.querySelectorAll('.line'));
+
+      const maxLineWidth = () =>
+        lines.reduce((m, l) => Math.max(m, l.getBoundingClientRect().width), 0);
+
+      // Step 1: Scale UP up to 96px if headline lines are short so they span the grid box nicely
+      let mainSize = 84;
+      mainEl.style.fontSize = mainSize + 'px';
+      while (
+        mainSize < 96 &&
+        maxLineWidth() < gridTargetMinWidth &&
+        blockEl.getBoundingClientRect().height < maxTotalBlockHeight - 20
+      ) {
+        mainSize += 1;
         mainEl.style.fontSize = mainSize + 'px';
-        const lines = mainEl.querySelectorAll('.line');
-        let overflow = false;
-        lines.forEach(l => {
-          if (l.getBoundingClientRect().width > maxWidth) overflow = true;
-        });
-        if (!overflow) break;
-        mainSize -= 1;
+        if (
+          maxLineWidth() > gridMaxWidth ||
+          blockEl.getBoundingClientRect().height > maxTotalBlockHeight
+        ) {
+          mainSize -= 1;
+          mainEl.style.fontSize = mainSize + 'px';
+          break;
+        }
       }
 
-      const subEl = document.getElementById('subHeadline');
-      let subSize = 44;
-      while (subSize > 26) {
+      // Step 2: Scale DOWN if any line overflows 956px or total height exceeds 435px
+      while (
+        mainSize > 48 &&
+        (maxLineWidth() > gridMaxWidth ||
+          blockEl.getBoundingClientRect().height > maxTotalBlockHeight)
+      ) {
+        mainSize -= 1;
+        mainEl.style.fontSize = mainSize + 'px';
+      }
+
+      // Step 3: Scale subheadline harmoniously (~56% of mainSize, clamped 36..52px, never exceeding 956px)
+      let subSize = Math.min(52, Math.max(38, Math.round(mainSize * 0.56)));
+      subEl.style.fontSize = subSize + 'px';
+      while (subSize < 52 && subEl.getBoundingClientRect().width < 760) {
+        subSize += 1;
         subEl.style.fontSize = subSize + 'px';
-        if (subEl.getBoundingClientRect().width <= maxWidth) break;
+        if (subEl.getBoundingClientRect().width > gridMaxWidth) {
+          subSize -= 1;
+          subEl.style.fontSize = subSize + 'px';
+          break;
+        }
+      }
+      while (subSize > 28 && subEl.getBoundingClientRect().width > gridMaxWidth) {
         subSize -= 1;
+        subEl.style.fontSize = subSize + 'px';
       }
     }
-    document.fonts.ready.then(fitNoWrapLines);
+    document.fonts.ready.then(fitToEditorialGrid);
   </script>
 </body>
 </html>`;

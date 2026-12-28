@@ -504,123 +504,123 @@ export function buildMonthlyHighlightsArtworkHtml(
 
   const fiveSlots: CardSlotStyle[] = [
     {
-      // 1: Large Upper-Left
-      boxCss: "left: 20px; top: 112px; width: 368px; height: 262px;",
-      tiltDeg: -4.4,
+      // 1: Large Upper-Left (shifted slightly up so caption sits cleanly below photo border, not covering people!)
+      boxCss: "left: 20px; top: 102px; width: 366px; height: 246px;",
+      tiltDeg: -4.0,
       zIndex: 12,
       textColor: "#163B88",
       accentLineColor: "#1D4ED8",
-      captionPosCss: "left: 10px; bottom: -36px; transform: rotate(-1.5deg);",
+      captionPosCss: "left: 14px; bottom: -54px; transform: rotate(-1.2deg);",
       captionAlign: "left",
     },
     {
       // 2: Large Top-Center
-      boxCss: "left: 348px; top: 20px; width: 384px; height: 268px;",
-      tiltDeg: 1.8,
+      boxCss: "left: 348px; top: 16px; width: 384px; height: 250px;",
+      tiltDeg: 1.6,
       zIndex: 15,
       textColor: "#0F5E3E",
       accentLineColor: "#0D7A4E",
       captionPosCss:
-        "left: 50%; bottom: -38px; transform: translateX(-50%) rotate(-1.2deg);",
+        "left: 50%; bottom: -56px; transform: translateX(-50%) rotate(-1deg);",
       captionAlign: "center",
     },
     {
       // 3: Large Upper-Right
-      boxCss: "right: 18px; top: 86px; width: 368px; height: 262px;",
-      tiltDeg: 4.2,
+      boxCss: "right: 18px; top: 76px; width: 366px; height: 246px;",
+      tiltDeg: 3.8,
       zIndex: 13,
       textColor: "#4A259D",
       accentLineColor: "#5B21B6",
-      captionPosCss: "right: 10px; bottom: -36px; transform: rotate(1.5deg);",
+      captionPosCss: "right: 14px; bottom: -54px; transform: rotate(1.2deg);",
       captionAlign: "right",
     },
     {
-      // 4: Extra-Large Bottom-Left (raised slightly so larger 48px 2-line title has clean bottom margin)
-      boxCss: "left: 20px; bottom: 66px; width: 526px; height: 310px;",
-      tiltDeg: -2.8,
+      // 4: Extra-Large Bottom-Left (raised so caption sits below/along bottom rim without covering people)
+      boxCss: "left: 20px; bottom: 84px; width: 524px; height: 292px;",
+      tiltDeg: -2.4,
       zIndex: 13,
       textColor: "#1E293B",
       accentLineColor: "#B45309",
-      captionPosCss: "left: 16px; bottom: -30px; transform: rotate(-1.2deg);",
+      captionPosCss: "left: 20px; bottom: -52px; transform: rotate(-1deg);",
       captionAlign: "left",
     },
     {
       // 5: Extra-Large Bottom-Right
-      boxCss: "right: 18px; bottom: 62px; width: 526px; height: 310px;",
-      tiltDeg: 2.5,
+      boxCss: "right: 18px; bottom: 80px; width: 524px; height: 292px;",
+      tiltDeg: 2.2,
       zIndex: 14,
       textColor: "#18181B",
       accentLineColor: "#1E3A8A",
-      captionPosCss: "right: 16px; bottom: -30px; transform: rotate(1.2deg);",
+      captionPosCss: "right: 20px; bottom: -52px; transform: rotate(1deg);",
       captionAlign: "right",
     },
   ];
 
   const fourSlots: CardSlotStyle[] = [
     {
-      boxCss: "left: 26px; top: 110px; width: 516px; height: 272px;",
-      tiltDeg: -3.2,
+      boxCss: "left: 26px; top: 102px; width: 514px; height: 254px;",
+      tiltDeg: -2.8,
       zIndex: 13,
       textColor: "#163B88",
       accentLineColor: "#1D4ED8",
-      captionPosCss: "left: 16px; bottom: -34px; transform: rotate(-1.5deg);",
+      captionPosCss: "left: 20px; bottom: -54px; transform: rotate(-1.2deg);",
       captionAlign: "left",
     },
     {
-      boxCss: "right: 24px; top: 50px; width: 524px; height: 286px;",
-      tiltDeg: 3.2,
+      boxCss: "right: 24px; top: 44px; width: 520px; height: 266px;",
+      tiltDeg: 2.8,
       zIndex: 14,
       textColor: "#0F5E3E",
       accentLineColor: "#0D7A4E",
-      captionPosCss: "right: 16px; bottom: -34px; transform: rotate(1.5deg);",
+      captionPosCss: "right: 20px; bottom: -54px; transform: rotate(1.2deg);",
       captionAlign: "right",
     },
     {
-      boxCss: "left: 22px; bottom: 64px; width: 526px; height: 312px;",
-      tiltDeg: -2.6,
+      boxCss: "left: 22px; bottom: 84px; width: 524px; height: 292px;",
+      tiltDeg: -2.4,
       zIndex: 13,
       textColor: "#1E293B",
       accentLineColor: "#B45309",
-      captionPosCss: "left: 16px; bottom: -30px; transform: rotate(-1.2deg);",
+      captionPosCss: "left: 20px; bottom: -52px; transform: rotate(-1deg);",
       captionAlign: "left",
     },
     {
-      boxCss: "right: 20px; bottom: 60px; width: 526px; height: 312px;",
-      tiltDeg: 2.6,
+      boxCss: "right: 20px; bottom: 80px; width: 524px; height: 292px;",
+      tiltDeg: 2.4,
       zIndex: 14,
       textColor: "#4A259D",
       accentLineColor: "#5B21B6",
-      captionPosCss: "right: 16px; bottom: -30px; transform: rotate(1.2deg);",
+      captionPosCss: "right: 20px; bottom: -52px; transform: rotate(1deg);",
       captionAlign: "right",
     },
   ];
 
   const threeSlots: CardSlotStyle[] = [
     {
-      boxCss: "right: 36px; top: 44px; width: 620px; height: 304px;",
-      tiltDeg: 2.2,
+      boxCss: "right: 36px; top: 38px; width: 616px; height: 282px;",
+      tiltDeg: 2.0,
       zIndex: 14,
       textColor: "#163B88",
       accentLineColor: "#1D4ED8",
-      captionPosCss: "right: 20px; bottom: -32px; transform: rotate(1.2deg);",
+      captionPosCss: "right: 22px; bottom: -54px; transform: rotate(1deg);",
       captionAlign: "right",
     },
     {
-      boxCss: "left: 22px; bottom: 64px; width: 526px; height: 314px;",
-      tiltDeg: -2.8,
+      boxCss: "left: 22px; bottom: 84px; width: 524px; height: 294px;",
+      tiltDeg: -2.4,
       zIndex: 13,
       textColor: "#0F5E3E",
       accentLineColor: "#0D7A4E",
-      captionPosCss: "left: 16px; bottom: -30px; transform: rotate(-1.2deg);",
+      captionPosCss: "left: 20px; bottom: -52px; transform: rotate(-1deg);",
       captionAlign: "left",
     },
     {
-      boxCss: "right: 20px; bottom: 60px; width: 526px; height: 314px;",
-      tiltDeg: 2.6,
+      boxCss: "right: 20px; bottom: 80px; width: 524px; height: 294px;",
+      tiltDeg: 2.4,
       zIndex: 14,
       textColor: "#1E293B",
       accentLineColor: "#B45309",
-      captionPosCss: "right: 16px; bottom: -30px; transform: rotate(1.2deg);",
+      captionPosCss: "right: 20px; bottom: -52px; transform: rotate(1deg);",
       captionAlign: "right",
     },
   ];
@@ -772,7 +772,7 @@ export function buildMonthlyHighlightsArtworkHtml(
     .wa-layer {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 3px;
     }
 
     .wa-stroke-back {
@@ -786,7 +786,7 @@ export function buildMonthlyHighlightsArtworkHtml(
     .wa-stroke-back .wa-line2 {
       color: #FFFFFF;
       paint-order: stroke fill;
-      -webkit-text-stroke: 15px #FFFFFF;
+      -webkit-text-stroke: 11px #FFFFFF;
       stroke-linejoin: round;
     }
 
@@ -799,24 +799,23 @@ export function buildMonthlyHighlightsArtworkHtml(
     .wa-line2 {
       display: block;
       font-family: 'LINE Seed Sans TH', sans-serif;
-      font-weight: 900;
-      font-size: 48px;
-      /* 1.34 + 4px flex gap guarantees Thai lower vowels (ุ / ู) NEVER collide with upper vowels + tone marks (ั้ / ี้ / ื้)! */
-      line-height: 1.34;
-      letter-spacing: -0.2px;
+      font-weight: 800;
+      font-size: 35px;
+      line-height: 1.32;
+      letter-spacing: -0.1px;
       white-space: nowrap;
       font-feature-settings: "kern" 1, "mark" 1, "mkmk" 1;
     }
 
     .wa-line2 {
-      font-size: 45px;
+      font-size: 33px;
     }
 
     /* Point 3: Soft, Airy, Relaxed Editorial Centerpiece (no rigid bricks, no stretched text, no hard borders) */
     .center-stage {
       position: absolute;
       left: 50%;
-      top: 51.5%;
+      top: 50.5%;
       transform: translate(-50%, -50%);
       z-index: 26;
       display: flex;
@@ -923,14 +922,14 @@ export function buildMonthlyHighlightsArtworkHtml(
         const maxW = Number(block.getAttribute('data-maxw') || 420);
         const l1Els = Array.from(block.querySelectorAll('.wa-line1'));
         const l2Els = Array.from(block.querySelectorAll('.wa-line2'));
-        let sz1 = 48;
-        let sz2 = 45;
+        let sz1 = 35;
+        let sz2 = 33;
         const apply = () => {
           l1Els.forEach((el) => (el.style.fontSize = sz1 + 'px'));
           l2Els.forEach((el) => (el.style.fontSize = sz2 + 'px'));
         };
         apply();
-        while (sz1 > 38 && block.getBoundingClientRect().width > maxW) {
+        while (sz1 > 26 && block.getBoundingClientRect().width > maxW) {
           sz1 -= 1;
           sz2 = Math.round(sz1 * 0.94);
           apply();

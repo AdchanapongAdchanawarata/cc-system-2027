@@ -504,122 +504,123 @@ export function buildMonthlyHighlightsArtworkHtml(
 
   const fiveSlots: CardSlotStyle[] = [
     {
-      // 1: Large Upper-Left (overlaps slightly under #2's left edge)
-      boxCss: "left: 20px; top: 114px; width: 368px; height: 266px;",
-      tiltDeg: -4.8,
+      // 1: Large Upper-Left
+      boxCss: "left: 20px; top: 112px; width: 368px; height: 262px;",
+      tiltDeg: -4.4,
       zIndex: 12,
       textColor: "#163B88",
       accentLineColor: "#1D4ED8",
-      captionPosCss: "left: 14px; bottom: -26px; transform: rotate(-2deg);",
+      captionPosCss: "left: 10px; bottom: -36px; transform: rotate(-1.5deg);",
       captionAlign: "left",
     },
     {
-      // 2: Large Top-Center (overlaps inner corners of #1 and #3!)
-      boxCss: "left: 348px; top: 22px; width: 384px; height: 274px;",
+      // 2: Large Top-Center
+      boxCss: "left: 348px; top: 20px; width: 384px; height: 268px;",
       tiltDeg: 1.8,
       zIndex: 15,
       textColor: "#0F5E3E",
       accentLineColor: "#0D7A4E",
-      captionPosCss: "left: 50%; bottom: -28px; transform: translateX(-50%) rotate(-1.5deg);",
+      captionPosCss:
+        "left: 50%; bottom: -38px; transform: translateX(-50%) rotate(-1.2deg);",
       captionAlign: "center",
     },
     {
-      // 3: Large Upper-Right (tucks slightly with #2)
-      boxCss: "right: 18px; top: 88px; width: 368px; height: 268px;",
-      tiltDeg: 4.6,
+      // 3: Large Upper-Right
+      boxCss: "right: 18px; top: 86px; width: 368px; height: 262px;",
+      tiltDeg: 4.2,
       zIndex: 13,
       textColor: "#4A259D",
       accentLineColor: "#5B21B6",
-      captionPosCss: "right: 14px; bottom: -26px; transform: rotate(2deg);",
+      captionPosCss: "right: 10px; bottom: -36px; transform: rotate(1.5deg);",
       captionAlign: "right",
     },
     {
-      // 4: Extra-Large Bottom-Left (overlaps center seam with #5, generous bottom margin for 2-line title!)
-      boxCss: "left: 20px; bottom: 52px; width: 528px; height: 318px;",
-      tiltDeg: -3.0,
+      // 4: Extra-Large Bottom-Left (raised slightly so larger 48px 2-line title has clean bottom margin)
+      boxCss: "left: 20px; bottom: 66px; width: 526px; height: 310px;",
+      tiltDeg: -2.8,
       zIndex: 13,
       textColor: "#1E293B",
       accentLineColor: "#B45309",
-      captionPosCss: "left: 22px; bottom: -14px; transform: rotate(-1.5deg);",
+      captionPosCss: "left: 16px; bottom: -30px; transform: rotate(-1.2deg);",
       captionAlign: "left",
     },
     {
-      // 5: Extra-Large Bottom-Right (overlaps #4's inner corner organically!)
-      boxCss: "right: 18px; bottom: 48px; width: 528px; height: 318px;",
-      tiltDeg: 2.6,
+      // 5: Extra-Large Bottom-Right
+      boxCss: "right: 18px; bottom: 62px; width: 526px; height: 310px;",
+      tiltDeg: 2.5,
       zIndex: 14,
       textColor: "#18181B",
       accentLineColor: "#1E3A8A",
-      captionPosCss: "right: 22px; bottom: -14px; transform: rotate(1.5deg);",
+      captionPosCss: "right: 16px; bottom: -30px; transform: rotate(1.2deg);",
       captionAlign: "right",
     },
   ];
 
   const fourSlots: CardSlotStyle[] = [
     {
-      boxCss: "left: 26px; top: 112px; width: 516px; height: 278px;",
-      tiltDeg: -3.4,
+      boxCss: "left: 26px; top: 110px; width: 516px; height: 272px;",
+      tiltDeg: -3.2,
       zIndex: 13,
       textColor: "#163B88",
       accentLineColor: "#1D4ED8",
-      captionPosCss: "left: 18px; bottom: -24px; transform: rotate(-2deg);",
+      captionPosCss: "left: 16px; bottom: -34px; transform: rotate(-1.5deg);",
       captionAlign: "left",
     },
     {
-      boxCss: "right: 24px; top: 52px; width: 524px; height: 294px;",
-      tiltDeg: 3.4,
+      boxCss: "right: 24px; top: 50px; width: 524px; height: 286px;",
+      tiltDeg: 3.2,
       zIndex: 14,
       textColor: "#0F5E3E",
       accentLineColor: "#0D7A4E",
-      captionPosCss: "right: 18px; bottom: -24px; transform: rotate(2deg);",
+      captionPosCss: "right: 16px; bottom: -34px; transform: rotate(1.5deg);",
       captionAlign: "right",
     },
     {
-      boxCss: "left: 22px; bottom: 52px; width: 528px; height: 318px;",
-      tiltDeg: -2.8,
+      boxCss: "left: 22px; bottom: 64px; width: 526px; height: 312px;",
+      tiltDeg: -2.6,
       zIndex: 13,
       textColor: "#1E293B",
       accentLineColor: "#B45309",
-      captionPosCss: "left: 22px; bottom: -14px; transform: rotate(-1.5deg);",
+      captionPosCss: "left: 16px; bottom: -30px; transform: rotate(-1.2deg);",
       captionAlign: "left",
     },
     {
-      boxCss: "right: 20px; bottom: 48px; width: 528px; height: 318px;",
-      tiltDeg: 2.8,
+      boxCss: "right: 20px; bottom: 60px; width: 526px; height: 312px;",
+      tiltDeg: 2.6,
       zIndex: 14,
       textColor: "#4A259D",
       accentLineColor: "#5B21B6",
-      captionPosCss: "right: 22px; bottom: -14px; transform: rotate(1.5deg);",
+      captionPosCss: "right: 16px; bottom: -30px; transform: rotate(1.2deg);",
       captionAlign: "right",
     },
   ];
 
   const threeSlots: CardSlotStyle[] = [
     {
-      boxCss: "right: 36px; top: 44px; width: 620px; height: 312px;",
-      tiltDeg: 2.4,
+      boxCss: "right: 36px; top: 44px; width: 620px; height: 304px;",
+      tiltDeg: 2.2,
       zIndex: 14,
       textColor: "#163B88",
       accentLineColor: "#1D4ED8",
-      captionPosCss: "right: 22px; bottom: -24px; transform: rotate(1.5deg);",
+      captionPosCss: "right: 20px; bottom: -32px; transform: rotate(1.2deg);",
       captionAlign: "right",
     },
     {
-      boxCss: "left: 22px; bottom: 52px; width: 528px; height: 320px;",
-      tiltDeg: -3.0,
+      boxCss: "left: 22px; bottom: 64px; width: 526px; height: 314px;",
+      tiltDeg: -2.8,
       zIndex: 13,
       textColor: "#0F5E3E",
       accentLineColor: "#0D7A4E",
-      captionPosCss: "left: 22px; bottom: -14px; transform: rotate(-1.5deg);",
+      captionPosCss: "left: 16px; bottom: -30px; transform: rotate(-1.2deg);",
       captionAlign: "left",
     },
     {
-      boxCss: "right: 20px; bottom: 48px; width: 528px; height: 320px;",
-      tiltDeg: 2.8,
+      boxCss: "right: 20px; bottom: 60px; width: 526px; height: 314px;",
+      tiltDeg: 2.6,
       zIndex: 14,
       textColor: "#1E293B",
       accentLineColor: "#B45309",
-      captionPosCss: "right: 22px; bottom: -14px; transform: rotate(1.5deg);",
+      captionPosCss: "right: 16px; bottom: -30px; transform: rotate(1.2deg);",
       captionAlign: "right",
     },
   ];
@@ -631,20 +632,29 @@ export function buildMonthlyHighlightsArtworkHtml(
     .map((item, idx) => {
       const slot = activeSlots[idx] || fiveSlots[idx % fiveSlots.length];
       const [line1, line2] = splitBadgeIntoTwoDisplayLines(item.badgeTagThai);
+      const maxWidthPx = count >= 5 && idx < 3 ? 358 : 492;
       return `
       <div class="photo-cutout" style="${slot.boxCss} z-index: ${slot.zIndex}; transform: rotate(${slot.tiltDeg}deg);">
         <div class="photo-frame">
           <img src="${item.photoDataUri}" alt="STeP Highlight ${idx + 1}" />
         </div>
-        <div class="floating-wordart" style="${slot.captionPosCss} text-align: ${slot.captionAlign}; color: ${slot.textColor};">
-          <span class="wa-line1">${escapeHtml(line1)}</span>
-          ${
-            line2
-              ? `<span class="wa-line2" style="color: ${slot.accentLineColor};">${escapeHtml(
-                  line2
-                )}</span>`
-              : ""
-          }
+        <div class="floating-wordart" data-maxw="${maxWidthPx}" style="${slot.captionPosCss} text-align: ${slot.captionAlign};">
+          <!-- Back unified white die-cut sticker contour layer (never overlaps front colored glyphs!) -->
+          <div class="wa-layer wa-stroke-back" aria-hidden="true">
+            <span class="wa-line1">${escapeHtml(line1)}</span>
+            ${line2 ? `<span class="wa-line2">${escapeHtml(line2)}</span>` : ""}
+          </div>
+          <!-- Front crisp colored fill layer (100% untouched vowels & tone marks!) -->
+          <div class="wa-layer wa-fill-front" style="color: ${slot.textColor};">
+            <span class="wa-line1">${escapeHtml(line1)}</span>
+            ${
+              line2
+                ? `<span class="wa-line2" style="color: ${slot.accentLineColor};">${escapeHtml(
+                    line2
+                  )}</span>`
+                : ""
+            }
+          </div>
         </div>
       </div>`;
     })
@@ -749,16 +759,40 @@ export function buildMonthlyHighlightsArtworkHtml(
       display: block;
     }
 
-    /* Point 2: Frameless, large 2-line floating die-cut display words (Ref 2 style: NO box frame!) */
+    /* Point 2: Large, non-overlapping 2-line floating die-cut display words (Ref 2 style: NO box frame!) */
     .floating-wordart {
       position: absolute;
       z-index: 28;
-      display: flex;
-      flex-direction: column;
       pointer-events: none;
       filter:
-        drop-shadow(0 5px 12px rgba(15, 23, 42, 0.22))
-        drop-shadow(0 1px 2px rgba(15, 23, 42, 0.15));
+        drop-shadow(0 6px 14px rgba(15, 23, 42, 0.24))
+        drop-shadow(0 1px 3px rgba(15, 23, 42, 0.16));
+    }
+
+    .wa-layer {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .wa-stroke-back {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      color: #FFFFFF;
+    }
+
+    .wa-stroke-back .wa-line1,
+    .wa-stroke-back .wa-line2 {
+      color: #FFFFFF;
+      paint-order: stroke fill;
+      -webkit-text-stroke: 15px #FFFFFF;
+      stroke-linejoin: round;
+    }
+
+    .wa-fill-front {
+      position: relative;
+      z-index: 2;
     }
 
     .wa-line1,
@@ -766,20 +800,16 @@ export function buildMonthlyHighlightsArtworkHtml(
       display: block;
       font-family: 'LINE Seed Sans TH', sans-serif;
       font-weight: 900;
-      font-size: 35px;
-      line-height: 1.15;
-      letter-spacing: -0.3px;
+      font-size: 48px;
+      /* 1.34 + 4px flex gap guarantees Thai lower vowels (ุ / ู) NEVER collide with upper vowels + tone marks (ั้ / ี้ / ื้)! */
+      line-height: 1.34;
+      letter-spacing: -0.2px;
       white-space: nowrap;
-      /* Smooth die-cut white contour around letters ONLY — zero box border! */
-      paint-order: stroke fill;
-      -webkit-text-stroke: 12px #FFFFFF;
-      stroke-linejoin: round;
       font-feature-settings: "kern" 1, "mark" 1, "mkmk" 1;
     }
 
     .wa-line2 {
-      margin-top: -2px;
-      font-size: 33px;
+      font-size: 45px;
     }
 
     /* Point 3: Soft, Airy, Relaxed Editorial Centerpiece (no rigid bricks, no stretched text, no hard borders) */
@@ -881,6 +911,34 @@ export function buildMonthlyHighlightsArtworkHtml(
       <div class="mh-soft-subtext">ไฮไลต์ภารกิจและความสำเร็จประจำเดือน • CMU STeP</div>
     </section>
   </div>
+
+  <script>
+    /**
+     * Keeps every 2-line floating wordart as HUGE as possible (48px / 45px target, ~40% bigger than before!)
+     * while gently clamping only if an unusually long Thai word would exceed its photo card width.
+     */
+    function fitFloatingWordarts() {
+      const blocks = Array.from(document.querySelectorAll('.floating-wordart'));
+      for (const block of blocks) {
+        const maxW = Number(block.getAttribute('data-maxw') || 420);
+        const l1Els = Array.from(block.querySelectorAll('.wa-line1'));
+        const l2Els = Array.from(block.querySelectorAll('.wa-line2'));
+        let sz1 = 48;
+        let sz2 = 45;
+        const apply = () => {
+          l1Els.forEach((el) => (el.style.fontSize = sz1 + 'px'));
+          l2Els.forEach((el) => (el.style.fontSize = sz2 + 'px'));
+        };
+        apply();
+        while (sz1 > 38 && block.getBoundingClientRect().width > maxW) {
+          sz1 -= 1;
+          sz2 = Math.round(sz1 * 0.94);
+          apply();
+        }
+      }
+    }
+    document.fonts.ready.then(fitFloatingWordarts);
+  </script>
 </body>
 </html>`;
 }

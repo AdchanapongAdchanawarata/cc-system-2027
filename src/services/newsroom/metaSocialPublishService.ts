@@ -538,7 +538,11 @@ export async function publishApprovedPostToMeta(params: {
       fbPermalink =
         params.post.fbPermalink || `https://www.facebook.com/${fbPostId}`;
 
-      if (params.settings.postSourceInFirstComment && params.post.sourceUrl) {
+      if (
+        params.settings.postSourceInFirstComment &&
+        params.post.sourceUrl &&
+        params.post.slot !== "monthly_highlights"
+      ) {
         try {
           await fetch(
             `https://graph.facebook.com/${META_GRAPH_VERSION}/${fbPostId}/comments`,
@@ -572,7 +576,9 @@ export async function publishApprovedPostToMeta(params: {
         jpegBuffer: params.jpegBuffer,
         captionText: params.post.captionText,
         sourceUrl: params.post.sourceUrl,
-        postSourceInFirstComment: params.settings.postSourceInFirstComment,
+        postSourceInFirstComment:
+          params.settings.postSourceInFirstComment &&
+          params.post.slot !== "monthly_highlights",
       });
       if (fbRes.ok) {
         fbPostId = fbRes.postId;

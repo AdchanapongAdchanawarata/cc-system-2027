@@ -925,7 +925,7 @@ export function buildMonthlyHighlightsArtworkHtml(
       </div>
 
       <div class="mh-caption-row">
-        <div class="mh-pill">สรุปข่าวนวัตกรรมและเทคโนโลยีเด่นประจำเดือน</div>
+        <div class="mh-pill">สรุปไฮไลต์ภารกิจและความสำเร็จองค์กรประจำเดือน</div>
       </div>
     </section>
   </div>

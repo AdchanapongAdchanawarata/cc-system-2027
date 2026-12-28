@@ -4,13 +4,13 @@ import {
   NewsroomSettings,
   formatEnglishMonthYearUpper,
   formatThaiFullMonthYear,
+  formatThaiShortDateFromIso,
   recordClaudeTokenUsage,
 } from "./newsroomStore";
-import {
-  fetchAndVerifyRealPressPhoto,
-  scoutTopGlobalStiStory,
-} from "./stiNewsScoutService";
+import { fetchAndVerifyRealPressPhoto } from "./stiNewsScoutService";
 import { MonthlyHighlightPhotoCard } from "./artworkRenderService";
+
+const META_GRAPH_VERSION = "v21.0";
 
 export interface PreparedMonthlyHighlightsBundle {
   monthYearEnUpper: string;
@@ -27,16 +27,19 @@ export interface PreparedMonthlyHighlightsBundle {
   estimatedCostUsd: number;
 }
 
-interface CandidateStoryWithPhoto {
-  titleEn: string;
-  summaryContext: string;
-  existingThaiHeadline?: string;
-  sourceName: string;
-  photoCredit: string;
-  sourceUrl: string;
-  imageUrl: string;
-  photoDataUri: string;
+interface RawCmuStepOrgPost {
+  fbPostId: string;
+  createdDateIso: string; // YYYY-MM-DD
+  thaiShortDate: string; // e.g. "14 ธ.ค."
+  message: string;
+  permalinkUrl: string;
+  candidatePhotoUrls: string[];
+  albumPhotoCount: number;
+  likes: number;
+  comments: number;
+  shares: number;
   engagementScore: number;
+  orgMilestoneScore: number;
 }
 
 const OPENROUTER_CLAUDE_MODELS = [
@@ -54,7 +57,232 @@ const MANDATORY_MONTHLY_HASHTAGS = [
   "#MonthlyHighlights",
 ];
 
-async function callClaudeForMonthlyRecap(
+// Hard-exclude non-milestone posts: external news, open-application flyers, free-course ads, holiday cards, gift catalogs, warnings
+const NON_HIGHLIGHT_POST_PATTERNS = [
+  /ภาพและข้อมูลต้นฉบับ\s*:/i,
+  /#MonthlyHighlights/i,
+  /เปิดรับสมัคร/,
+  /รับสมัครแล้ว/,
+  /สมัครได้ตั้งแต่วันนี้/,
+  /ขยายเวลารับสมัคร/,
+  /โค้งสุดท้าย/,
+  /เริ่มเรียนได้แล้ววันนี้/,
+  /พัฒนาทักษะ.*เรียนฟรี/,
+  /ฟรี!\s*FREE!/i,
+  /จดคุ้มครองทรัพย์สินทางปัญญา.*ฟรี/,
+  /งานนี้ห้ามพลาด/,
+  /#Batch\d/i,
+  /Merry Christmas/i,
+  /สวัสดีปีใหม่/,
+  /New Year Gift Set/i,
+  /NSP Inno Store/i,
+  /ชวนเที่ยวงาน/,
+  /ชวนมาร่วมสนุก/,
+  /ขอแจ้งเตือนกรณีการแอบอ้าง/,
+];
+
+/**
+ * Scores a Facebook post from `facebook.com/cmustep` specifically on whether it represents
+ * a genuine CMU STeP Organizational Milestone (awards, new buildings/infrastructure, executive partnerships/MOUs, flagship events).
+ * Returns < 0 if the post is a flyer, ad, holiday greeting, or external news share.
+ */
+function scoreCmuStepOrganizationalMilestone(params: {
+  message: string;
+  albumPhotoCount: number;
+  engagementScore: number;
+}): number {
+  const msg = params.message.trim();
+  if (msg.length < 40) return -999;
+
+  for (const pat of NON_HIGHLIGHT_POST_PATTERNS) {
+    if (pat.test(msg)) return -999;
+  }
+
+  // Must mention STeP or อุทยานวิทย์ / อุทยานวิทยาศาสตร์
+  if (!/\bstep\b|อุทยานวิทย/i.test(msg)) {
+    return -500;
+  }
+
+  let score = 20;
+
+  // Multi-photo event album (real DSLR photos from an actual STeP ceremony/meeting/event)
+  if (params.albumPhotoCount >= 4) score += 35;
+  else if (params.albumPhotoCount >= 2) score += 20;
+
+  // Official STeP PR release formatting marker (-------)
+  if (/------/.test(msg)) score += 20;
+
+  // Tier 1: Organizational Awards & Recognition
+  if (/คว้ารางวัล|ได้รับรางวัล|รางวัล|award|เชิดชูเกียรติ/i.test(msg)) {
+    score += 75;
+  }
+
+  // Tier 1: New Buildings, Groundbreaking, Facility & Service Expansion
+  if (
+    /วางศิลาฤกษ์|อาคาร|โครงสร้างพื้นฐาน|เปิดศูนย์|เปิดสำนักงาน|สร้างตึก|ขยายการบริการ|พิธีเปิด/.test(
+      msg
+    )
+  ) {
+    score += 70;
+  }
+
+  // Tier 2: Executive Strategic Collaborations, MOUs, High-Level Industry/Global Partnerships
+  if (
+    /ผนึกกำลัง|ลงนาม|mou|ความร่วมมือ|หารือแนวทางความร่วมมือ|หารือความก้าวหน้า|ร่วมขับเคลื่อน|ร่วมแสดงความยินดี/i.test(
+      msg
+    )
+  ) {
+    score += 55;
+  }
+
+  // Tier 2: Flagship Conferences, Regional Missions & Large Training Events organized by STeP
+  if (/จัดอบรม|จัดงาน|ลงพื้นที่|ปลุกเมือง|ผลักดันงานวิจัย|symposium|forum/i.test(msg)) {
+    score += 45;
+  }
+
+  // Tier 3: Hosting University / Institutional Delegations
+  if (/ต้อนรับคณะ|ต้อนรับผู้บริหาร|ต้อนรับ/.test(msg)) {
+    score += 25;
+  }
+
+  // Add gentle tie-breaker from real audience engagement
+  score += Math.min(35, Math.round(params.engagementScore * 0.35));
+  return score;
+}
+
+function formatDayMonthThaiOnly(yyyyMmDd: string): string {
+  const full = formatThaiShortDateFromIso(yyyyMmDd); // e.g. "14 ธ.ค. 2569"
+  return full.replace(/\s+\d{4}$/, "").trim(); // "14 ธ.ค."
+}
+
+/**
+ * Fetches 100% REAL CMU STeP Organizational Posts directly from `facebook.com/cmustep`
+ * for the target month (YYYY-MM). Never touches external news sites!
+ */
+async function fetchCmuStepMonthOrganizationalPosts(params: {
+  targetMonthKey: string; // YYYY-MM
+  settings: NewsroomSettings;
+  aiGeneratedFbPostIds: Set<string>;
+}): Promise<RawCmuStepOrgPost[]> {
+  const pageId = (params.settings.metaPageId || "").trim();
+  const token = (params.settings.metaPageAccessToken || "").trim();
+  if (!pageId || !token) {
+    throw new Error(
+      "ยังไม่ได้เชื่อมต่อ Meta Page Access Token ของเพจ cmustep สำหรับดึงข่าวองค์กรประจำเดือน"
+    );
+  }
+
+  const [yyyyStr, mmStr] = params.targetMonthKey.split("-");
+  const yyyy = Number(yyyyStr);
+  const mm = Number(mmStr);
+  const nextYear = mm === 12 ? yyyy + 1 : yyyy;
+  const nextMonth = mm === 12 ? 1 : mm + 1;
+
+  const sinceUnix = Math.floor(
+    new Date(`${yyyy}-${String(mm).padStart(2, "0")}-01T00:00:00+07:00`).getTime() /
+      1000
+  );
+  const untilUnix = Math.floor(
+    new Date(
+      `${nextYear}-${String(nextMonth).padStart(2, "0")}-01T00:00:00+07:00`
+    ).getTime() / 1000
+  );
+
+  let nextUrl: string | null =
+    `https://graph.facebook.com/${META_GRAPH_VERSION}/${pageId}/posts` +
+    `?fields=id,message,created_time,permalink_url,full_picture,attachments{type,media_type,media{image{height,width,src}},subattachments{type,media{image{height,width,src}}}},reactions.summary(total_count),comments.summary(true),shares` +
+    `&since=${sinceUnix}&until=${untilUnix}&limit=60&access_token=${encodeURIComponent(
+      token
+    )}`;
+
+  const rawItems: any[] = [];
+  let pagesFetched = 0;
+  while (nextUrl && pagesFetched < 3) {
+    pagesFetched++;
+    const res: Response = await fetch(nextUrl, {
+      signal: AbortSignal.timeout(15000),
+    });
+    const data: any = await res.json();
+    if (data?.error) {
+      throw new Error(`ดึงโพสต์เพจ cmustep ไม่สำเร็จ: ${data.error.message}`);
+    }
+    if (Array.isArray(data?.data)) {
+      rawItems.push(...data.data);
+    }
+    nextUrl = data?.paging?.next || null;
+  }
+
+  const candidates: RawCmuStepOrgPost[] = [];
+
+  for (const item of rawItems) {
+    const fbPostId = String(item.id || "");
+    if (!fbPostId || params.aiGeneratedFbPostIds.has(fbPostId)) continue;
+
+    const message = String(item.message || "").trim();
+    if (!message) continue;
+
+    // Collect high-res real photos from album subattachments first, then main media, then full_picture
+    const photoUrls: string[] = [];
+    const att = item?.attachments?.data?.[0];
+    const subList: any[] = att?.subattachments?.data || [];
+    for (const sub of subList) {
+      const src = sub?.media?.image?.src;
+      if (src && /^https?:\/\//i.test(src)) photoUrls.push(String(src));
+    }
+    if (att?.media?.image?.src) {
+      photoUrls.push(String(att.media.image.src));
+    }
+    if (item.full_picture && /^https?:\/\//i.test(item.full_picture)) {
+      photoUrls.push(String(item.full_picture));
+    }
+
+    const uniquePhotoUrls = Array.from(new Set(photoUrls));
+    if (uniquePhotoUrls.length === 0) continue;
+
+    const likes = Number(item?.reactions?.summary?.total_count || 0);
+    const comments = Number(item?.comments?.summary?.total_count || 0);
+    const shares = Number(item?.shares?.count || 0);
+    const engagementScore = likes * 1 + comments * 4 + shares * 6;
+
+    const orgMilestoneScore = scoreCmuStepOrganizationalMilestone({
+      message,
+      albumPhotoCount: subList.length || uniquePhotoUrls.length,
+      engagementScore,
+    });
+    if (orgMilestoneScore < 0) continue;
+
+    // Convert created_time to Bangkok YYYY-MM-DD
+    const createdTs = Date.parse(item.created_time || "");
+    const bkkDate = !Number.isNaN(createdTs)
+      ? new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Bangkok",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(new Date(createdTs))
+      : `${params.targetMonthKey}-01`;
+
+    candidates.push({
+      fbPostId,
+      createdDateIso: bkkDate,
+      thaiShortDate: formatDayMonthThaiOnly(bkkDate),
+      message,
+      permalinkUrl:
+        item.permalink_url || `https://www.facebook.com/${fbPostId}`,
+      candidatePhotoUrls: uniquePhotoUrls,
+      albumPhotoCount: subList.length || 1,
+      likes,
+      comments,
+      shares,
+      engagementScore,
+      orgMilestoneScore,
+    });
+  }
+
+  return candidates.sort((a, b) => b.orgMilestoneScore - a.orgMilestoneScore);
+}
+
+async function callClaudeForOrgHighlights(
   systemPrompt: string,
   userPrompt: string,
   settings: NewsroomSettings
@@ -85,11 +313,11 @@ async function callClaudeForMonthlyRecap(
               "Content-Type": "application/json",
               Authorization: `Bearer ${orKey}`,
               "HTTP-Referer": "https://ccteam.vercel.app",
-              "X-Title": "CMU STeP Monthly Highlights",
+              "X-Title": "CMU STeP Organizational Monthly Highlights",
             },
             body: JSON.stringify({
               model,
-              temperature: 0.55,
+              temperature: 0.5,
               max_tokens: 2400,
               messages: [
                 { role: "system", content: systemPrompt },
@@ -128,7 +356,7 @@ async function callClaudeForMonthlyRecap(
     process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
     "";
   if (!geminiKey) {
-    throw new Error("ไม่พบ API Key สำหรับเรียบเรียงสรุปข่าวเด่นประจำเดือน");
+    throw new Error("ไม่พบ API Key สำหรับเรียบเรียงสรุปข่าวเด่นองค์กร");
   }
 
   const res = await fetch(
@@ -139,7 +367,7 @@ async function callClaudeForMonthlyRecap(
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-        generationConfig: { temperature: 0.55 },
+        generationConfig: { temperature: 0.5 },
       }),
       signal: AbortSignal.timeout(22000),
     }
@@ -160,165 +388,86 @@ async function callClaudeForMonthlyRecap(
 }
 
 /**
- * Selects 3 to 5 top verified stories with real press photos for the target month (YYYY-MM).
- * 1) Prioritizes published & approved stories in that month sorted by real engagement score.
- * 2) Automatically tops up to 5 real stories from verified global STI primary feeds if the month has fewer than 5 queued items.
+ * Curates 3 to 5 100% REAL CMU STeP Organizational Milestones of the target month
+ * directly from `facebook.com/cmustep` (awards, new buildings/infrastructure, executive collaborations, flagship events).
+ * Zero external media stories are ever mixed in!
  */
 export async function prepareMonthlyHighlightsBundle(params: {
-  targetPublishDate: string; // YYYY-MM-DD (typically last day of month)
+  targetPublishDate: string; // YYYY-MM-DD (last day of month)
   existingPosts: NewsroomPostRecord[];
   settings: NewsroomSettings;
-  desiredCount?: number; // 3..5, defaults to 5
+  desiredCount?: number; // 3..5, default 5
 }): Promise<PreparedMonthlyHighlightsBundle> {
   const desiredCount = Math.min(5, Math.max(3, params.desiredCount || 5));
   const targetMonthKey = params.targetPublishDate.slice(0, 7); // YYYY-MM
   const monthYearEnUpper = formatEnglishMonthYearUpper(params.targetPublishDate);
   const monthYearThai = formatThaiFullMonthYear(params.targetPublishDate);
 
-  // 1. Gather candidate stories from this month's queue (published > approved_scheduled > draft_pending_approval)
-  const statusRank: Record<string, number> = {
-    published: 3,
-    approved_scheduled: 2,
-    draft_pending_approval: 1,
-  };
+  const aiGeneratedFbPostIds = new Set<string>(
+    params.existingPosts
+      .map((p) => p.fbPostId || "")
+      .filter((id) => id.length > 0)
+  );
 
-  const monthQueueCandidates = params.existingPosts
-    .filter(
-      (p) =>
-        p.slot !== "monthly_highlights" &&
-        (p.status === "published" || p.status === "approved_scheduled") &&
-        p.sourceUrl &&
-        p.sourceImageUrl &&
-        !/news bites|weekly roundup|what's next for/i.test(p.sourceTitle) &&
-        p.targetPublishDate.startsWith(targetMonthKey)
-    )
-    .sort((a, b) => {
-      const rDiff = (statusRank[b.status] || 0) - (statusRank[a.status] || 0);
-      if (rDiff !== 0) return rDiff;
-      const eDiff =
-        (b.engagementStats?.totalScore || 0) -
-        (a.engagementStats?.totalScore || 0);
-      if (eDiff !== 0) return eDiff;
-      return b.updatedAt.localeCompare(a.updatedAt);
-    });
+  // 1. Fetch real CMU STeP organizational posts published on facebook.com/cmustep during targetMonthKey
+  const orgCandidates = await fetchCmuStepMonthOrganizationalPosts({
+    targetMonthKey,
+    settings: params.settings,
+    aiGeneratedFbPostIds,
+  });
 
-  const selected: CandidateStoryWithPhoto[] = [];
-  const usedUrls = new Set<string>();
-  const usedCredits: string[] = [];
-
-  for (const p of monthQueueCandidates) {
-    if (selected.length >= desiredCount) break;
-    const cleanUrl = p.sourceUrl.split("?")[0].replace(/\/$/, "").toLowerCase();
-    if (usedUrls.has(cleanUrl)) continue;
-
-    const photoRes = await fetchAndVerifyRealPressPhoto(p.sourceImageUrl);
-    if (!photoRes.ok || !photoRes.buffer || !photoRes.mimeType) continue;
-
-    usedUrls.add(cleanUrl);
-    usedCredits.push(p.photoCredit || p.sourceName);
-    selected.push({
-      titleEn: p.sourceTitle,
-      summaryContext: p.sourceSummary || p.captionText.slice(0, 320),
-      existingThaiHeadline: p.headlineLines.join(" "),
-      sourceName: p.sourceName,
-      photoCredit: p.photoCredit || p.sourceName,
-      sourceUrl: p.sourceUrl,
-      imageUrl: p.sourceImageUrl,
-      photoDataUri: `data:${photoRes.mimeType};base64,${photoRes.buffer.toString(
-        "base64"
-      )}`,
-      engagementScore: p.engagementStats?.totalScore || 0,
-    });
-  }
-
-  // 2. Top up to desiredCount (up to 5) from verified primary global STI feeds so the collage always has 3-5 rich real photos
-  const topUpPillars = [
-    "global_viral_sti",
-    "cosmetic_health_food",
-    "agritech_value",
-    "global_viral_sti",
-  ] as const;
-
-  let attempts = 0;
-  while (selected.length < desiredCount && attempts < 5) {
-    const pillar = topUpPillars[attempts % topUpPillars.length];
-    attempts++;
-    try {
-      const scouted = await scoutTopGlobalStiStory({
-        existingPosts: [],
-        slot: pillar === "global_viral_sti" ? "morning" : "evening",
-        pillar,
-        excludeUrls: Array.from(usedUrls),
-        excludeSourceCredits: usedCredits,
-      });
-      const cleanUrl = scouted.sourceUrl
-        .split("?")[0]
-        .replace(/\/$/, "")
-        .toLowerCase();
-      if (usedUrls.has(cleanUrl)) continue;
-
-      usedUrls.add(cleanUrl);
-      usedCredits.push(scouted.photoCredit);
-      selected.push({
-        titleEn: scouted.title,
-        summaryContext: `${scouted.summary}\n${scouted.fullBodyExcerpt.slice(
-          0,
-          500
-        )}`,
-        sourceName: scouted.sourceName,
-        photoCredit: scouted.photoCredit,
-        sourceUrl: scouted.sourceUrl,
-        imageUrl: scouted.imageUrl,
-        photoDataUri: `data:${
-          scouted.imageMimeType
-        };base64,${scouted.imageBuffer.toString("base64")}`,
-        engagementScore: 0,
-      });
-    } catch {
-      break;
-    }
-  }
-
-  if (selected.length < 3) {
+  if (orgCandidates.length < 3) {
     throw new Error(
-      `รวบรวมภาพจริงสำหรับ Monthly Highlights ได้ไม่ครบ 3 ข่าว (พบ ${selected.length} ข่าว)`
+      `พบข่าวความเคลื่อนไหวองค์กรบนเพจ cmustep ในเดือน ${monthYearThai} เพียง ${orgCandidates.length} ข่าว (ต้องมีอย่างน้อย 3 ข่าวเพื่อทำ Monthly Highlights)`
     );
   }
 
-  // 3. Compose punchy Thai sticker badges for each photo + warm spoken-Thai Monthly Highlights roundup caption via Claude
-  const sysPrompt = `คุณคือนักเล่าเรื่องมืออาชีพที่เป็นคนไทยแท้ๆ ของเพจ "อุทยานวิทยาศาสตร์และเทคโนโลยี มหาวิทยาลัยเชียงใหม่ (CMU STeP)"
-หน้าที่ของคุณคือเขียนโพสต์พิเศษ "MONTHLY HIGHLIGHTS (${monthYearEnUpper})" สรุปข่าวเด่นวิทย์ เทคโนโลยี และนวัตกรรมประจำเดือน ${monthYearThai} สำหรับโพสต์เที่ยงวันของวันสิ้นเดือน
+  const pool = orgCandidates.slice(0, 12);
+  const pickTarget = Math.min(desiredCount, pool.length);
 
-กฎเหล็กด้านภาษา:
-1. ใช้ภาษาพูดคนไทยที่สุภาพ กระชับ คม อ่านสนุกและเข้าใจง่ายทันที (สไตล์ The Standard / ลงทุนแมน) ห้ามใช้สำนวนแปลแข็งๆ ห้ามใช้คำว่า "ปิดโปรตีน" หรือศัพท์เทคนิคเข้าใจยาก
-2. สำหรับป้ายสติกเกอร์บนภาพคอลลาจ (<BADGE_1> ถึง <BADGE_${selected.length}>):
-   - ต้องเป็น "คำนามหรือวลีใจความสมบูรณ์ในตัวเอง" ความยาวสั้นกระชับ 14-22 ตัวอักษร อ่านป้ายเดียวรู้เรื่องทันทีว่าคือข่าวอะไร (เช่น "เปลี่ยนขยะพลาสติกเป็นอาหาร", "ปลุกเม็ดเลือดขาวสู้มะเร็ง", "แบตซ่อมตัวเองอัตโนมัติ") ห้ามตัดคำห้วนๆ หรือขึ้นต้นลอยๆ อย่าง "ให้อึดขึ้น" หรือ "อาจได้ไปต่อ" เด็ดขาด
-3. สำหรับเนื้อหาโพสต์ (<CAPTION>):
-   - ย่อหน้าเปิด 1-2 บรรทัดสั้นคม ชวนทบทวนไฮไลต์นวัตกรรมเด่นประจำเดือน ${monthYearThai} แบบอบอุ่นเป็นกันเอง
-   - ถัดมาสรุปข่าวเด่นทั้ง ${selected.length} เรื่อง (ใช้เลข 1. ถึง ${selected.length}. นำหน้าแต่ละข่าว เว้นบรรทัดให้อ่านสบายตา ข่าวละ 2 บรรทัดสั้นๆ เล่าใจความสำคัญให้คนทั่วไปอ่านปราดเดียวเก็ตทันที)
-   - ย่อหน้าปิดท้าย 1-2 บรรทัด ชวนลูกเพจคุยว่าใน ${selected.length} ข่าวเด่นของเดือนนี้ ประทับใจหรืออยากเห็นเรื่องไหนเกิดขึ้นใกล้ตัวเรามากที่สุด
-   - ไม่ต้องใส่เครดิตภาพและแฮชแท็กใน <CAPTION> (ระบบจะต่อท้ายให้อัตโนมัติ)
+  // 2. Ask Claude Chief Editor to pick the most strategic & diverse 3-5 organizational highlights from the pool
+  //    AND compose crisp sticker badges + warm proud STeP organizational recap caption!
+  const sysPrompt = `คุณคือบรรณาธิการบริหารฝ่ายสื่อสารองค์กรของ "อุทยานวิทยาศาสตร์และเทคโนโลยี มหาวิทยาลัยเชียงใหม่ (CMU STeP)"
+หน้าที่ของคุณคือคัดเลือกและสรุป "MONTHLY HIGHLIGHTS (${monthYearEnUpper})" จากข่าวภารกิจจริงขององค์กร STeP เท่านั้น สำหรับโพสต์เวลา 12:00 น. ของวันสิ้นเดือน
 
-ส่งคำตอบตามแท็กนี้เท่านั้น:
-${selected.map((_, i) => `<BADGE_${i + 1}>...</BADGE_${i + 1}>`).join("\n")}
+เกณฑ์การคัดเลือกข่าวเด่นขององค์กร (${pickTarget} ข่าวจากรายการข่าวจริงของเพจ STeP ด้านล่าง):
+1. ให้ความสำคัญสูงสุดกับ:
+   - องค์กรได้รับรางวัลหรือความสำเร็จที่น่าภาคภูมิใจ
+   - การพัฒนาโครงสร้างพื้นฐาน อาคารใหม่ การวางศิลาฤกษ์ หรือการขยายพื้นที่บริการ
+   - ผู้บริหารสร้างความร่วมมือระดับยุทธศาสตร์กับองค์กรเอกชนชั้นนำ (เช่น การบินไทย, มิตรผล ฯลฯ) หน่วยงานระดับประเทศ หรือมหาวิทยาลัยต่างประเทศ
+   - การจัดงานใหญ่ของ STeP หรือภารกิจลงพื้นที่ขับเคลื่อนเศรษฐกิจและนวัตกรรมภาคเหนือ (เช่น งาน Cyber Security for All, การลงพื้นที่พัฒนาภูมิภาค ฯลฯ)
+2. เลือกให้หลากหลายมุม ไม่เลือกข่าวต้อนรับคณะศึกษาดูงานซ้ำๆ กันหลายข่าวหากมีข่าวความร่วมมือเชิงลึกหรืองานใหญ่ขององค์กรอยู่ด้วย
+3. มาตรฐานภาษา:
+   - ใช้ภาษาคนไทยที่สุภาพ อบอุ่น กระชับ อ่านง่าย เป็นธรรมชาติ และสะท้อนความภาคภูมิใจของทีม STeP มช.
+   - ป้ายสติกเกอร์บนภาพ (<BADGE_1> ถึง <BADGE_${pickTarget}>): เป็นวลีใจความสมบูรณ์ สั้นคม 14-22 ตัวอักษร อ่านปุ๊บรู้ทันทีว่า STeP ทำภารกิจสำคัญอะไร (เช่น "จับมือการบินไทยต่อยอดอาหาร", "จัดใหญ่รับมือภัยไซเบอร์ยุค AI", "ผนึกมิตรผลวิจัยสู่อุตสาหกรรม", "ลงพื้นที่ลำปางขับเคลื่อนพลังงาน")
+   - ป้ายหมวดหมู่สั้นมุมภาพ (<CHIP_1> ถึง <CHIP_${pickTarget}>): บอกประเภทภารกิจสั้นๆ 8-14 ตัวอักษร (เช่น "ความร่วมมือองค์กร", "รางวัลองค์กร", "โครงสร้างพื้นฐาน", "ภารกิจภูมิภาค", "งานบริการวิชาการ")
+   - แคปชันโพสต์ (<CAPTION>):
+     * ย่อหน้าเปิด 1-2 บรรทัดสั้นคม ชวนย้อนดูไฮไลต์ภารกิจและความก้าวหน้าสำคัญของ CMU STeP ตลอดเดือน${monthYearThai}
+     * สรุปทั้ง ${pickTarget} ภารกิจเด่น (ใช้เลข 1. ถึง ${pickTarget}. นำหน้า เว้นบรรทัดว่างคั่นแต่ละข้อ ข้อละ 2 บรรทัดสั้นๆ กระชับ ได้ใจความชัดเจนว่า STeP ร่วมกับใคร ทำอะไร และสร้างประโยชน์ต่อผู้ประกอบการหรือภาคเหนืออย่างไร)
+     * ย่อหน้าปิดท้าย 1-2 บรรทัด ขอบคุณทุกพันธมิตรและผู้ประกอบการที่ร่วมเดินทางกับ STeP พร้อมชวนติดตามก้าวต่อไปในเดือนหน้า (ไม่ต้องใส่แฮชแท็กใน <CAPTION> ระบบจะต่อท้ายให้อัตโนมัติ)
+
+ส่งคำตอบตามแท็กนี้เท่านั้น (ระบุหมายเลขข่าวจากรายการต้นฉบับใน <PICK_IDS> คั่นด้วยคอมมา เช่น 1,3,4,6,8):
+<PICK_IDS>...</PICK_IDS>
+${Array.from({ length: pickTarget }, (_, i) => `<BADGE_${i + 1}>...</BADGE_${i + 1}>\n<CHIP_${i + 1}>...</CHIP_${i + 1}>`).join("\n")}
 <CAPTION>
 ...
 </CAPTION>
 <HASHTAGS>#แท็ก1 #แท็ก2</HASHTAGS>`;
 
-  const storiesBlock = selected
+  const poolBlock = pool
     .map(
-      (s, idx) =>
-        `ข่าวที่ ${idx + 1}:
-- แหล่งที่มา: ${s.photoCredit} (${s.sourceName})
-- หัวข้อต้นฉบับ: ${s.titleEn}
-${s.existingThaiHeadline ? `- พาดหัวไทยที่เคยลง: ${s.existingThaiHeadline}\n` : ""}- สาระสำคัญ: ${s.summaryContext}`
+      (c, idx) =>
+        `[รหัสข่าว ${idx + 1}] (วันที่โพสต์: ${c.thaiShortDate} • ยอดมีส่วนร่วม: ${
+          c.engagementScore
+        } • จำนวนภาพถ่ายในอัลบั้ม: ${c.albumPhotoCount} ภาพ)
+เนื้อหาโพสต์จริงบนเพจ STeP:
+${c.message.slice(0, 520)}`
     )
-    .join("\n\n");
+    .join("\n\n---\n\n");
 
-  const llmRes = await callClaudeForMonthlyRecap(
+  const llmRes = await callClaudeForOrgHighlights(
     sysPrompt,
-    `รายชื่อข่าวเด่นประจำเดือน ${monthYearThai} (${monthYearEnUpper}) ทั้ง ${selected.length} ข่าว:\n\n${storiesBlock}`,
+    `รายการข่าวจริงขององค์กรบนเพจ CMU STeP ประจำเดือน${monthYearThai} (${pool.length} ข่าว):\n\n${poolBlock}`,
     params.settings
   );
 
@@ -336,32 +485,85 @@ ${s.existingThaiHeadline ? `- พาดหัวไทยที่เคยล�
     return (m?.[1] || "").trim();
   };
 
+  const pickedIndices = extractTag("PICK_IDS")
+    .split(/[\s,]+/)
+    .map((s) => Number(s.replace(/\D/g, "")) - 1)
+    .filter((idx) => !Number.isNaN(idx) && idx >= 0 && idx < pool.length);
+
+  // Deduplicate picked indices and fill from top-scored pool if Claude returned fewer
+  const finalIndices: number[] = [];
+  for (const idx of pickedIndices) {
+    if (!finalIndices.includes(idx) && finalIndices.length < pickTarget) {
+      finalIndices.push(idx);
+    }
+  }
+  for (let idx = 0; idx < pool.length && finalIndices.length < pickTarget; idx++) {
+    if (!finalIndices.includes(idx)) finalIndices.push(idx);
+  }
+
+  // 3. Download & verify real DSLR event photograph for each selected STeP organizational milestone
   const items: MonthlyHighlightStoryItem[] = [];
   const photoCards: MonthlyHighlightPhotoCard[] = [];
 
-  selected.forEach((s, idx) => {
-    const rawBadge =
-      extractTag(`BADGE_${idx + 1}`) ||
-      s.existingThaiHeadline?.slice(0, 22) ||
-      s.titleEn.slice(0, 24);
-    const cleanBadge = rawBadge.replace(/^#\d+\s*/, "").slice(0, 26);
+  for (let slotIdx = 0; slotIdx < finalIndices.length; slotIdx++) {
+    const cand = pool[finalIndices[slotIdx]];
+    let verifiedDataUri: string | null = null;
+    let verifiedImgUrl = cand.candidatePhotoUrls[0];
+
+    for (const imgUrl of cand.candidatePhotoUrls.slice(0, 4)) {
+      const check = await fetchAndVerifyRealPressPhoto(imgUrl);
+      if (check.ok && check.buffer && check.mimeType) {
+        verifiedDataUri = `data:${check.mimeType};base64,${check.buffer.toString(
+          "base64"
+        )}`;
+        verifiedImgUrl = imgUrl;
+        break;
+      }
+    }
+
+    if (!verifiedDataUri) continue;
+
+    const firstLineFallback =
+      cand.message
+        .split(/\r?\n/)[0]
+        .replace(/[^\p{L}\p{M}\p{N}\s]/gu, "")
+        .trim()
+        .slice(0, 22) || "ภารกิจเด่น CMU STeP";
+
+    const badgeTag = (
+      extractTag(`BADGE_${slotIdx + 1}`) || firstLineFallback
+    )
+      .replace(/^#\d+\s*/, "")
+      .slice(0, 26);
+
+    const chipCategory = (
+      extractTag(`CHIP_${slotIdx + 1}`) || "ภารกิจ STeP"
+    ).slice(0, 18);
+
+    const chipLabel = `${cand.thaiShortDate} • ${chipCategory}`;
 
     items.push({
-      titleEn: s.titleEn,
-      badgeTagThai: cleanBadge,
-      summaryLineThai: cleanBadge,
-      sourceName: s.sourceName,
-      photoCredit: s.photoCredit,
-      sourceUrl: s.sourceUrl,
-      imageUrl: s.imageUrl,
+      titleEn: cand.message.split(/\r?\n/)[0].slice(0, 110),
+      badgeTagThai: badgeTag,
+      summaryLineThai: badgeTag,
+      sourceName: "CMU STeP Official",
+      photoCredit: chipLabel,
+      sourceUrl: cand.permalinkUrl,
+      imageUrl: verifiedImgUrl,
     });
 
     photoCards.push({
-      photoDataUri: s.photoDataUri,
-      badgeTagThai: cleanBadge,
-      sourceLabel: s.photoCredit,
+      photoDataUri: verifiedDataUri,
+      badgeTagThai: badgeTag,
+      sourceLabel: chipLabel,
     });
-  });
+  }
+
+  if (photoCards.length < 3) {
+    throw new Error(
+      `โหลดภาพถ่ายกิจกรรมจริงจากเพจ cmustep ได้ไม่ครบ 3 ข่าว (โหลดสำเร็จ ${photoCards.length} ภาพ)`
+    );
+  }
 
   const captionBody = extractTag("CAPTION")
     .replace(/\r\n/g, "\n")
@@ -381,13 +583,8 @@ ${s.existingThaiHeadline ? `- พาดหัวไทยที่เคยล�
     )
     .slice(0, 2);
 
-  const uniqueCredits = Array.from(
-    new Set(selected.map((s) => s.photoCredit).filter(Boolean))
-  ).join(", ");
-  const creditLine = `ภาพและข้อมูลต้นฉบับ: ${uniqueCredits}`;
   const hashtagLine = [...MANDATORY_MONTHLY_HASHTAGS, ...extraTags].join(" ");
-
-  const captionText = `${captionBody}\n\n${creditLine}\n${hashtagLine}`;
+  const captionText = `${captionBody}\n\n${hashtagLine}`;
 
   return {
     monthYearEnUpper,
@@ -395,7 +592,7 @@ ${s.existingThaiHeadline ? `- พาดหัวไทยที่เคยล�
     items,
     photoCards,
     headlineLines: ["MONTHLY", "HIGHLIGHTS", monthYearEnUpper],
-    subheadline: `สรุป ${selected.length} ข่าวเด่นนวัตกรรมประจำเดือน ${monthYearThai}`,
+    subheadline: `ประมวล ${photoCards.length} ภารกิจและความสำเร็จเด่นของ CMU STeP ประจำเดือน${monthYearThai}`,
     captionText,
     engineUsed: llmRes.engineUsed,
     promptTokens: llmRes.promptTokens,

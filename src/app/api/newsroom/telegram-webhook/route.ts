@@ -209,15 +209,25 @@ export async function POST(request: Request) {
         msg.from?.first_name || msg.from?.username || "Telegram Approver";
       const text = String(msg.text || msg.caption || "").trim();
 
-      // Helpful command to check Chat ID
-      if (/^\/(start|chatid|id)\b/i.test(text)) {
+      // Auto-bind Chat ID on first /start if not yet configured, and reply with confirmation
+      if (/^\/(start|chatid|id)\b/i.test(text) || !settings.telegramChatId) {
+        let autoBound = false;
+        if (!settings.telegramChatId && chatId) {
+          const { saveNewsroomSettings } = await import(
+            "@/services/newsroom/newsroomStore"
+          );
+          await saveNewsroomSettings({ telegramChatId: chatId });
+          autoBound = true;
+        }
         await sendTelegramTextMessage({
           botToken: settings.telegramBotToken,
           chatId,
-          htmlText:
-            `🤖 <b>CMU STeP AI Newsroom Bot พร้อมทำงานครับ!</b>\n` +
-            `📌 <b>Telegram Chat ID ของห้องนี้คือ:</b> <code>${escapeTelegramHtml(chatId)}</code>\n` +
-            `สามารถคัดลอกเลข Chat ID นี้ไปวางในหน้าตั้งค่าหลังบ้านได้ทันทีครับ`,
+          htmlText: autoBound
+            ? `✅ <b>เชื่อมต่อห้องตรวจอนุมัติข่าว CMU STeP สำเร็จอัตโนมัติแล้วครับ!</b>\n` +
+              `📌 <b>Chat ID:</b> <code>${escapeTelegramHtml(chatId)}</code>\n` +
+              `📅 ระบบพร้อมส่งข่าว + Artwork ให้กด <b>"✅ OK อนุมัติ"</b> ล่วงหน้า 1 วันในห้องนี้ทันทีครับ`
+            : `🤖 <b>CMU STeP AI Newsroom Bot พร้อมทำงานครับ!</b>\n` +
+              `📌 <b>Telegram Chat ID ของห้องนี้คือ:</b> <code>${escapeTelegramHtml(chatId)}</code>`,
         });
         return NextResponse.json({ ok: true });
       }

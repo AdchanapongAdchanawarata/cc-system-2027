@@ -1,8 +1,17 @@
 import {
+  ContentPillarKey,
   NewsroomPostRecord,
   formatThaiShortDateFromIso,
   getEveningPillarForDate,
 } from "./newsroomStore";
+
+const PILLAR_BADGE_LABELS: Record<ContentPillarKey, string> = {
+  global_viral_sti: "ข่าววิทย์-เทค-นวัตกรรมโลก",
+  cosmetic_health_food: "นวัตกรรมสุขภาพ • เครื่องสำอาง • อาหารอนาคต",
+  agritech_value: "นวัตกรรมเกษตรมูลค่าสูง & แปรรูปเพิ่มรายได้",
+  regional_economy: "เศรษฐกิจ & โอกาสธุรกิจภูมิภาคเหนือ",
+  startup_playbook: "สตาร์ทอัพ & เคล็ดลับทำธุรกิจ SME",
+};
 import { OpenRouterBudgetStatus } from "./editorialAiService";
 
 export interface TelegramBotProfile {
@@ -122,12 +131,15 @@ export async function sendTelegramApprovalCard(params: {
   try {
     const thaiDate = formatThaiShortDateFromIso(params.post.targetPublishDate);
     const slot = params.post.slot || "morning";
+    const pillarLabel =
+      (params.post.pillar && PILLAR_BADGE_LABELS[params.post.pillar]) ||
+      getEveningPillarForDate(params.post.targetPublishDate).labelThai;
     const slotBadge =
       slot === "evening"
-        ? `🌙 <b>รอบค่ำ ${params.publishTimeBkk} น. (${
-            getEveningPillarForDate(params.post.targetPublishDate).labelThai
-          })</b>`
-        : `🌅 <b>รอบเช้า ${params.publishTimeBkk} น. (ข่าววิทย์-เทค-นวัตกรรมโลก)</b>`;
+        ? `🌙 <b>รอบค่ำ ${params.publishTimeBkk} น. (${pillarLabel})</b>`
+        : `🌅 <b>รอบเช้า ${params.publishTimeBkk} น. (${
+            PILLAR_BADGE_LABELS[params.post.pillar || "global_viral_sti"]
+          })</b>`;
 
     const headerNote = params.notePrefix ? `${params.notePrefix}\n\n` : "";
 

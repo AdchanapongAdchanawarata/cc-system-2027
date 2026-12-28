@@ -446,9 +446,9 @@ export async function publishToInstagramBusiness(params: {
 
     const creationId = String(createData.id);
 
-    // 2. Poll container processing status until FINISHED
-    for (let attempt = 0; attempt < 8; attempt++) {
-      await new Promise((r) => setTimeout(r, 1500));
+    // 2. Poll container processing status until FINISHED (up to ~24s for @2x Retina JPEGs)
+    for (let attempt = 0; attempt < 15; attempt++) {
+      await new Promise((r) => setTimeout(r, 1600));
       const statusRes = await fetch(
         `https://graph.facebook.com/${META_GRAPH_VERSION}/${creationId}?fields=status_code,status&access_token=${encodeURIComponent(
           params.pageAccessToken
@@ -531,9 +531,16 @@ export async function publishApprovedPostToMeta(params: {
     };
   }
 
-  // 1. Publish to Facebook Page (or finalize already-scheduled native FB Planner post without double-posting!)
-  if (params.settings.publishToFacebook && params.settings.metaPageId) {
-    if (params.post.fbNativeScheduled && params.post.fbPostId) {
+  // 1. Publish to Facebook Page (or finalize already-scheduled / already-posted FB post without EVER double-posting!)
+  const wantFb =
+    params.settings.publishToFacebook !== false &&
+    Boolean(params.settings.metaPageId);
+  const wantIg =
+    params.settings.publishToInstagram !== false &&
+    Boolean(params.settings.metaIgBusinessId);
+
+  if (wantFb && params.settings.metaPageId) {
+    if (params.post.fbPostId) {
       fbPostId = params.post.fbPostId;
       fbPermalink =
         params.post.fbPermalink || `https://www.facebook.com/${fbPostId}`;
@@ -589,29 +596,38 @@ export async function publishApprovedPostToMeta(params: {
     }
   }
 
-  // 2. Publish to Linked Instagram Business Account (strip raw https URL in IG caption since IG captions don't hyperlink URLs)
-  if (params.settings.publishToInstagram && params.settings.metaIgBusinessId) {
-    const cleanIgCaption = params.post.captionText.replace(
-      /^(ภาพและข้อมูลต้นฉบับ\s*:[^\n(]+?)\s*\(https?:\/\/[^)]+\)\s*$/m,
-      "$1"
-    );
-    const igRes = await publishToInstagramBusiness({
-      igBusinessId: params.settings.metaIgBusinessId,
-      pageAccessToken: token,
-      artworkPublicJpegUrl: params.post.artworkPublicUrl,
-      captionText: cleanIgCaption,
-    });
-    if (igRes.ok) {
-      igMediaId = igRes.mediaId;
-      igPermalink = igRes.permalink;
-    } else if (igRes.error) {
-      errors.push(`Instagram: ${igRes.error}`);
+  // 2. Always publish to Linked Instagram Business Account (@cmustep) whenever wantIg is active and not yet posted!
+  if (wantIg && params.settings.metaIgBusinessId) {
+    if (params.post.igMediaId) {
+      igMediaId = params.post.igMediaId;
+      igPermalink = params.post.igPermalink || "https://www.instagram.com/cmustep/";
+    } else {
+      let cleanIgCaption = params.post.captionText.replace(
+        /^(ภาพและข้อมูลต้นฉบับ\s*:[^\n]+?)\s*\(https?:\/\/[^\s)]+\)\s*$/m,
+        "$1"
+      );
+      if (cleanIgCaption.length > 2180) {
+        cleanIgCaption = `${cleanIgCaption.slice(0, 2175)}...`;
+      }
+      const igRes = await publishToInstagramBusiness({
+        igBusinessId: params.settings.metaIgBusinessId,
+        pageAccessToken: token,
+        artworkPublicJpegUrl: params.post.artworkPublicUrl,
+        captionText: cleanIgCaption,
+      });
+      if (igRes.ok) {
+        igMediaId = igRes.mediaId;
+        igPermalink = igRes.permalink;
+      } else if (igRes.error) {
+        errors.push(`Instagram: ${igRes.error}`);
+      }
     }
   }
 
-  const anyPublished = Boolean(fbPostId || igMediaId);
+  const fbSatisfied = !wantFb || Boolean(fbPostId);
+  const igSatisfied = !wantIg || Boolean(igMediaId);
   return {
-    ok: anyPublished && errors.length === 0,
+    ok: fbSatisfied && igSatisfied && errors.length === 0,
     fbPostId,
     fbPermalink,
     igMediaId,

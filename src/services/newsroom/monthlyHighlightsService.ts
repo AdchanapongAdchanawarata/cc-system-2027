@@ -441,17 +441,22 @@ export async function prepareMonthlyHighlightsBundle(params: {
    - ใช้ภาษาคนไทยที่สุภาพ อบอุ่น กระชับ อ่านง่าย เป็นธรรมชาติ และสะท้อนความภาคภูมิใจของทีม STeP มช.
    - คำพาดหัวเด่นบนแต่ละภาพ (<BADGE_1> ถึง <BADGE_${pickTarget}>): เขียนเป็นคำสั้นๆ คมๆ แบ่ง 2 บรรทัดด้วยเครื่องหมาย "|" (บรรทัดละ 7-13 ตัวอักษร อ่านสนุกสะดุดตาเหมือนคำโฆษณาสั้นๆ ไม่มีกรอบ เช่น "อบรมรับมือ | ภัยไซเบอร์ยุค AI", "จับมือการบินไทย | ต่อยอดอาหาร", "ลุยเปลี่ยนผ่าน | พลังงานลำปาง", "เชื่อมความร่วมมือ | มหาลัยระดับโลก", "คัดนวัตกรรม | พัฒนาชุมชน")
    - ป้ายหมวดหมู่สั้นมุมภาพ (<CHIP_1> ถึง <CHIP_${pickTarget}>): บอกประเภทภารกิจสั้นๆ 8-14 ตัวอักษร (เช่น "ความร่วมมือองค์กร", "รางวัลองค์กร", "โครงสร้างพื้นฐาน", "ภารกิจภูมิภาค", "งานบริการวิชาการ")
-   - แคปชันโพสต์ (<CAPTION>):
-     * ย่อหน้าเปิด 1-2 บรรทัดสั้นคม ชวนย้อนดูไฮไลต์ภารกิจและความก้าวหน้าสำคัญของ CMU STeP ตลอดเดือน${monthYearThai}
-     * สรุปทั้ง ${pickTarget} ภารกิจเด่น (ใช้เลข 1. ถึง ${pickTarget}. นำหน้า เว้นบรรทัดว่างคั่นแต่ละข้อ ข้อละ 2 บรรทัดสั้นๆ กระชับ ได้ใจความชัดเจนว่า STeP ร่วมกับใคร ทำอะไร และสร้างประโยชน์ต่อผู้ประกอบการหรือภาคเหนืออย่างไร)
-     * ย่อหน้าปิดท้าย 1-2 บรรทัด ขอบคุณทุกพันธมิตรและผู้ประกอบการที่ร่วมเดินทางกับ STeP พร้อมชวนติดตามก้าวต่อไปในเดือนหน้า (ไม่ต้องใส่แฮชแท็กใน <CAPTION> ระบบจะต่อท้ายให้อัตโนมัติ)
+   - แคปชันโพสต์:
+     * <INTRO>: ย่อหน้าเปิด 1-2 บรรทัดสั้นคม ชวนย้อนดูไฮไลต์ภารกิจและความก้าวหน้าสำคัญของ CMU STeP ตลอดเดือน${monthYearThai}
+     * <SUMMARY_1> ถึง <SUMMARY_${pickTarget}>: สรุปใจความสำคัญของแต่ละข่าวที่เลือก (ข้อละ 2 บรรทัดสั้นๆ กระชับ ไม่ต้องใส่เลขข้อข้างหน้า และไม่ต้องใส่ลิงก์เองเพราะระบบจะวางลิงก์ข่าวเต็มต่อท้ายแต่ละข้อให้อัตโนมัติ)
+     * <OUTRO>: ย่อหน้าปิดท้าย 1-2 บรรทัด ขอบคุณทุกพันธมิตรและผู้ประกอบการที่ร่วมเดินทางกับ STeP พร้อมชวนติดตามก้าวต่อไปในเดือนหน้า
 
 ส่งคำตอบตามแท็กนี้เท่านั้น (ระบุหมายเลขข่าวจากรายการต้นฉบับใน <PICK_IDS> คั่นด้วยคอมมา เช่น 1,3,4,6,8):
 <PICK_IDS>...</PICK_IDS>
-${Array.from({ length: pickTarget }, (_, i) => `<BADGE_${i + 1}>...</BADGE_${i + 1}>\n<CHIP_${i + 1}>...</CHIP_${i + 1}>`).join("\n")}
-<CAPTION>
-...
-</CAPTION>
+${Array.from(
+  { length: pickTarget },
+  (_, i) =>
+    `<BADGE_${i + 1}>...</BADGE_${i + 1}>\n<CHIP_${i + 1}>...</CHIP_${
+      i + 1
+    }>\n<SUMMARY_${i + 1}>...</SUMMARY_${i + 1}>`
+).join("\n")}
+<INTRO>...</INTRO>
+<OUTRO>...</OUTRO>
 <HASHTAGS>#แท็ก1 #แท็ก2</HASHTAGS>`;
 
   const poolBlock = pool
@@ -541,11 +546,17 @@ ${c.message.slice(0, 520)}`
     ).slice(0, 18);
 
     const chipLabel = `${cand.thaiShortDate} • ${chipCategory}`;
+    const rawSummary = (
+      extractTag(`SUMMARY_${slotIdx + 1}`) ||
+      cand.message.split(/\r?\n/).filter(Boolean).slice(0, 2).join(" ")
+    )
+      .replace(/^\d+[.)]\s*/, "")
+      .trim();
 
     items.push({
       titleEn: cand.message.split(/\r?\n/)[0].slice(0, 110),
       badgeTagThai: badgeTag,
-      summaryLineThai: badgeTag,
+      summaryLineThai: rawSummary,
       sourceName: "CMU STeP Official",
       photoCredit: chipLabel,
       sourceUrl: cand.permalinkUrl,
@@ -565,7 +576,21 @@ ${c.message.slice(0, 520)}`
     );
   }
 
-  const captionBody = extractTag("CAPTION")
+  const introText =
+    extractTag("INTRO") ||
+    `✨ MONTHLY HIGHLIGHTS | ${monthYearThai}\nชวนย้อนดูภารกิจและก้าวสำคัญของ CMU STeP ตลอดเดือนที่ผ่านมาครับ`;
+  const outroText =
+    extractTag("OUTRO") ||
+    `ขอบคุณทุกพันธมิตรและผู้ประกอบการที่ร่วมขับเคลื่อนนวัตกรรมไปกับ STeP แล้วมาติดตามก้าวต่อไปของพวกเราในเดือนหน้านะครับ`;
+
+  const numberedItemsWithLinks = items
+    .map(
+      (it, idx) =>
+        `${idx + 1}. ${it.summaryLineThai}\n👉 อ่านข่าวเต็ม: ${it.sourceUrl}`
+    )
+    .join("\n\n");
+
+  const captionBody = `${introText}\n\n${numberedItemsWithLinks}\n\n${outroText}`
     .replace(/\r\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();

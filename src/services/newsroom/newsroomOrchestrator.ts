@@ -679,15 +679,31 @@ export async function executePublishForApprovedPost(postId: string): Promise<{
     settings,
   });
 
-  const anySuccess = Boolean(pubRes.fbPostId || pubRes.igMediaId);
+  const wantFb =
+    settings.publishToFacebook !== false && Boolean(settings.metaPageId);
+  const wantIg =
+    settings.publishToInstagram !== false && Boolean(settings.metaIgBusinessId);
+  const finalFbId = pubRes.fbPostId || post.fbPostId;
+  const finalIgId = pubRes.igMediaId || post.igMediaId;
+  const allTargetsDone =
+    (!wantFb || Boolean(finalFbId)) && (!wantIg || Boolean(finalIgId));
+  const anySuccess = Boolean(finalFbId || finalIgId);
+
+  // Keep status as "approved_scheduled" if FB is scheduled/done but IG failed transiently, so the next cron cycle retries ONLY Instagram!
+  const nextStatus = allTargetsDone
+    ? "published"
+    : anySuccess && wantIg && !finalIgId
+    ? "approved_scheduled"
+    : "failed";
+
   const updated: NewsroomPostRecord = {
     ...post,
-    status: anySuccess ? "published" : "failed",
-    fbPostId: pubRes.fbPostId || post.fbPostId,
+    status: nextStatus,
+    fbPostId: finalFbId,
     fbPermalink: pubRes.fbPermalink || post.fbPermalink,
-    igMediaId: pubRes.igMediaId || post.igMediaId,
+    igMediaId: finalIgId,
     igPermalink: pubRes.igPermalink || post.igPermalink,
-    publishedAt: anySuccess ? new Date().toISOString() : post.publishedAt,
+    publishedAt: allTargetsDone ? new Date().toISOString() : post.publishedAt,
     errorMessage:
       pubRes.errors.length > 0 ? pubRes.errors.join(" | ") : undefined,
   };
@@ -812,13 +828,13 @@ export async function runNewsroomScheduledCycle(params: {
     const settings = await loadNewsroomSettings();
     const today = getBangkokDateParts(0);
     const posts = await loadNewsroomPosts();
-    const hasHumanApprovedDueToday = posts.some(
+    const hasHumanApprovedDue = posts.some(
       (p) =>
-        p.targetPublishDate === today.dateStr &&
+        p.targetPublishDate <= today.dateStr &&
         p.status === "approved_scheduled"
     );
 
-    if (!settings.enabled && !params.forceJob && !hasHumanApprovedDueToday) {
+    if (!settings.enabled && !params.forceJob && !hasHumanApprovedDue) {
       return {
         skipped: true,
         reason: "AI Newsroom auto-schedule is currently disabled in Sandbox",
@@ -827,80 +843,38 @@ export async function runNewsroomScheduledCycle(params: {
 
     const actionsRun: string[] = [];
 
-    const [pubMH, pubMM] = (settings.publishTimeBkk || "08:30")
-      .split(":")
-      .map((n) => Number(n || 0));
-    const [pubNoonH, pubNoonM] = (
-      settings.monthlyHighlightsPublishTimeBkk || "12:00"
-    )
-      .split(":")
-      .map((n) => Number(n || 0));
-    const [pubEH, pubEM] = (settings.eveningPublishTimeBkk || "20:30")
-      .split(":")
-      .map((n) => Number(n || 0));
     const [draftH, draftM] = (settings.draftTimeBkk || "10:00")
       .split(":")
       .map((n) => Number(n || 0));
-
     const nowMinutes = today.hours * 60 + today.minutes;
-    const pubMorningMinutes = pubMH * 60 + pubMM;
-    const pubMonthlyNoonMinutes = pubNoonH * 60 + pubNoonM;
-    const pubEveningMinutes = pubEH * 60 + pubEM;
     const draftMinutes = draftH * 60 + draftM;
 
-    // 1A. DAY D MORNING (08:30 น. BKK): Publish today's APPROVED morning post
-    if (
-      params.forceJob === "publish" ||
-      (!params.forceJob && nowMinutes >= pubMorningMinutes)
-    ) {
-      const dueMorning = posts.find(
-        (p) =>
-          p.targetPublishDate === today.dateStr &&
-          (p.slot || "morning") === "morning" &&
-          p.status === "approved_scheduled"
-      );
-      if (dueMorning) {
-        const pubRes = await executePublishForApprovedPost(dueMorning.id);
-        actionsRun.push(`published_morning:${dueMorning.id}:ok=${pubRes.ok}`);
-      }
-    }
+    // 1. UNIFIED DUAL-CHANNEL (FB + IG @cmustep) PUBLISHER FOR ALL DUE APPROVED POSTS
+    // Automatically publishes Instagram @cmustep (+ FB if not pre-scheduled in FB Planner)
+    // and retries IG on watchdog passes if IG ever had a transient glitch without double-posting FB!
+    const nowMs = Date.now();
+    for (const p of posts) {
+      if (p.status !== "approved_scheduled") continue;
+      const pSlot = p.slot || "morning";
+      const pTimeStr =
+        pSlot === "monthly_highlights"
+          ? settings.monthlyHighlightsPublishTimeBkk || "12:00"
+          : pSlot === "evening"
+          ? settings.eveningPublishTimeBkk || "20:30"
+          : settings.publishTimeBkk || "08:30";
+      const dueMs = new Date(
+        `${p.targetPublishDate}T${pTimeStr}:00+07:00`
+      ).getTime();
 
-    // 1A-2. LAST DAY OF MONTH NOON (12:00 น. BKK): Publish APPROVED Monthly Highlights collage!
-    if (
-      settings.enableMonthlyHighlights !== false &&
-      isLastDayOfMonthIso(today.dateStr) &&
-      (params.forceJob === "publish" ||
-        (!params.forceJob && nowMinutes >= pubMonthlyNoonMinutes))
-    ) {
-      const dueMonthly = posts.find(
-        (p) =>
-          p.targetPublishDate === today.dateStr &&
-          p.slot === "monthly_highlights" &&
-          p.status === "approved_scheduled"
-      );
-      if (dueMonthly) {
-        const pubRes = await executePublishForApprovedPost(dueMonthly.id);
-        actionsRun.push(
-          `published_monthly_highlights:${dueMonthly.id}:ok=${pubRes.ok}`
-        );
-      }
-    }
-
-    // 1B. DAY D EVENING (20:30 น. BKK): Publish today's APPROVED evening post
-    if (
-      settings.enableEveningSlot &&
-      (params.forceJob === "publish" ||
-        (!params.forceJob && nowMinutes >= pubEveningMinutes))
-    ) {
-      const dueEvening = posts.find(
-        (p) =>
-          p.targetPublishDate === today.dateStr &&
-          p.slot === "evening" &&
-          p.status === "approved_scheduled"
-      );
-      if (dueEvening) {
-        const pubRes = await executePublishForApprovedPost(dueEvening.id);
-        actionsRun.push(`published_evening:${dueEvening.id}:ok=${pubRes.ok}`);
+      if (
+        params.forceJob === "publish" ||
+        (!params.forceJob &&
+          !Number.isNaN(dueMs) &&
+          nowMs >= dueMs &&
+          nowMs - dueMs <= 48 * 3600 * 1000)
+      ) {
+        const pubRes = await executePublishForApprovedPost(p.id);
+        actionsRun.push(`published_${pSlot}:${p.id}:ok=${pubRes.ok}`);
       }
     }
 

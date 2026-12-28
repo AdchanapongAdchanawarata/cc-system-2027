@@ -319,7 +319,7 @@ export default function AiNewsroomSandboxHub() {
       case "approved_scheduled":
         return (
           <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-            ✅ อนุมัติแล้ว (รอโพสต์ {slotTime} น.)
+            ✅ อนุมัติแล้ว • รอโพสต์ FB + IG ({slotTime} น.)
           </span>
         );
       case "published":
@@ -1438,6 +1438,32 @@ export default function AiNewsroomSandboxHub() {
             </div>
 
             <div className="space-y-1 pt-0.5 text-[11px]">
+              <label className="flex items-center gap-2 cursor-pointer font-semibold text-emerald-800">
+                <input
+                  type="checkbox"
+                  checked={settings.publishToFacebook !== false}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      publishToFacebook: e.target.checked,
+                    })
+                  }
+                />
+                <span>📘 โพสต์ลงเพจ Facebook (cmustep)</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer font-semibold text-pink-700">
+                <input
+                  type="checkbox"
+                  checked={settings.publishToInstagram !== false}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      publishToInstagram: e.target.checked,
+                    })
+                  }
+                />
+                <span>📸 โพสต์คู่ลง Instagram (@cmustep) ทุกโพสต์อัตโนมัติ</span>
+              </label>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
@@ -1499,6 +1525,8 @@ export default function AiNewsroomSandboxHub() {
               disabled={busyAction !== null}
               onClick={async () => {
                 const patch: Record<string, any> = {
+                  publishToFacebook: settings.publishToFacebook !== false,
+                  publishToInstagram: settings.publishToInstagram !== false,
                   draftTimeBkk: settings.draftTimeBkk,
                   publishTimeBkk: settings.publishTimeBkk,
                   eveningPublishTimeBkk: settings.eveningPublishTimeBkk,

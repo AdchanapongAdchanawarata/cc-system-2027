@@ -103,6 +103,18 @@ function formatCaptionHtmlForTelegramPreview(
         )}">${escapeTelegramHtml(labelPart || sourceUrl)}</a>`;
       }
 
+      // 1B. Make per-item "👉 อ่านข่าวเต็ม: https://..." lines clickable links in Telegram preview!
+      const readMoreMatch = /^(👉\s*อ่านข่าวเต็ม\s*:\s*)(https?:\/\/\S+)\s*$/i.exec(
+        trimmed
+      );
+      if (readMoreMatch) {
+        return `${escapeTelegramHtml(
+          readMoreMatch[1]
+        )}<a href="${escapeTelegramHtml(
+          readMoreMatch[2]
+        )}">${escapeTelegramHtml(readMoreMatch[2])}</a>`;
+      }
+
       // 2. Fix Telegram's Thai vowel hashtag highlighting bug (e.g. สระอู / ไม้หันอากาศ breaking purple highlight mid-word)
       // so every Thai & English hashtag renders 100% full clickable link from start to finish!
       if (trimmed.includes("#")) {
@@ -164,6 +176,7 @@ export async function sendTelegramApprovalCard(params: {
     const previewText =
       `${headerNote}🗞️ <b>ตรวจข่าวล่วงหน้า — กำหนดโพสต์ ${thaiDate}</b>\n` +
       `${slotBadge}\n` +
+      `📲 <b>ช่องทางโพสต์อัตโนมัติ:</b> 📘 Facebook Page (cmustep) + 📸 Instagram (@cmustep)\n` +
       `━━━━━━━━━━━━━━━━━━\n` +
       `${formattedCaptionHtml}\n` +
       `━━━━━━━━━━━━━━━━━━` +
@@ -197,28 +210,47 @@ export async function sendTelegramApprovalCard(params: {
       ],
     };
 
-    const form = new FormData();
-    form.append("chat_id", params.chatId.trim());
-    form.append(
-      "photo",
-      new Blob([new Uint8Array(params.jpegBuffer)], { type: "image/jpeg" }),
-      `step_${slot}_${params.post.targetPublishDate}.jpg`
-    );
-
-    if (previewText.length <= 1005) {
-      form.append("caption", previewText);
-      form.append("parse_mode", "HTML");
-      form.append("reply_markup", JSON.stringify(replyMarkup));
-
-      const res = await fetch(
-        `https://api.telegram.org/bot${params.botToken.trim()}/sendPhoto`,
-        {
-          method: "POST",
-          body: form,
-          signal: AbortSignal.timeout(22000),
+    const sendPhotoWithRetry = async (
+      captionHtml: string,
+      withMarkup: boolean
+    ) => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const f = new FormData();
+          f.append("chat_id", params.chatId.trim());
+          f.append(
+            "photo",
+            new Blob([new Uint8Array(params.jpegBuffer)], {
+              type: "image/jpeg",
+            }),
+            `step_${slot}_${params.post.targetPublishDate}.jpg`
+          );
+          f.append("caption", captionHtml);
+          f.append("parse_mode", "HTML");
+          if (withMarkup) {
+            f.append("reply_markup", JSON.stringify(replyMarkup));
+          }
+          const r = await fetch(
+            `https://api.telegram.org/bot${params.botToken.trim()}/sendPhoto`,
+            {
+              method: "POST",
+              body: f,
+              signal: AbortSignal.timeout(35000),
+            }
+          );
+          const d = await r.json();
+          if (d?.ok) return d;
+          if (attempt === 1) return d;
+        } catch (e: any) {
+          if (attempt === 1) throw e;
         }
-      );
-      const data = await res.json();
+        await new Promise((res) => setTimeout(res, 1200));
+      }
+      return { ok: false, description: "Telegram sendPhoto retry exhausted" };
+    };
+
+    if (previewText.length <= 980) {
+      const data = await sendPhotoWithRetry(previewText, true);
       if (!data?.ok) {
         return {
           ok: false,
@@ -228,28 +260,18 @@ export async function sendTelegramApprovalCard(params: {
       return { ok: true, messageId: data.result?.message_id };
     }
 
-    // For 10-line full captions (> 1,005 chars), send Retina Artwork photo first, then reply with full caption + buttons
+    // For full captions (> 980 chars), send Retina Artwork photo first, then reply with full caption + buttons
     const shortPhotoCaption = `🖼️ <b>Artwork ${thaiDate} (${
       slot === "monthly_highlights"
         ? "Monthly Highlights"
         : slot === "evening"
         ? "รอบค่ำ"
         : "รอบเช้า"
-    } ${params.publishTimeBkk} น.)</b> — ${escapeTelegramHtml(
+    } ${params.publishTimeBkk} น. • FB + IG)</b> — ${escapeTelegramHtml(
       params.post.headlineLines.join(" ")
     )}`;
-    form.append("caption", shortPhotoCaption);
-    form.append("parse_mode", "HTML");
 
-    const photoRes = await fetch(
-      `https://api.telegram.org/bot${params.botToken.trim()}/sendPhoto`,
-      {
-        method: "POST",
-        body: form,
-        signal: AbortSignal.timeout(22000),
-      }
-    );
-    const photoData = await photoRes.json();
+    const photoData = await sendPhotoWithRetry(shortPhotoCaption, false);
     if (!photoData?.ok) {
       return {
         ok: false,

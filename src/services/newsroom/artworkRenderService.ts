@@ -438,112 +438,189 @@ export function buildMonthlyHighlightsArtworkHtml(
   const items = (params.items || []).slice(0, 5);
   const count = items.length;
 
-  // Dynamic perimeter slots around the centered MONTHLY HIGHLIGHTS! lockup
-  // Top-left (x:48..242, y:40..108) is strictly reserved for the Black STeP Logo!
-  // Center stage (x:205..875, y:392..676) is strictly reserved for MONTHLY HIGHLIGHTS!
+  /**
+   * Splits a short Thai highlight phrase cleanly into 2 big, punchy display lines
+   * (matching Reference 2: "หิว / ไม่ต้องรอ", "OLAH / RAGA")
+   */
+  function splitBadgeIntoTwoDisplayLines(raw: string): [string, string] {
+    const cleaned = String(raw || "")
+      .replace(/^#\d+\s*/, "")
+      .trim();
+    if (cleaned.includes("|")) {
+      const parts = cleaned
+        .split("|")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (parts.length >= 2) return [parts[0], parts[1]];
+    }
+    if (cleaned.includes(" ")) {
+      const words = cleaned.split(/\s+/).filter(Boolean);
+      if (words.length >= 2) {
+        const mid = Math.ceil(words.length / 2);
+        return [words.slice(0, mid).join(" "), words.slice(mid).join(" ")];
+      }
+    }
+    // Natural Thai compound split near midpoint if no space/pipe was provided
+    if (cleaned.length >= 10) {
+      const breakHints = [
+        "กับ",
+        "สู่",
+        "เพื่อ",
+        "ที่",
+        "ยุค",
+        "ระดับ",
+        "ภาค",
+        "ด้าน",
+        "นวัตกรรม",
+        "พลังงาน",
+        "อาหาร",
+        "ไซเบอร์",
+        "ต่างประเทศ",
+        "ชุมชน",
+      ];
+      for (const kw of breakHints) {
+        const idx = cleaned.indexOf(kw);
+        if (idx >= 4 && idx <= cleaned.length - 4) {
+          return [cleaned.slice(0, idx), cleaned.slice(idx)];
+        }
+      }
+      const half = Math.ceil(cleaned.length / 2);
+      return [cleaned.slice(0, half), cleaned.slice(half)];
+    }
+    return [cleaned, ""];
+  }
+
+  // Larger, gently overlapping collage layout (Point 1) + Frameless 2-line big floating display text (Point 2)
+  // Top-left (x:46..234, y:38..102) stays clean for the Black STeP Logo.
   type CardSlotStyle = {
     boxCss: string;
     tiltDeg: number;
-    stickerTheme: "yellow" | "black" | "blue" | "violet" | "emerald";
-    stickerPosCss: string;
-    sourcePosCss: string;
+    zIndex: number;
+    textColor: string;
+    accentLineColor: string;
+    captionPosCss: string;
+    captionAlign: "left" | "right" | "center";
   };
 
   const fiveSlots: CardSlotStyle[] = [
     {
-      // 1: Upper-Left (cleanly below Black STeP Logo)
-      boxCss: "left: 44px; top: 132px; width: 294px; height: 224px;",
-      tiltDeg: -4.2,
-      stickerTheme: "blue",
-      stickerPosCss: "left: -8px; bottom: -16px; transform: rotate(-3deg);",
-      sourcePosCss: "right: 10px; top: 10px;",
+      // 1: Large Upper-Left (overlaps slightly under #2's left edge)
+      boxCss: "left: 20px; top: 114px; width: 368px; height: 266px;",
+      tiltDeg: -4.8,
+      zIndex: 12,
+      textColor: "#163B88",
+      accentLineColor: "#1D4ED8",
+      captionPosCss: "left: 14px; bottom: -26px; transform: rotate(-2deg);",
+      captionAlign: "left",
     },
     {
-      // 2: Top-Center
-      boxCss: "left: 388px; top: 38px; width: 304px; height: 228px;",
-      tiltDeg: 2.4,
-      stickerTheme: "emerald",
-      stickerPosCss: "right: -10px; bottom: -16px; transform: rotate(2.5deg);",
-      sourcePosCss: "left: 10px; top: 10px;",
+      // 2: Large Top-Center (overlaps inner corners of #1 and #3!)
+      boxCss: "left: 348px; top: 22px; width: 384px; height: 274px;",
+      tiltDeg: 1.8,
+      zIndex: 15,
+      textColor: "#0F5E3E",
+      accentLineColor: "#0D7A4E",
+      captionPosCss: "left: 50%; bottom: -28px; transform: translateX(-50%) rotate(-1.5deg);",
+      captionAlign: "center",
     },
     {
-      // 3: Upper-Right
-      boxCss: "right: 44px; top: 112px; width: 294px; height: 224px;",
-      tiltDeg: 4.4,
-      stickerTheme: "violet",
-      stickerPosCss: "right: -6px; bottom: -16px; transform: rotate(-2.5deg);",
-      sourcePosCss: "left: 10px; top: 10px;",
+      // 3: Large Upper-Right (tucks slightly with #2)
+      boxCss: "right: 18px; top: 88px; width: 368px; height: 268px;",
+      tiltDeg: 4.6,
+      zIndex: 13,
+      textColor: "#4A259D",
+      accentLineColor: "#5B21B6",
+      captionPosCss: "right: 14px; bottom: -26px; transform: rotate(2deg);",
+      captionAlign: "right",
     },
     {
-      // 4: Bottom-Left
-      boxCss: "left: 52px; bottom: 52px; width: 452px; height: 274px;",
-      tiltDeg: -2.8,
-      stickerTheme: "yellow",
-      stickerPosCss: "left: -6px; bottom: -18px; transform: rotate(2deg);",
-      sourcePosCss: "left: 12px; top: 12px;",
+      // 4: Extra-Large Bottom-Left (overlaps center seam with #5, generous bottom margin for 2-line title!)
+      boxCss: "left: 20px; bottom: 52px; width: 528px; height: 318px;",
+      tiltDeg: -3.0,
+      zIndex: 13,
+      textColor: "#1E293B",
+      accentLineColor: "#B45309",
+      captionPosCss: "left: 22px; bottom: -14px; transform: rotate(-1.5deg);",
+      captionAlign: "left",
     },
     {
-      // 5: Bottom-Right
-      boxCss: "right: 52px; bottom: 52px; width: 452px; height: 274px;",
-      tiltDeg: 3.0,
-      stickerTheme: "black",
-      stickerPosCss: "right: -6px; bottom: -18px; transform: rotate(-2deg);",
-      sourcePosCss: "right: 12px; top: 12px;",
+      // 5: Extra-Large Bottom-Right (overlaps #4's inner corner organically!)
+      boxCss: "right: 18px; bottom: 48px; width: 528px; height: 318px;",
+      tiltDeg: 2.6,
+      zIndex: 14,
+      textColor: "#18181B",
+      accentLineColor: "#1E3A8A",
+      captionPosCss: "right: 22px; bottom: -14px; transform: rotate(1.5deg);",
+      captionAlign: "right",
     },
   ];
 
   const fourSlots: CardSlotStyle[] = [
     {
-      boxCss: "left: 54px; top: 128px; width: 432px; height: 232px;",
-      tiltDeg: -3.2,
-      stickerTheme: "blue",
-      stickerPosCss: "left: -6px; bottom: -16px; transform: rotate(-2deg);",
-      sourcePosCss: "right: 12px; top: 12px;",
+      boxCss: "left: 26px; top: 112px; width: 516px; height: 278px;",
+      tiltDeg: -3.4,
+      zIndex: 13,
+      textColor: "#163B88",
+      accentLineColor: "#1D4ED8",
+      captionPosCss: "left: 18px; bottom: -24px; transform: rotate(-2deg);",
+      captionAlign: "left",
     },
     {
-      boxCss: "right: 54px; top: 76px; width: 438px; height: 254px;",
+      boxCss: "right: 24px; top: 52px; width: 524px; height: 294px;",
       tiltDeg: 3.4,
-      stickerTheme: "emerald",
-      stickerPosCss: "right: -6px; bottom: -16px; transform: rotate(2.5deg);",
-      sourcePosCss: "left: 12px; top: 12px;",
+      zIndex: 14,
+      textColor: "#0F5E3E",
+      accentLineColor: "#0D7A4E",
+      captionPosCss: "right: 18px; bottom: -24px; transform: rotate(2deg);",
+      captionAlign: "right",
     },
     {
-      boxCss: "left: 54px; bottom: 54px; width: 448px; height: 274px;",
-      tiltDeg: -2.6,
-      stickerTheme: "yellow",
-      stickerPosCss: "left: -6px; bottom: -18px; transform: rotate(2deg);",
-      sourcePosCss: "left: 12px; top: 12px;",
+      boxCss: "left: 22px; bottom: 52px; width: 528px; height: 318px;",
+      tiltDeg: -2.8,
+      zIndex: 13,
+      textColor: "#1E293B",
+      accentLineColor: "#B45309",
+      captionPosCss: "left: 22px; bottom: -14px; transform: rotate(-1.5deg);",
+      captionAlign: "left",
     },
     {
-      boxCss: "right: 54px; bottom: 54px; width: 448px; height: 274px;",
+      boxCss: "right: 20px; bottom: 48px; width: 528px; height: 318px;",
       tiltDeg: 2.8,
-      stickerTheme: "black",
-      stickerPosCss: "right: -6px; bottom: -18px; transform: rotate(-2deg);",
-      sourcePosCss: "right: 12px; top: 12px;",
+      zIndex: 14,
+      textColor: "#4A259D",
+      accentLineColor: "#5B21B6",
+      captionPosCss: "right: 22px; bottom: -14px; transform: rotate(1.5deg);",
+      captionAlign: "right",
     },
   ];
 
   const threeSlots: CardSlotStyle[] = [
     {
-      boxCss: "right: 68px; top: 62px; width: 540px; height: 272px;",
-      tiltDeg: 2.6,
-      stickerTheme: "blue",
-      stickerPosCss: "right: -6px; bottom: -16px; transform: rotate(-2deg);",
-      sourcePosCss: "left: 12px; top: 12px;",
+      boxCss: "right: 36px; top: 44px; width: 620px; height: 312px;",
+      tiltDeg: 2.4,
+      zIndex: 14,
+      textColor: "#163B88",
+      accentLineColor: "#1D4ED8",
+      captionPosCss: "right: 22px; bottom: -24px; transform: rotate(1.5deg);",
+      captionAlign: "right",
     },
     {
-      boxCss: "left: 54px; bottom: 54px; width: 448px; height: 280px;",
+      boxCss: "left: 22px; bottom: 52px; width: 528px; height: 320px;",
       tiltDeg: -3.0,
-      stickerTheme: "yellow",
-      stickerPosCss: "left: -6px; bottom: -18px; transform: rotate(2deg);",
-      sourcePosCss: "left: 12px; top: 12px;",
+      zIndex: 13,
+      textColor: "#0F5E3E",
+      accentLineColor: "#0D7A4E",
+      captionPosCss: "left: 22px; bottom: -14px; transform: rotate(-1.5deg);",
+      captionAlign: "left",
     },
     {
-      boxCss: "right: 54px; bottom: 54px; width: 448px; height: 280px;",
-      tiltDeg: 3.0,
-      stickerTheme: "black",
-      stickerPosCss: "right: -6px; bottom: -18px; transform: rotate(-2deg);",
-      sourcePosCss: "right: 12px; top: 12px;",
+      boxCss: "right: 20px; bottom: 48px; width: 528px; height: 320px;",
+      tiltDeg: 2.8,
+      zIndex: 14,
+      textColor: "#1E293B",
+      accentLineColor: "#B45309",
+      captionPosCss: "right: 22px; bottom: -14px; transform: rotate(1.5deg);",
+      captionAlign: "right",
     },
   ];
 
@@ -553,18 +630,21 @@ export function buildMonthlyHighlightsArtworkHtml(
   const cardsHtml = items
     .map((item, idx) => {
       const slot = activeSlots[idx] || fiveSlots[idx % fiveSlots.length];
-      const numStr = String(idx + 1).padStart(2, "0");
+      const [line1, line2] = splitBadgeIntoTwoDisplayLines(item.badgeTagThai);
       return `
-      <div class="photo-cutout theme-${slot.stickerTheme}" style="${slot.boxCss} transform: rotate(${slot.tiltDeg}deg);">
+      <div class="photo-cutout" style="${slot.boxCss} z-index: ${slot.zIndex}; transform: rotate(${slot.tiltDeg}deg);">
         <div class="photo-frame">
-          <img src="${item.photoDataUri}" alt="Highlight ${numStr}" />
-          <div class="source-chip" style="${slot.sourcePosCss}">${escapeHtml(
-            item.sourceLabel
-          )}</div>
+          <img src="${item.photoDataUri}" alt="STeP Highlight ${idx + 1}" />
         </div>
-        <div class="sticker-tag sticker-${slot.stickerTheme}" style="${slot.stickerPosCss}">
-          <span class="sticker-num">#${numStr}</span>
-          <span class="sticker-text">${escapeHtml(item.badgeTagThai)}</span>
+        <div class="floating-wordart" style="${slot.captionPosCss} text-align: ${slot.captionAlign}; color: ${slot.textColor};">
+          <span class="wa-line1">${escapeHtml(line1)}</span>
+          ${
+            line2
+              ? `<span class="wa-line2" style="color: ${slot.accentLineColor};">${escapeHtml(
+                  line2
+                )}</span>`
+              : ""
+          }
         </div>
       </div>`;
     })
@@ -617,37 +697,33 @@ export function buildMonthlyHighlightsArtworkHtml(
       width: 1080px;
       height: 1080px;
       overflow: hidden;
-      background: radial-gradient(circle at 50% 50%, #FFFFFF 55%, #FAFAFA 100%);
+      background: radial-gradient(circle at 50% 50%, #FFFFFF 60%, #F8FAFC 100%);
     }
 
-    /* Top-Left Black STeP Master Logo (exact same top-left corner position as daily cards) */
+    /* Top-Left Black STeP Master Logo */
     .brand-logo-black {
       position: absolute;
-      top: 44px;
-      left: 54px;
-      width: 192px;
-      max-height: 68px;
+      top: 38px;
+      left: 44px;
+      width: 184px;
+      max-height: 64px;
       height: auto;
       object-fit: contain;
       display: block;
-      /* Converts pure white master STeP logo PNG into crisp solid Jet Black (#000000) */
       filter: brightness(0);
-      z-index: 30;
+      z-index: 35;
     }
 
-    /* Subtle playful editorial sparkles inspired by Reference Image 1 */
     .sparkle {
       position: absolute;
-      font-weight: 900;
       user-select: none;
       pointer-events: none;
-      z-index: 5;
+      z-index: 22;
     }
 
-    /* Die-cut real press photo cards around perimeter */
+    /* Large, gently overlapping Polaroid/Magazine photo cutouts */
     .photo-cutout {
       position: absolute;
-      z-index: 12;
     }
 
     .photo-frame {
@@ -655,12 +731,12 @@ export function buildMonthlyHighlightsArtworkHtml(
       width: 100%;
       height: 100%;
       background: #FFFFFF;
-      padding: 9px;
-      border-radius: 24px;
+      padding: 8px;
+      border-radius: 26px;
       box-shadow:
-        0 16px 36px rgba(15, 23, 42, 0.14),
-        0 3px 10px rgba(15, 23, 42, 0.08);
-      border: 1.5px solid rgba(15, 23, 42, 0.07);
+        0 20px 44px rgba(15, 23, 42, 0.15),
+        0 4px 12px rgba(15, 23, 42, 0.08);
+      border: 1px solid rgba(15, 23, 42, 0.06);
       overflow: hidden;
     }
 
@@ -668,225 +744,116 @@ export function buildMonthlyHighlightsArtworkHtml(
       width: 100%;
       height: 100%;
       object-fit: cover;
-      object-position: 50% 25%;
-      border-radius: 16px;
+      object-position: 50% 24%;
+      border-radius: 19px;
       display: block;
     }
 
-    .source-chip {
+    /* Point 2: Frameless, large 2-line floating die-cut display words (Ref 2 style: NO box frame!) */
+    .floating-wordart {
       position: absolute;
-      background: rgba(15, 15, 15, 0.78);
-      backdrop-filter: blur(6px);
-      color: #FFFFFF;
-      font-size: 13px;
-      font-weight: 700;
-      padding: 4px 10px;
-      border-radius: 999px;
-      letter-spacing: 0.2px;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.22);
+      z-index: 28;
+      display: flex;
+      flex-direction: column;
+      pointer-events: none;
+      filter:
+        drop-shadow(0 5px 12px rgba(15, 23, 42, 0.22))
+        drop-shadow(0 1px 2px rgba(15, 23, 42, 0.15));
     }
 
-    /* Vibrant editorial sticker badges overlapping photo corners (inspired by Own It. badges) */
-    .sticker-tag {
-      position: absolute;
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      padding: 7px 14px;
-      border-radius: 14px;
-      font-weight: 800;
-      font-size: 17px;
-      line-height: 1.25;
+    .wa-line1,
+    .wa-line2 {
+      display: block;
+      font-family: 'LINE Seed Sans TH', sans-serif;
+      font-weight: 900;
+      font-size: 35px;
+      line-height: 1.15;
+      letter-spacing: -0.3px;
       white-space: nowrap;
-      max-width: 106%;
-      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.18);
-      border: 3px solid #FFFFFF;
-      z-index: 16;
+      /* Smooth die-cut white contour around letters ONLY — zero box border! */
+      paint-order: stroke fill;
+      -webkit-text-stroke: 12px #FFFFFF;
+      stroke-linejoin: round;
       font-feature-settings: "kern" 1, "mark" 1, "mkmk" 1;
     }
 
-    .sticker-num {
-      font-size: 13px;
-      font-weight: 900;
-      padding: 2px 7px;
-      border-radius: 999px;
-      letter-spacing: 0.3px;
+    .wa-line2 {
+      margin-top: -2px;
+      font-size: 33px;
     }
 
-    .sticker-yellow {
-      background: ${escapeHtml(ciYellow)};
-      color: #0F0F0F;
-    }
-    .sticker-yellow .sticker-num {
-      background: #0F0F0F;
-      color: ${escapeHtml(ciYellow)};
-    }
-
-    .sticker-black {
-      background: #111111;
-      color: #FFFFFF;
-    }
-    .sticker-black .sticker-num {
-      background: ${escapeHtml(ciYellow)};
-      color: #111111;
-    }
-
-    .sticker-blue {
-      background: #1D63ED;
-      color: #FFFFFF;
-    }
-    .sticker-blue .sticker-num {
-      background: #FFFFFF;
-      color: #1D63ED;
-    }
-
-    .sticker-violet {
-      background: #6D3DF7;
-      color: #FFFFFF;
-    }
-    .sticker-violet .sticker-num {
-      background: #FFFFFF;
-      color: #6D3DF7;
-    }
-
-    .sticker-emerald {
-      background: #109856;
-      color: #FFFFFF;
-    }
-    .sticker-emerald .sticker-num {
-      background: #FFFFFF;
-      color: #109856;
-    }
-
-    /* Center Stage Lockup (MONTHLY HIGHLIGHTS ! + DECEMBER 2026 in STeP CI Yellow & Jet Black) */
+    /* Point 3: Soft, Airy, Relaxed Editorial Centerpiece (no rigid bricks, no stretched text, no hard borders) */
     .center-stage {
       position: absolute;
       left: 50%;
-      top: 50.5%;
+      top: 51.5%;
       transform: translate(-50%, -50%);
-      z-index: 25;
+      z-index: 26;
       display: flex;
       flex-direction: column;
       align-items: center;
-      background: rgba(255, 255, 255, 0.96);
-      padding: 20px 32px 18px 32px;
-      border-radius: 32px;
-      box-shadow: 0 10px 38px rgba(255, 255, 255, 0.95);
+      text-align: center;
+      padding: 14px 36px;
+      border-radius: 48px;
+      background: radial-gradient(
+        ellipse at center,
+        rgba(255, 255, 255, 0.96) 52%,
+        rgba(255, 255, 255, 0.78) 78%,
+        rgba(255, 255, 255, 0) 100%
+      );
     }
 
-    .mh-lockup {
-      display: flex;
-      align-items: stretch;
-      gap: 16px;
-    }
-
-    .mh-left-stack {
-      width: 576px;
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-    }
-
-    .mh-word-monthly {
-      font-family: 'LINE Seed Sans TH', 'Arial Black', sans-serif;
-      font-weight: 900;
-      font-size: 110px;
-      line-height: 0.86;
-      color: ${escapeHtml(ciYellow)};
-      filter: drop-shadow(0 2px 3px rgba(15, 15, 15, 0.08));
-      text-transform: uppercase;
-      white-space: nowrap;
-      display: block;
-      transform-origin: left center;
-    }
-
-    .mh-word-highlights {
-      margin-top: 6px;
-      font-family: 'LINE Seed Sans TH', 'Arial Black', sans-serif;
-      font-weight: 900;
-      font-size: 86px;
-      line-height: 0.88;
-      color: #0D0D0D;
-      text-transform: uppercase;
-      white-space: nowrap;
-      display: block;
-      transform-origin: left center;
-    }
-
-    .mh-month-bar {
-      margin-top: 10px;
-      width: 576px;
-      height: 48px;
-      background: ${escapeHtml(ciYellow)};
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0 16px;
-      border-radius: 4px;
-    }
-
-    .mh-month-text {
-      font-family: 'LINE Seed Sans TH', 'Arial Black', sans-serif;
-      font-weight: 900;
-      font-size: 34px;
-      line-height: 1;
-      letter-spacing: 0.8px;
-      color: #0D0D0D;
-      text-transform: uppercase;
-    }
-
-    .mh-month-sub {
+    .mh-title-monthly {
       font-family: 'LINE Seed Sans TH', sans-serif;
       font-weight: 800;
-      font-size: 17px;
-      color: #0D0D0D;
-      opacity: 0.88;
+      font-size: 76px;
+      line-height: 0.96;
+      letter-spacing: 1.5px;
+      color: #F5B400;
+      paint-order: stroke fill;
+      -webkit-text-stroke: 8px #FFFFFF;
+      filter: drop-shadow(0 4px 14px rgba(245, 180, 0, 0.16));
     }
 
-    /* Giant Right Exclamation Mark ! matching Reference Image 2 */
-    .mh-bang-col {
-      width: 52px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      align-items: center;
+    .mh-title-highlights {
+      margin-top: 2px;
+      font-family: 'LINE Seed Sans TH', sans-serif;
+      font-weight: 800;
+      font-size: 74px;
+      line-height: 0.98;
+      letter-spacing: 0.5px;
+      color: #1E293B;
+      paint-order: stroke fill;
+      -webkit-text-stroke: 8px #FFFFFF;
     }
 
-    .mh-bang-stem {
-      width: 50px;
-      flex: 1;
-      background: ${escapeHtml(ciYellow)};
-      filter: drop-shadow(0 2px 3px rgba(15, 15, 15, 0.08));
-      clip-path: polygon(0% 0%, 100% 0%, 86% 100%, 14% 100%);
-      margin-bottom: 10px;
+    .mh-dot-accent {
+      color: ${escapeHtml(ciYellow)};
     }
 
-    .mh-bang-dot {
-      width: 48px;
-      height: 48px;
-      border-radius: 50%;
-      background: ${escapeHtml(ciYellow)};
-      filter: drop-shadow(0 2px 3px rgba(15, 15, 15, 0.08));
-      flex-shrink: 0;
-    }
-
-    /* Clean editorial caption pill under lockup (echoing Own It. bottom pill) */
-    .mh-caption-row {
-      margin-top: 14px;
-      display: flex;
+    .mh-soft-month-badge {
+      margin-top: 12px;
+      display: inline-flex;
       align-items: center;
       gap: 10px;
+      background: ${escapeHtml(ciYellow)};
+      color: #1E293B;
+      padding: 7px 26px;
+      border-radius: 999px;
+      font-family: 'LINE Seed Sans TH', sans-serif;
+      font-weight: 800;
+      font-size: 22px;
+      letter-spacing: 2.2px;
+      box-shadow: 0 6px 18px rgba(255, 197, 9, 0.30);
     }
 
-    .mh-pill {
-      border: 2px solid #111111;
-      border-radius: 999px;
-      padding: 5px 20px;
+    .mh-soft-subtext {
+      margin-top: 9px;
+      font-family: 'LINE Seed Sans TH', sans-serif;
+      font-weight: 700;
       font-size: 17px;
-      font-weight: 800;
-      color: #111111;
-      background: #FFFFFF;
-      letter-spacing: 0.1px;
+      color: #64748B;
+      letter-spacing: 0.2px;
     }
   </style>
 </head>
@@ -895,72 +862,25 @@ export function buildMonthlyHighlightsArtworkHtml(
     <!-- Top-Left Official STeP Logo in Solid Black -->
     <img class="brand-logo-black" src="${resolvedLogoUri}" alt="STeP CMU" />
 
-    <!-- Crisp Inline SVG Vector Sparkle Accents (100% OS/Linux-font independent!) -->
-    <svg class="sparkle" style="left: 340px; top: 96px; width: 24px; height: 24px;" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}"><path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2Z"/></svg>
-    <svg class="sparkle" style="left: 712px; top: 82px; width: 20px; height: 20px;" viewBox="0 0 24 24" fill="#1D63ED"><path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2Z"/></svg>
-    <svg class="sparkle" style="left: 148px; top: 386px; width: 22px; height: 22px;" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}"><path d="M12 1.5L15.1 8.2L22.5 9.1L17 14.2L18.5 21.5L12 17.9L5.5 21.5L7 14.2L1.5 9.1L8.9 8.2Z"/></svg>
-    <svg class="sparkle" style="right: 136px; top: 374px; width: 22px; height: 22px;" viewBox="0 0 24 24" fill="#6D3DF7"><path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2Z"/></svg>
-    <svg class="sparkle" style="left: 522px; bottom: 294px; width: 18px; height: 18px;" viewBox="0 0 24 24" fill="#109856"><path d="M10 3H14V10H21V14H14V21H10V14H3V10H10Z"/></svg>
-    <svg class="sparkle" style="left: 138px; top: 688px; width: 18px; height: 18px;" viewBox="0 0 24 24" fill="#1D63ED"><path d="M10 3H14V10H21V14H14V21H10V14H3V10H10Z"/></svg>
-    <svg class="sparkle" style="right: 144px; top: 682px; width: 24px; height: 24px;" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}"><path d="M12 1.5L15.1 8.2L22.5 9.1L17 14.2L18.5 21.5L12 17.9L5.5 21.5L7 14.2L1.5 9.1L8.9 8.2Z"/></svg>
+    <!-- Subtle Vector Sparkle Accents -->
+    <svg class="sparkle" style="left: 318px; top: 54px; width: 22px; height: 22px;" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}"><path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2Z"/></svg>
+    <svg class="sparkle" style="right: 332px; top: 48px; width: 18px; height: 18px;" viewBox="0 0 24 24" fill="#3B82F6"><path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2Z"/></svg>
+    <svg class="sparkle" style="left: 196px; top: 446px; width: 20px; height: 20px;" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}"><path d="M12 1.5L15.1 8.2L22.5 9.1L17 14.2L18.5 21.5L12 17.9L5.5 21.5L7 14.2L1.5 9.1L8.9 8.2Z"/></svg>
+    <svg class="sparkle" style="right: 188px; top: 438px; width: 20px; height: 20px;" viewBox="0 0 24 24" fill="#8B5CF6"><path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2Z"/></svg>
+    <svg class="sparkle" style="left: 175px; top: 642px; width: 16px; height: 16px;" viewBox="0 0 24 24" fill="#10B981"><path d="M10 3H14V10H21V14H14V21H10V14H3V10H10Z"/></svg>
+    <svg class="sparkle" style="right: 176px; top: 640px; width: 22px; height: 22px;" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}"><path d="M12 1.5L15.1 8.2L22.5 9.1L17 14.2L18.5 21.5L12 17.9L5.5 21.5L7 14.2L1.5 9.1L8.9 8.2Z"/></svg>
 
-    <!-- 3 to 5 Real News Highlight Photos Mixed Around Center -->
+    <!-- 3 to 5 Large, Gently Overlapping Real STeP Organizational Photos -->
     ${cardsHtml}
 
-    <!-- Centerpiece MONTHLY HIGHLIGHTS! Lockup -->
+    <!-- Airy, Easy-on-the-Eyes Centerpiece Lockup -->
     <section class="center-stage">
-      <div class="mh-lockup">
-        <div class="mh-left-stack" id="mhStack">
-          <span class="mh-word-monthly" id="wordMonthly">MONTHLY</span>
-          <span class="mh-word-highlights" id="wordHighlights">HIGHLIGHTS</span>
-          <div class="mh-month-bar">
-            <span class="mh-month-text">${escapeHtml(params.monthYearEnUpper)}</span>
-            <span class="mh-month-sub">CMU STeP</span>
-          </div>
-        </div>
-        <div class="mh-bang-col">
-          <div class="mh-bang-stem"></div>
-          <div class="mh-bang-dot"></div>
-        </div>
-      </div>
-
-      <div class="mh-caption-row">
-        <div class="mh-pill">สรุปไฮไลต์ภารกิจและความสำเร็จองค์กรประจำเดือน</div>
-      </div>
+      <div class="mh-title-monthly">MONTHLY</div>
+      <div class="mh-title-highlights">HIGHLIGHTS<span class="mh-dot-accent">.</span></div>
+      <div class="mh-soft-month-badge">${escapeHtml(params.monthYearEnUpper)}</div>
+      <div class="mh-soft-subtext">ไฮไลต์ภารกิจและความสำเร็จประจำเดือน • CMU STeP</div>
     </section>
   </div>
-
-  <script>
-    /**
-     * Exact Flush-Left & Flush-Right Typographic Lockup Fitter:
-     * Ensures MONTHLY and HIGHLIGHTS match the 576px month bar width pixel-for-pixel,
-     * reproducing Reference Image 2's tight architectural block lockup!
-     */
-    function fitMonthlyHighlightsLockup() {
-      const targetWidth = 576;
-      const fitWord = (el, startSize) => {
-        let sz = startSize;
-        el.style.fontSize = sz + 'px';
-        while (sz < 140 && el.getBoundingClientRect().width < targetWidth - 4) {
-          sz += 0.5;
-          el.style.fontSize = sz + 'px';
-        }
-        while (sz > 40 && el.getBoundingClientRect().width > targetWidth + 2) {
-          sz -= 0.5;
-          el.style.fontSize = sz + 'px';
-        }
-        // Fine horizontal scaleX within 2% for razor-exact flush right alignment
-        const actualW = el.getBoundingClientRect().width;
-        if (actualW > 0) {
-          el.style.transform = 'scaleX(' + (targetWidth / actualW).toFixed(4) + ')';
-        }
-      };
-
-      fitWord(document.getElementById('wordMonthly'), 108);
-      fitWord(document.getElementById('wordHighlights'), 86);
-    }
-    document.fonts.ready.then(fitMonthlyHighlightsLockup);
-  </script>
 </body>
 </html>`;
 }

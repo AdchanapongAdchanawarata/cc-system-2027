@@ -64,6 +64,7 @@ export interface NewsroomPostRecord {
   approvedBy?: string;
   approvedAt?: string;
   fbPostId?: string;
+  fbNativeScheduled?: boolean;
   fbPermalink?: string;
   igMediaId?: string;
   igPermalink?: string;

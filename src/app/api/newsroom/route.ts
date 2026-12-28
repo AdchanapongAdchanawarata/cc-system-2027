@@ -21,8 +21,10 @@ import {
   verifyMetaConnection,
 } from "@/services/newsroom/metaSocialPublishService";
 import {
+  approvePostAndSyncFacebookPlanner,
   executePublishForApprovedPost,
   generateDraftAndDispatchTelegram,
+  rejectPostAndCancelFacebookSchedule,
   updateOrReviseDraftPost,
 } from "@/services/newsroom/newsroomOrchestrator";
 import { syncSocialEngagementAndLearn } from "@/services/newsroom/engagementLearningService";
@@ -297,51 +299,84 @@ export async function POST(request: Request) {
     }
 
     if (action === "approve_draft") {
-      const post = await getNewsroomPostById(String(body.postId || ""));
-      if (!post) {
+      const postId = String(body.postId || "");
+      const existing = await getNewsroomPostById(postId);
+      if (!existing) {
         return NextResponse.json(
           { success: false, error: "ไม่พบรายการข่าว" },
           { status: 404 }
         );
       }
-      const thaiDate = formatThaiShortDateFromIso(post.targetPublishDate);
-      const saved = await upsertNewsroomPost({
-        ...post,
-        status: "approved_scheduled",
-        approvedBy: "Admin Sandbox",
-        approvedAt: new Date().toISOString(),
-        revisionHistory: [
-          ...(post.revisionHistory || []),
-          {
-            timestamp: new Date().toISOString(),
-            actor: "Admin Sandbox",
-            note: "กดอนุมัติจากหน้าจัดการหลังบ้าน",
-          },
-        ],
-      });
+      const thaiDate = formatThaiShortDateFromIso(existing.targetPublishDate);
+      const { post: saved, fbPlannerSynced, fbPlannerError } =
+        await approvePostAndSyncFacebookPlanner({
+          postId,
+          actorName: "Admin Sandbox",
+          note: "กดอนุมัติจากหน้าจัดการหลังบ้าน",
+        });
       return NextResponse.json({
         success: true,
         post: saved,
-        message: `อนุมัติเรียบร้อย! เตรียมโพสต์อัตโนมัติวันที่ ${thaiDate}`,
+        fbPlannerSynced,
+        fbPlannerError,
+        message: fbPlannerSynced
+          ? `อนุมัติและซิงค์เข้าแพลนเนอร์ Facebook Page เรียบร้อย! (กำหนดโพสต์ ${thaiDate})`
+          : `อนุมัติเรียบร้อย! เตรียมโพสต์อัตโนมัติวันที่ ${thaiDate}`,
+      });
+    }
+
+    if (action === "sync_approved_to_fb_planner") {
+      const allPosts = await loadNewsroomPosts();
+      const pendingSync = allPosts.filter(
+        (p) => p.status === "approved_scheduled" && !p.fbNativeScheduled
+      );
+      const results: Array<{
+        id: string;
+        slot?: string;
+        targetPublishDate: string;
+        fbPlannerSynced: boolean;
+        fbPostId?: string;
+        error?: string;
+      }> = [];
+      for (const p of pendingSync) {
+        const syncRes = await approvePostAndSyncFacebookPlanner({
+          postId: p.id,
+          actorName: p.approvedBy || "System FB Planner Sync",
+          note: "ซิงค์รายการที่อนุมัติแล้วเข้า Facebook Meta Business Suite Planner",
+        });
+        results.push({
+          id: p.id,
+          slot: p.slot || "morning",
+          targetPublishDate: p.targetPublishDate,
+          fbPlannerSynced: syncRes.fbPlannerSynced,
+          fbPostId: syncRes.post.fbPostId,
+          error: syncRes.fbPlannerError,
+        });
+      }
+      return NextResponse.json({
+        success: true,
+        syncedCount: results.filter((r) => r.fbPlannerSynced).length,
+        results,
       });
     }
 
     if (action === "reject_draft") {
-      const post = await getNewsroomPostById(String(body.postId || ""));
-      if (!post) {
+      const postId = String(body.postId || "");
+      const existing = await getNewsroomPostById(postId);
+      if (!existing) {
         return NextResponse.json(
           { success: false, error: "ไม่พบรายการข่าว" },
           { status: 404 }
         );
       }
-      const saved = await upsertNewsroomPost({
-        ...post,
-        status: "rejected",
+      const saved = await rejectPostAndCancelFacebookSchedule({
+        postId,
+        actorName: "Admin Sandbox",
       });
       return NextResponse.json({
         success: true,
         post: saved,
-        message: "ยกเลิกรายการข่าวนี้เรียบร้อยแล้ว",
+        message: "ยกเลิกรายการข่าวนี้และนำออกจากแพลนเนอร์เรียบร้อยแล้ว",
       });
     }
 

@@ -13,7 +13,9 @@ import {
   sendTelegramTextMessage,
 } from "@/services/newsroom/telegramApprovalService";
 import {
+  approvePostAndSyncFacebookPlanner,
   generateDraftAndDispatchTelegram,
+  rejectPostAndCancelFacebookSchedule,
   updateOrReviseDraftPost,
 } from "@/services/newsroom/newsroomOrchestrator";
 
@@ -86,26 +88,34 @@ export async function POST(request: Request) {
           (post.slot || "morning") === "evening"
             ? settings.eveningPublishTimeBkk || "20:30"
             : settings.publishTimeBkk || "08:30";
-        const approved = await upsertNewsroomPost({
-          ...post,
-          status: "approved_scheduled",
-          approvedBy: actorName,
-          approvedAt: new Date().toISOString(),
-          revisionHistory: [
-            ...(post.revisionHistory || []),
-            {
-              timestamp: new Date().toISOString(),
-              actor: actorName,
-              note: "กดปุ่ม ✅ OK อนุมัติผ่าน Telegram",
-            },
-          ],
-        });
 
         await answerTelegramCallbackQuery({
           botToken: settings.telegramBotToken,
           callbackQueryId: cq.id,
-          text: `✅ อนุมัติแล้ว! ระบบจะโพสต์วันที่ ${thaiDate} เวลา ${slotTime} น.`,
+          text: `⏳ กำลังอนุมัติและส่งเข้าแพลนเนอร์เพจ Facebook (${thaiDate} ${slotTime} น.)...`,
         });
+
+        const {
+          post: approved,
+          fbPlannerSynced,
+          fbPlannerError,
+        } = await approvePostAndSyncFacebookPlanner({
+          postId: post.id,
+          actorName,
+          note: "กดปุ่ม ✅ OK อนุมัติผ่าน Telegram (ซิงค์เข้า Facebook Planner)",
+        });
+
+        const plannerLine = fbPlannerSynced
+          ? `📘 <b>Facebook Planner:</b> ซิงค์เข้าแพลนเนอร์เพจ cmustep เรียบร้อยแล้ว! (รหัสโพสต์ตั้งเวลา: <code>${escapeTelegramHtml(
+              approved.fbPostId || ""
+            )}</code>)\n📸 <b>Instagram (@cmustep):</b> ระบบ Cloud จะโพสต์ขึ้น IG อัตโนมัติตามเวลาเดียวกัน`
+          : `📅 <b>คิวโพสต์ Cloud:</b> ล็อกเวลาโพสต์อัตโนมัติเรียบร้อย${
+              fbPlannerError
+                ? ` <i>(หมายเหตุ FB Planner: ${escapeTelegramHtml(
+                    fbPlannerError
+                  )})</i>`
+                : ""
+            }`;
 
         await sendTelegramTextMessage({
           botToken: settings.telegramBotToken,
@@ -113,7 +123,8 @@ export async function POST(request: Request) {
           replyToMessageId: cq.message?.message_id,
           htmlText:
             `✅ <b>อนุมัติข่าวเรียบร้อยแล้วครับ</b> (โดย ${escapeTelegramHtml(actorName)})\n` +
-            `📅 กำหนดโพสต์อัตโนมัติลง FB &amp; IG: <b>${thaiDate} เวลา ${slotTime} น.</b>\n` +
+            `📅 กำหนดโพสต์ลง FB &amp; IG: <b>${thaiDate} เวลา ${slotTime} น.</b>\n` +
+            `${plannerLine}\n` +
             `📌 พาดหัว: <i>${escapeTelegramHtml(approved.headlineLines.join(" "))}</i>`,
         });
 
@@ -145,17 +156,10 @@ export async function POST(request: Request) {
           text: "🔄 กำลังคัดเลือกข่าวต่างประเทศชิ้นใหม่ให้ครับ...",
         });
 
-        await upsertNewsroomPost({
-          ...post,
-          status: "rejected",
-          revisionHistory: [
-            ...(post.revisionHistory || []),
-            {
-              timestamp: new Date().toISOString(),
-              actor: actorName,
-              note: "กดปุ่มขอเปลี่ยนข่าวชิ้นใหม่ใน Telegram",
-            },
-          ],
+        await rejectPostAndCancelFacebookSchedule({
+          postId: post.id,
+          actorName,
+          note: "กดปุ่มขอเปลี่ยนข่าวชิ้นใหม่ใน Telegram",
         });
 
         await generateDraftAndDispatchTelegram({
@@ -172,17 +176,10 @@ export async function POST(request: Request) {
       }
 
       if (action === "nr_reject") {
-        await upsertNewsroomPost({
-          ...post,
-          status: "rejected",
-          revisionHistory: [
-            ...(post.revisionHistory || []),
-            {
-              timestamp: new Date().toISOString(),
-              actor: actorName,
-              note: "ยกเลิกข่าวนี้ผ่าน Telegram",
-            },
-          ],
+        await rejectPostAndCancelFacebookSchedule({
+          postId: post.id,
+          actorName,
+          note: "ยกเลิกข่าวนี้ผ่าน Telegram",
         });
 
         await answerTelegramCallbackQuery({
@@ -257,19 +254,14 @@ export async function POST(request: Request) {
         const thaiDate = formatThaiShortDateFromIso(
           targetDraft.targetPublishDate
         );
-        await upsertNewsroomPost({
-          ...targetDraft,
-          status: "approved_scheduled",
-          approvedBy: actorName,
-          approvedAt: new Date().toISOString(),
-          revisionHistory: [
-            ...(targetDraft.revisionHistory || []),
-            {
-              timestamp: new Date().toISOString(),
-              actor: actorName,
-              note: `พิมพ์ตอบอนุมัติ "${text}" ใน Telegram`,
-            },
-          ],
+        const slotTime =
+          (targetDraft.slot || "morning") === "evening"
+            ? settings.eveningPublishTimeBkk || "20:30"
+            : settings.publishTimeBkk || "08:30";
+        const { fbPlannerSynced } = await approvePostAndSyncFacebookPlanner({
+          postId: targetDraft.id,
+          actorName,
+          note: `พิมพ์ตอบอนุมัติ "${text}" ใน Telegram`,
         });
 
         await sendTelegramTextMessage({
@@ -278,7 +270,10 @@ export async function POST(request: Request) {
           replyToMessageId: msg.message_id,
           htmlText:
             `✅ <b>รับทราบ OK อนุมัติเรียบร้อยครับ!</b>\n` +
-            `📅 ระบบล็อกคิวโพสต์อัตโนมัติวันที่ <b>${thaiDate} เวลา ${settings.publishTimeBkk} น.</b> เรียบร้อยครับ`,
+            `📅 กำหนดโพสต์วันที่ <b>${thaiDate} เวลา ${slotTime} น.</b>` +
+            (fbPlannerSynced
+              ? `\n📘 ซิงค์เข้า <b>Facebook Planner เพจ cmustep</b> เรียบร้อยแล้วครับ!`
+              : ""),
         });
         return NextResponse.json({ ok: true });
       }

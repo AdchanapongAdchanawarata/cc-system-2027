@@ -28,7 +28,11 @@ import {
   sendTelegramApprovalCard,
   sendTelegramTextMessage,
 } from "./telegramApprovalService";
-import { publishApprovedPostToMeta } from "./metaSocialPublishService";
+import {
+  deleteScheduledFacebookPost,
+  publishApprovedPostToMeta,
+  schedulePhotoPostToFacebookPlanner,
+} from "./metaSocialPublishService";
 import { syncSocialEngagementAndLearn } from "./engagementLearningService";
 
 export async function generateDraftAndDispatchTelegram(options: {
@@ -271,9 +275,24 @@ export async function updateOrReviseDraftPost(params: {
       ? settings.eveningPublishTimeBkk || "20:30"
       : settings.publishTimeBkk || "08:30";
 
+  // If an already-approved post is edited back into draft mode, remove its old scheduled slot from FB Planner first
+  if (
+    existing.fbNativeScheduled &&
+    existing.fbPostId &&
+    settings.metaPageAccessToken
+  ) {
+    await deleteScheduledFacebookPost({
+      fbPostId: existing.fbPostId,
+      pageAccessToken: settings.metaPageAccessToken,
+    });
+  }
+
   const updated: NewsroomPostRecord = {
     ...existing,
     status: "draft_pending_approval",
+    fbPostId: undefined,
+    fbNativeScheduled: false,
+    fbPermalink: undefined,
     headlineLines,
     subheadline,
     captionText,
@@ -323,6 +342,143 @@ export async function updateOrReviseDraftPost(params: {
 
   const saved = await upsertNewsroomPost(updated);
   return { post: saved, telegramSent };
+}
+
+export async function approvePostAndSyncFacebookPlanner(params: {
+  postId: string;
+  actorName: string;
+  note?: string;
+}): Promise<{
+  post: NewsroomPostRecord;
+  fbPlannerSynced: boolean;
+  fbPlannerError?: string;
+}> {
+  const settings = await loadNewsroomSettings();
+  const post = await getNewsroomPostById(params.postId);
+  if (!post) {
+    throw new Error("ไม่พบรายการข่าวที่ต้องการอนุมัติ");
+  }
+
+  const slot = post.slot || "morning";
+  const slotTimeBkk =
+    slot === "evening"
+      ? settings.eveningPublishTimeBkk || "20:30"
+      : settings.publishTimeBkk || "08:30";
+
+  const scheduledDateObj = new Date(
+    `${post.targetPublishDate}T${slotTimeBkk}:00+07:00`
+  );
+  const scheduledUnix = Math.floor(scheduledDateObj.getTime() / 1000);
+  const nowUnix = Math.floor(Date.now() / 1000);
+
+  let fbPostId = post.fbPostId;
+  let fbNativeScheduled = Boolean(post.fbNativeScheduled && post.fbPostId);
+  let fbPermalink = post.fbPermalink;
+  let fbPlannerSynced = fbNativeScheduled;
+  let fbPlannerError: string | undefined;
+
+  // Meta allows native scheduled_publish_time between 10 minutes and 30 days in the future
+  const withinMetaScheduleWindow =
+    !Number.isNaN(scheduledUnix) &&
+    scheduledUnix >= nowUnix + 660 &&
+    scheduledUnix <= nowUnix + 29 * 86400;
+
+  if (
+    !fbNativeScheduled &&
+    withinMetaScheduleWindow &&
+    settings.publishToFacebook &&
+    settings.metaPageId &&
+    settings.metaPageAccessToken
+  ) {
+    const jpegBuffer = await loadRenderedArtworkBuffer(post.id);
+    if (jpegBuffer) {
+      const schedRes = await schedulePhotoPostToFacebookPlanner({
+        pageId: settings.metaPageId,
+        pageAccessToken: settings.metaPageAccessToken,
+        jpegBuffer,
+        captionText: post.captionText,
+        scheduledUnix,
+      });
+      if (schedRes.ok && schedRes.postId) {
+        fbPostId = schedRes.postId;
+        fbNativeScheduled = true;
+        fbPermalink = schedRes.permalink;
+        fbPlannerSynced = true;
+      } else {
+        fbPlannerError = schedRes.error;
+      }
+    } else {
+      fbPlannerError = "ไม่พบไฟล์ภาพ Artwork สำหรับส่งเข้า Facebook Planner";
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const saved = await upsertNewsroomPost({
+    ...post,
+    status: "approved_scheduled",
+    approvedBy: params.actorName,
+    approvedAt: post.approvedAt || nowIso,
+    fbPostId,
+    fbNativeScheduled,
+    fbPermalink,
+    revisionHistory: [
+      ...(post.revisionHistory || []),
+      {
+        timestamp: nowIso,
+        actor: params.actorName,
+        note:
+          params.note ||
+          (fbPlannerSynced
+            ? `อนุมัติและส่งเข้า Facebook Planner (${slotTimeBkk} น.) สำเร็จ`
+            : "อนุมัติเข้าคิวโพสต์อัตโนมัติ"),
+      },
+    ],
+  });
+
+  return {
+    post: saved,
+    fbPlannerSynced,
+    fbPlannerError,
+  };
+}
+
+export async function rejectPostAndCancelFacebookSchedule(params: {
+  postId: string;
+  actorName: string;
+  note?: string;
+}): Promise<NewsroomPostRecord> {
+  const settings = await loadNewsroomSettings();
+  const post = await getNewsroomPostById(params.postId);
+  if (!post) {
+    throw new Error("ไม่พบรายการข่าวที่ต้องการยกเลิก");
+  }
+
+  if (
+    post.fbNativeScheduled &&
+    post.fbPostId &&
+    settings.metaPageAccessToken
+  ) {
+    await deleteScheduledFacebookPost({
+      fbPostId: post.fbPostId,
+      pageAccessToken: settings.metaPageAccessToken,
+    });
+  }
+
+  return upsertNewsroomPost({
+    ...post,
+    status: "rejected",
+    fbPostId: undefined,
+    fbNativeScheduled: false,
+    fbPermalink: undefined,
+    revisionHistory: [
+      ...(post.revisionHistory || []),
+      {
+        timestamp: new Date().toISOString(),
+        actor: params.actorName,
+        note: params.note || "ยกเลิกรายการข่าว (ลบออกจากคิวและ Facebook Planner)",
+      },
+    ],
+  });
 }
 
 export async function executePublishForApprovedPost(postId: string): Promise<{
@@ -476,15 +632,21 @@ export async function runNewsroomScheduledCycle(params: {
   isNewsroomCronRunning = true;
   try {
     const settings = await loadNewsroomSettings();
-    if (!settings.enabled && !params.forceJob) {
+    const today = getBangkokDateParts(0);
+    const posts = await loadNewsroomPosts();
+    const hasHumanApprovedDueToday = posts.some(
+      (p) =>
+        p.targetPublishDate === today.dateStr &&
+        p.status === "approved_scheduled"
+    );
+
+    if (!settings.enabled && !params.forceJob && !hasHumanApprovedDueToday) {
       return {
         skipped: true,
         reason: "AI Newsroom auto-schedule is currently disabled in Sandbox",
       };
     }
 
-    const today = getBangkokDateParts(0);
-    const posts = await loadNewsroomPosts();
     const actionsRun: string[] = [];
 
     const [pubMH, pubMM] = (settings.publishTimeBkk || "08:30")
@@ -541,7 +703,7 @@ export async function runNewsroomScheduledCycle(params: {
     // Caps at 2 drafts per single serverless HTTP invocation so Vercel never hits 60s timeout!
     if (
       params.forceJob === "draft" ||
-      (!params.forceJob && nowMinutes >= draftMinutes)
+      (!params.forceJob && settings.enabled && nowMinutes >= draftMinutes)
     ) {
       const targets = getPlannedDraftTargetsForToday({
         dayOfWeek: today.dayOfWeek,

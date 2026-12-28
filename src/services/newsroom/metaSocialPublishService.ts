@@ -225,6 +225,111 @@ export async function verifyMetaConnection(settings: NewsroomSettings): Promise<
   }
 }
 
+export async function schedulePhotoPostToFacebookPlanner(params: {
+  pageId: string;
+  pageAccessToken: string;
+  jpegBuffer: Buffer;
+  captionText: string;
+  scheduledUnix: number;
+}): Promise<{
+  ok: boolean;
+  postId?: string;
+  permalink?: string;
+  error?: string;
+}> {
+  try {
+    // Step 1: Upload photo as unpublished media asset (published=false) to obtain media_fbid
+    const uploadForm = new FormData();
+    uploadForm.append(
+      "source",
+      new Blob([new Uint8Array(params.jpegBuffer)], { type: "image/jpeg" }),
+      "step_sti_scheduled.jpg"
+    );
+    uploadForm.append("published", "false");
+    uploadForm.append("access_token", params.pageAccessToken);
+
+    const upRes = await fetch(
+      `https://graph.facebook.com/${META_GRAPH_VERSION}/${params.pageId}/photos`,
+      {
+        method: "POST",
+        body: uploadForm,
+        signal: AbortSignal.timeout(25000),
+      }
+    );
+    const upData = await upRes.json();
+    if (upData?.error || !upData?.id) {
+      return {
+        ok: false,
+        error:
+          upData?.error?.message ||
+          "อัปโหลดรูปภาพเตรียมตั้งเวลาลง Facebook Planner ไม่สำเร็จ",
+      };
+    }
+
+    const mediaFbid = String(upData.id);
+
+    // Step 2: Create native Scheduled Page Post in Meta Business Suite Content Planner
+    const feedRes = await fetch(
+      `https://graph.facebook.com/${META_GRAPH_VERSION}/${params.pageId}/feed`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: params.captionText,
+          attached_media: [{ media_fbid: mediaFbid }],
+          published: false,
+          scheduled_publish_time: params.scheduledUnix,
+          access_token: params.pageAccessToken,
+        }),
+        signal: AbortSignal.timeout(20000),
+      }
+    );
+    const feedData = await feedRes.json();
+    if (feedData?.error || !feedData?.id) {
+      return {
+        ok: false,
+        error:
+          feedData?.error?.message ||
+          "สร้างรายการตั้งเวลาโพสต์ใน Facebook Planner ไม่สำเร็จ",
+      };
+    }
+
+    const postId = String(feedData.id);
+    return {
+      ok: true,
+      postId,
+      permalink: `https://www.facebook.com/${postId}`,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || "Facebook native schedule exception",
+    };
+  }
+}
+
+export async function deleteScheduledFacebookPost(params: {
+  fbPostId: string;
+  pageAccessToken: string;
+}): Promise<boolean> {
+  try {
+    if (!params.fbPostId || !params.pageAccessToken) return false;
+    const res = await fetch(
+      `https://graph.facebook.com/${META_GRAPH_VERSION}/${encodeURIComponent(
+        params.fbPostId
+      )}?access_token=${encodeURIComponent(params.pageAccessToken)}`,
+      {
+        method: "DELETE",
+        signal: AbortSignal.timeout(12000),
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    return Boolean(res.ok && data?.success !== false);
+  } catch {
+    return false;
+  }
+}
+
 export async function publishToFacebookPage(params: {
   pageId: string;
   pageAccessToken: string;
@@ -426,21 +531,55 @@ export async function publishApprovedPostToMeta(params: {
     };
   }
 
-  // 1. Publish to Facebook Page (e.g. facebook.com/cmustep)
+  // 1. Publish to Facebook Page (or finalize already-scheduled native FB Planner post without double-posting!)
   if (params.settings.publishToFacebook && params.settings.metaPageId) {
-    const fbRes = await publishToFacebookPage({
-      pageId: params.settings.metaPageId,
-      pageAccessToken: token,
-      jpegBuffer: params.jpegBuffer,
-      captionText: params.post.captionText,
-      sourceUrl: params.post.sourceUrl,
-      postSourceInFirstComment: params.settings.postSourceInFirstComment,
-    });
-    if (fbRes.ok) {
-      fbPostId = fbRes.postId;
-      fbPermalink = fbRes.permalink;
-    } else if (fbRes.error) {
-      errors.push(`Facebook: ${fbRes.error}`);
+    if (params.post.fbNativeScheduled && params.post.fbPostId) {
+      fbPostId = params.post.fbPostId;
+      fbPermalink =
+        params.post.fbPermalink || `https://www.facebook.com/${fbPostId}`;
+
+      if (params.settings.postSourceInFirstComment && params.post.sourceUrl) {
+        try {
+          await fetch(
+            `https://graph.facebook.com/${META_GRAPH_VERSION}/${fbPostId}/comments`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                message: `อ่านรายละเอียดข่าวและงานวิจัยต้นฉบับเพิ่มเติมได้ที่: ${params.post.sourceUrl}`,
+                access_token: token,
+              }),
+              signal: AbortSignal.timeout(10000),
+            }
+          );
+        } catch {}
+      }
+
+      try {
+        const pRes = await fetch(
+          `https://graph.facebook.com/${META_GRAPH_VERSION}/${fbPostId}?fields=permalink_url&access_token=${encodeURIComponent(
+            token
+          )}`,
+          { signal: AbortSignal.timeout(8000) }
+        );
+        const pData = await pRes.json();
+        if (pData?.permalink_url) fbPermalink = pData.permalink_url;
+      } catch {}
+    } else {
+      const fbRes = await publishToFacebookPage({
+        pageId: params.settings.metaPageId,
+        pageAccessToken: token,
+        jpegBuffer: params.jpegBuffer,
+        captionText: params.post.captionText,
+        sourceUrl: params.post.sourceUrl,
+        postSourceInFirstComment: params.settings.postSourceInFirstComment,
+      });
+      if (fbRes.ok) {
+        fbPostId = fbRes.postId;
+        fbPermalink = fbRes.permalink;
+      } else if (fbRes.error) {
+        errors.push(`Facebook: ${fbRes.error}`);
+      }
     }
   }
 

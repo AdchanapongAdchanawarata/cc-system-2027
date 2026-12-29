@@ -447,11 +447,6 @@ export function buildMonthlyHighlightsArtworkHtml(
   const ciYellow = params.accentColor || "#FFC509";
   const items = (params.items || []).slice(0, 5);
   const count = items.length;
-  // Format "DECEMBER 2026" -> "December 2026" (matching "Highlights" Title-Case in Patrick Hand!)
-  const monthYearTitleCase = String(params.monthYearEnUpper || "")
-    .trim()
-    .toLowerCase()
-    .replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
 
   function splitBadgeIntoTwoDisplayLines(raw: string): [string, string] {
     const cleaned = String(raw || "")
@@ -518,51 +513,51 @@ export function buildMonthlyHighlightsArtworkHtml(
 
   const fiveSlots: PolaroidSlot[] = [
     {
-      // Top-Left Polaroid (clean airy gap below MONTHLY Highlights!)
-      posCss: "left: 146px; top: 262px;",
-      cardWidth: 356,
-      photoHeight: 262,
-      tiltDeg: 3.5,
+      // Top-Left Polaroid — enlarged to fill upper-left stage harmoniously
+      posCss: "left: 100px; top: 306px;",
+      cardWidth: 428,
+      photoHeight: 310,
+      tiltDeg: 3.4,
       zIndex: 12,
       pinColor: "#E0312D",
-      pinLeftPct: 52,
+      pinLeftPct: 50,
     },
     {
-      // Top-Right Polaroid
-      posCss: "left: 512px; top: 290px;",
-      cardWidth: 362,
-      photoHeight: 266,
-      tiltDeg: -4.6,
+      // Top-Right Polaroid — enlarged & gently overlapping #1
+      posCss: "right: 96px; top: 326px;",
+      cardWidth: 432,
+      photoHeight: 314,
+      tiltDeg: -4.2,
       zIndex: 14,
       pinColor: ciYellow,
-      pinLeftPct: 45,
+      pinLeftPct: 46,
     },
     {
-      // Bottom-Left Polaroid
-      posCss: "left: 48px; top: 752px;",
-      cardWidth: 322,
-      photoHeight: 238,
+      // Bottom-Left Polaroid — enlarged to fill lower-left stage
+      posCss: "left: 28px; top: 820px;",
+      cardWidth: 346,
+      photoHeight: 264,
       tiltDeg: -3.2,
       zIndex: 13,
       pinColor: ciYellow,
       pinLeftPct: 48,
     },
     {
-      // Bottom-Center Polaroid (raised cleanly so bottom Patrick Hand month-year footer has spacious margin!)
-      posCss: "left: 377px; top: 806px;",
-      cardWidth: 326,
-      photoHeight: 240,
-      tiltDeg: 3.6,
+      // Bottom-Center Polaroid — anchors bottom center cleanly (~46px bottom margin)
+      posCss: "left: 366px; top: 866px;",
+      cardWidth: 348,
+      photoHeight: 266,
+      tiltDeg: 3.5,
       zIndex: 16,
       pinColor: "#1E96E0",
       pinLeftPct: 52,
     },
     {
-      // Bottom-Right Polaroid
-      posCss: "right: 46px; top: 742px;",
-      cardWidth: 322,
-      photoHeight: 238,
-      tiltDeg: -5.0,
+      // Bottom-Right Polaroid — enlarged to fill lower-right stage
+      posCss: "right: 26px; top: 810px;",
+      cardWidth: 346,
+      photoHeight: 264,
+      tiltDeg: -4.6,
       zIndex: 14,
       pinColor: "#E0312D",
       pinLeftPct: 48,
@@ -571,37 +566,37 @@ export function buildMonthlyHighlightsArtworkHtml(
 
   const fourSlots: PolaroidSlot[] = [
     {
-      posCss: "left: 118px; top: 268px;",
-      cardWidth: 384,
-      photoHeight: 274,
+      posCss: "left: 72px; top: 298px;",
+      cardWidth: 436,
+      photoHeight: 316,
       tiltDeg: 3.2,
       zIndex: 12,
       pinColor: "#E0312D",
       pinLeftPct: 50,
     },
     {
-      posCss: "right: 114px; top: 294px;",
-      cardWidth: 384,
-      photoHeight: 274,
-      tiltDeg: -4.2,
+      posCss: "right: 68px; top: 322px;",
+      cardWidth: 436,
+      photoHeight: 316,
+      tiltDeg: -4.0,
       zIndex: 14,
       pinColor: ciYellow,
       pinLeftPct: 46,
     },
     {
-      posCss: "left: 118px; top: 768px;",
-      cardWidth: 384,
-      photoHeight: 274,
-      tiltDeg: -3.4,
+      posCss: "left: 72px; top: 826px;",
+      cardWidth: 436,
+      photoHeight: 316,
+      tiltDeg: -3.2,
       zIndex: 13,
       pinColor: ciYellow,
       pinLeftPct: 48,
     },
     {
-      posCss: "right: 114px; top: 786px;",
-      cardWidth: 384,
-      photoHeight: 274,
-      tiltDeg: 3.6,
+      posCss: "right: 68px; top: 846px;",
+      cardWidth: 436,
+      photoHeight: 316,
+      tiltDeg: 3.4,
       zIndex: 15,
       pinColor: "#1E96E0",
       pinLeftPct: 52,
@@ -610,28 +605,28 @@ export function buildMonthlyHighlightsArtworkHtml(
 
   const threeSlots: PolaroidSlot[] = [
     {
-      posCss: "left: 338px; top: 264px;",
-      cardWidth: 404,
-      photoHeight: 284,
-      tiltDeg: 2.8,
+      posCss: "left: 306px; top: 294px;",
+      cardWidth: 468,
+      photoHeight: 326,
+      tiltDeg: 2.6,
       zIndex: 14,
       pinColor: "#E0312D",
       pinLeftPct: 50,
     },
     {
-      posCss: "left: 114px; top: 766px;",
-      cardWidth: 390,
-      photoHeight: 278,
-      tiltDeg: -3.6,
+      posCss: "left: 70px; top: 824px;",
+      cardWidth: 438,
+      photoHeight: 316,
+      tiltDeg: -3.4,
       zIndex: 13,
       pinColor: ciYellow,
       pinLeftPct: 48,
     },
     {
-      posCss: "right: 110px; top: 780px;",
-      cardWidth: 390,
-      photoHeight: 278,
-      tiltDeg: 3.8,
+      posCss: "right: 68px; top: 840px;",
+      cardWidth: 438,
+      photoHeight: 316,
+      tiltDeg: 3.6,
       zIndex: 15,
       pinColor: "#1E96E0",
       pinLeftPct: 52,
@@ -645,15 +640,11 @@ export function buildMonthlyHighlightsArtworkHtml(
     .map((item, idx) => {
       const slot = activeSlots[idx] || fiveSlots[idx % fiveSlots.length];
       const [line1, line2] = splitBadgeIntoTwoDisplayLines(item.badgeTagThai);
-      const rawSource = String(item.sourceLabel || "CMU STeP");
-      const [dateTagPart, catTagPart] = rawSource.includes("•")
-        ? rawSource.split("•").map((s) => s.trim())
-        : [rawSource, "ภารกิจองค์กร"];
       const subText = (item.subCaptionThai || "").trim();
 
       return `
       <article class="polaroid-unit" data-maxw="${
-        slot.cardWidth + 14
+        slot.cardWidth + 18
       }" style="${slot.posCss} width: ${slot.cardWidth}px; z-index: ${
         slot.zIndex
       }; transform: rotate(${slot.tiltDeg}deg);">
@@ -670,7 +661,7 @@ export function buildMonthlyHighlightsArtworkHtml(
           <div class="polaroid-chin"></div>
         </div>
 
-        <!-- Typography anchored on the Polaroid bottom chin & flowing below (0% photo overlap!) -->
+        <!-- Typography anchored on the Polaroid bottom chin & flowing below (0% photo overlap, no date/month clutter!) -->
         <div class="polaroid-caption-block">
           <div class="pol-title-wrap">
             <div class="pol-title-stroke" aria-hidden="true">
@@ -689,15 +680,6 @@ export function buildMonthlyHighlightsArtworkHtml(
                   : ""
               }
             </div>
-          </div>
-
-          <div class="pol-meta-line">
-            <span class="pol-meta-underlined">${escapeHtml(dateTagPart)}</span>
-            ${
-              catTagPart
-                ? `<span class="pol-meta-cat">(${escapeHtml(catTagPart)})</span>`
-                : ""
-            }
           </div>
           ${
             subText
@@ -765,13 +747,13 @@ export function buildMonthlyHighlightsArtworkHtml(
         radial-gradient(circle at 50% 35%, #FAF8F3 0%, #F4F1E8 68%, #EFECE2 100%);
     }
 
-    /* Top-Left Black STeP Logo + Custom Iconic MONTHLY HIGHLIGHTS Logo Lockup */
+    /* Top-Left Black STeP Logo + Enlarged Custom Iconic MONTHLY Highlights Logo Lockup */
     .brand-logo-black {
       position: absolute;
-      top: 34px;
+      top: 36px;
       left: 44px;
-      width: 152px;
-      max-height: 54px;
+      width: 170px;
+      max-height: 60px;
       height: auto;
       object-fit: contain;
       display: block;
@@ -781,9 +763,9 @@ export function buildMonthlyHighlightsArtworkHtml(
 
     .top-edition-tag {
       position: absolute;
-      top: 44px;
-      right: 48px;
-      font-size: 13px;
+      top: 48px;
+      right: 46px;
+      font-size: 14px;
       font-weight: 800;
       letter-spacing: 2px;
       color: #57534E;
@@ -791,17 +773,17 @@ export function buildMonthlyHighlightsArtworkHtml(
       z-index: 35;
     }
 
-    /* Custom Graphic Brand Logo Lockup for MONTHLY Highlights */
+    /* Custom Graphic Brand Logo Lockup for MONTHLY Highlights (scaled up to command top stage) */
     .logo-emblem-stage {
       position: absolute;
-      top: 52px;
+      top: 56px;
       left: 50%;
       transform: translateX(-50%);
       display: flex;
       flex-direction: column;
       align-items: center;
       z-index: 32;
-      width: 860px;
+      width: 940px;
     }
 
     .logo-top-row {
@@ -810,7 +792,7 @@ export function buildMonthlyHighlightsArtworkHtml(
       align-items: center;
       gap: 12px;
       z-index: 3;
-      margin-bottom: -6px;
+      margin-bottom: -8px;
     }
 
     .logo-monthly-stamp {
@@ -818,13 +800,13 @@ export function buildMonthlyHighlightsArtworkHtml(
       color: #141414;
       font-family: 'LINE Seed Sans TH', sans-serif;
       font-weight: 900;
-      font-size: 46px;
+      font-size: 54px;
       line-height: 1.05;
-      letter-spacing: 6px;
-      padding: 6px 28px 4px 32px;
-      border-radius: 16px;
-      border: 3.5px solid #141414;
-      box-shadow: 5px 5px 0px #141414;
+      letter-spacing: 6.5px;
+      padding: 7px 34px 5px 40px;
+      border-radius: 18px;
+      border: 4px solid #141414;
+      box-shadow: 6px 6px 0px #141414;
       transform: rotate(-1.8deg);
       text-transform: uppercase;
     }
@@ -840,48 +822,32 @@ export function buildMonthlyHighlightsArtworkHtml(
     .logo-highlights-word {
       font-family: 'PatrickHand', cursive, sans-serif;
       font-weight: 400;
-      font-size: 130px;
-      line-height: 1.02;
-      letter-spacing: 1.5px;
+      font-size: 154px;
+      line-height: 1.0;
+      letter-spacing: 2px;
       color: #1F1E1C;
       white-space: nowrap;
       /* Warm cream edge halo + STeP CI Yellow accent shadow */
       paint-order: stroke fill;
-      -webkit-text-stroke: 6px #FAF8F3;
+      -webkit-text-stroke: 7px #FAF8F3;
       filter:
-        drop-shadow(4px 5px 0px ${escapeHtml(ciYellow)});
+        drop-shadow(5px 6px 0px ${escapeHtml(ciYellow)});
     }
 
     .logo-spark-left {
       position: absolute;
-      left: -38px;
-      top: 10px;
-      width: 30px;
-      height: 30px;
+      left: -46px;
+      top: 14px;
+      width: 36px;
+      height: 36px;
     }
 
     .logo-spark-right {
       position: absolute;
-      right: -38px;
-      bottom: 14px;
-      width: 32px;
-      height: 32px;
-    }
-
-    /* Clean, minimal solid-black Patrick Hand month-year footer at the very bottom */
-    .bottom-month-footer {
-      position: absolute;
-      bottom: 24px;
-      left: 50%;
-      transform: translateX(-50%);
-      font-family: 'PatrickHand', cursive, sans-serif;
-      font-weight: 400;
-      font-size: 46px;
-      line-height: 1;
-      letter-spacing: 1.5px;
-      color: #18181B;
-      white-space: nowrap;
-      z-index: 32;
+      right: -46px;
+      bottom: 18px;
+      width: 38px;
+      height: 38px;
     }
 
     /* Polaroid Card Unit */
@@ -992,42 +958,20 @@ export function buildMonthlyHighlightsArtworkHtml(
       display: block;
       font-family: 'LINE Seed Sans TH', sans-serif;
       font-weight: 900;
-      font-size: 33px;
+      font-size: 36px;
       line-height: 1.28;
       letter-spacing: 0.2px;
       white-space: nowrap;
       font-feature-settings: "kern" 1, "mark" 1, "mkmk" 1;
     }
 
-    .pol-meta-line {
-      margin-top: 6px;
-      font-size: 15px;
-      font-weight: 700;
-      color: #1C1917;
-      line-height: 1.3;
-      white-space: nowrap;
-    }
-
-    .pol-meta-underlined {
-      text-decoration: underline;
-      text-underline-offset: 3px;
-      text-decoration-thickness: 1.2px;
-    }
-
-    .pol-meta-cat {
-      margin-left: 4px;
-      font-weight: 400;
-      color: #44403C;
-    }
-
     .pol-sub-desc {
-      margin-top: 3px;
-      font-size: 14px;
+      margin-top: 6px;
+      font-size: 15.5px;
       font-weight: 700;
       color: #292524;
       line-height: 1.35;
-      max-width: 282px;
-      /* NEVER truncate or hide characters! Always display 100% complete words & meaning */
+      max-width: 308px;
       overflow: visible;
       word-break: normal;
       overflow-wrap: break-word;
@@ -1053,32 +997,28 @@ export function buildMonthlyHighlightsArtworkHtml(
       </div>
     </header>
 
-    <!-- 3 to 5 Vintage Polaroid Cards Pinned to Editorial Board -->
+    <!-- 3 to 5 Vintage Polaroid Cards Pinned to Editorial Board (Full Balanced Canvas Fit) -->
     ${polaroidsHtml}
-
-    <!-- Minimal Solid Black Patrick Hand Month-Year Footer at Very Bottom -->
-    <footer class="bottom-month-footer">${escapeHtml(monthYearTitleCase)}</footer>
   </div>
 
   <script>
     function fitPolaroidTitles() {
       const units = Array.from(document.querySelectorAll('.polaroid-unit'));
       for (const u of units) {
-        const maxW = Number(u.getAttribute('data-maxw') || 340);
+        const maxW = Number(u.getAttribute('data-maxw') || 360);
         const wrap = u.querySelector('.pol-title-wrap');
         const lines = Array.from(u.querySelectorAll('.pol-tline'));
-        let sz = 33;
+        let sz = 36;
         lines.forEach((l) => (l.style.fontSize = sz + 'px'));
-        while (sz > 23 && wrap.getBoundingClientRect().width > maxW) {
+        while (sz > 24 && wrap.getBoundingClientRect().width > maxW) {
           sz -= 1;
           lines.forEach((l) => (l.style.fontSize = sz + 'px'));
         }
-        // Also gently scale sub-description font down (never truncating!) if longer than 2 lines
         const subEl = u.querySelector('.pol-sub-desc');
         if (subEl) {
-          let subSz = 14;
+          let subSz = 15.5;
           subEl.style.fontSize = subSz + 'px';
-          while (subSz > 11.5 && subEl.getBoundingClientRect().height > 44) {
+          while (subSz > 12 && subEl.getBoundingClientRect().height > 46) {
             subSz -= 0.5;
             subEl.style.fontSize = subSz + 'px';
           }

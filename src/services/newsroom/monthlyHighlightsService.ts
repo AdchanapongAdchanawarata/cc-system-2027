@@ -656,7 +656,7 @@ ${c.message.slice(0, 520)}`
     monthYearThai,
     items,
     photoCards,
-    headlineLines: ["MONTHLY", "HIGHLIGHTS", monthYearEnUpper],
+    headlineLines: ["MONTHLY", "Highlights", monthYearEnUpper],
     subheadline: `ประมวล ${photoCards.length} ภารกิจและความสำเร็จเด่นของ CMU STeP ประจำเดือน${monthYearThai}`,
     captionText,
     engineUsed: llmRes.engineUsed,

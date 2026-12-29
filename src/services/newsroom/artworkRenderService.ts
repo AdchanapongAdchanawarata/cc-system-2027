@@ -440,7 +440,7 @@ export function buildMonthlyHighlightsArtworkHtml(
     "font/ttf"
   );
   const fontBrushUri = readPublicFileAsDataUri(
-    "fonts/lineseed/CaveatBrush-Regular.ttf",
+    "fonts/lineseed/PatrickHand-Regular.ttf",
     "font/ttf"
   );
 
@@ -513,20 +513,20 @@ export function buildMonthlyHighlightsArtworkHtml(
 
   const fiveSlots: PolaroidSlot[] = [
     {
-      // Top-Left Polaroid (shifted down cleanly to give hero logo lockup full commanding stage)
-      posCss: "left: 146px; top: 294px;",
+      // Top-Left Polaroid (clean gap below DECEMBER 2026 capsule & red pushpin)
+      posCss: "left: 146px; top: 306px;",
       cardWidth: 356,
-      photoHeight: 266,
+      photoHeight: 262,
       tiltDeg: 3.5,
       zIndex: 12,
       pinColor: "#E0312D",
       pinLeftPct: 52,
     },
     {
-      // Top-Right Polaroid (overlaps #1's right edge organically)
-      posCss: "left: 512px; top: 324px;",
+      // Top-Right Polaroid
+      posCss: "left: 512px; top: 334px;",
       cardWidth: 362,
-      photoHeight: 270,
+      photoHeight: 266,
       tiltDeg: -4.6,
       zIndex: 14,
       pinColor: ciYellow,
@@ -730,7 +730,7 @@ export function buildMonthlyHighlightsArtworkHtml(
       font-weight: 900;
     }
     @font-face {
-      font-family: 'HandBrushDisplay';
+      font-family: 'PatrickHand';
       src: url('${fontBrushUri}') format('truetype');
       font-weight: 400;
     }
@@ -786,10 +786,10 @@ export function buildMonthlyHighlightsArtworkHtml(
       z-index: 35;
     }
 
-    /* Custom Graphic Brand Logo Lockup for MONTHLY HIGHLIGHTS */
+    /* Custom Graphic Brand Logo Lockup for MONTHLY Highlights */
     .logo-emblem-stage {
       position: absolute;
-      top: 66px;
+      top: 52px;
       left: 50%;
       transform: translateX(-50%);
       display: flex;
@@ -805,7 +805,7 @@ export function buildMonthlyHighlightsArtworkHtml(
       align-items: center;
       gap: 12px;
       z-index: 3;
-      margin-bottom: -10px;
+      margin-bottom: -6px;
     }
 
     .logo-monthly-stamp {
@@ -833,16 +833,14 @@ export function buildMonthlyHighlightsArtworkHtml(
     }
 
     .logo-highlights-word {
-      font-family: 'HandBrushDisplay', cursive, sans-serif;
+      font-family: 'PatrickHand', cursive, sans-serif;
       font-weight: 400;
-      font-size: 124px;
-      line-height: 0.90;
-      letter-spacing: 3px;
-      color: #232220;
-      text-transform: uppercase;
+      font-size: 130px;
+      line-height: 1.02;
+      letter-spacing: 1.5px;
+      color: #1F1E1C;
       white-space: nowrap;
-      transform: skewX(-4deg) rotate(-0.8deg);
-      /* Warm cream edge halo + subtle STeP CI Yellow accent shadow */
+      /* Warm cream edge halo + STeP CI Yellow accent shadow */
       paint-order: stroke fill;
       -webkit-text-stroke: 6px #FAF8F3;
       filter:
@@ -866,7 +864,7 @@ export function buildMonthlyHighlightsArtworkHtml(
     }
 
     .logo-bottom-bar {
-      margin-top: 8px;
+      margin-top: 22px;
       display: inline-flex;
       align-items: center;
       gap: 14px;
@@ -1068,7 +1066,7 @@ export function buildMonthlyHighlightsArtworkHtml(
       </div>
       <div class="logo-highlights-wrap">
         <svg class="logo-spark-left" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}" stroke="#141414" stroke-width="1.5"><path d="M12 1L14.8 9.2L23 12L14.8 14.8L12 23L9.2 14.8L1 12L9.2 9.2Z"/></svg>
-        <div class="logo-highlights-word">HIGHLIGHTS</div>
+        <div class="logo-highlights-word">Highlights</div>
         <svg class="logo-spark-right" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}" stroke="#141414" stroke-width="1.5"><path d="M12 1L14.8 9.2L23 12L14.8 14.8L12 23L9.2 14.8L1 12L9.2 9.2Z"/></svg>
       </div>
       <div class="logo-bottom-bar">

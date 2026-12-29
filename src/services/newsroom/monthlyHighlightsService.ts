@@ -158,6 +158,7 @@ export function buildWholeWordSubCaption(
   fallbackFullSummary: string
 ): string {
   const cleanSub = String(rawSub || "")
+    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "")
     .replace(/\s+/g, " ")
     .trim();
   if (cleanSub.length >= 6) {
@@ -165,6 +166,7 @@ export function buildWholeWordSubCaption(
   }
 
   const cleanFallback = String(fallbackFullSummary || "")
+    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "")
     .replace(/[\r\n]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -352,7 +354,7 @@ async function callClaudeForOrgHighlights(
             body: JSON.stringify({
               model,
               temperature: 0.5,
-              max_tokens: 2400,
+              max_tokens: 3800,
               messages: [
                 { role: "system", content: systemPrompt },
                 { role: "user", content: userPrompt },

@@ -36,7 +36,12 @@ function readPublicFileAsDataUri(relPathFromPublic: string, mime: string): strin
 }
 
 function escapeHtml(text: string): string {
-  return String(text || "")
+  // Also strip Unicode emojis/pictographs so Linux serverless Chromium (which lacks color emoji fonts) NEVER renders a ▯ tofu box!
+  const cleanNoEmoji = String(text || "")
+    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleanNoEmoji
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")

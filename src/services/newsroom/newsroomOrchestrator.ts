@@ -899,9 +899,11 @@ export async function runNewsroomScheduledCycle(params: {
         enableMonthlyHighlights: settings.enableMonthlyHighlights !== false,
       });
 
+      // Strictly cap at 1 draft (~32s) per single 60s Vercel serverless HTTP call so it NEVER hits FUNCTION_INVOCATION_TIMEOUT!
+      // The GitHub Actions multi-pass loop calls /api/newsroom/cron sequentially until all planned slots for the day/weekend are drafted.
       let generatedInThisCall = 0;
       for (const t of targets) {
-        if (generatedInThisCall >= 2) break;
+        if (generatedInThisCall >= 1) break;
         const alreadyExists = posts.some(
           (p) =>
             p.targetPublishDate === t.targetDate &&

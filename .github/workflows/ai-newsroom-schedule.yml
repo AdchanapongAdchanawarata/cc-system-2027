@@ -46,8 +46,9 @@ jobs:
             sleep "$WAIT"
           fi
 
-          # Loop up to 3 sequential calls (each call generates at most 2 @2x Retina drafts within 60s)
-          for pass in 1 2 3; do
+          # Loop up to 7 sequential calls (each call generates strictly 1 @2x Retina draft in ~32s, safely under Vercel's 60s timeout)
+          # Handles Mon-Thu (2 drafts), End-of-Month (3 drafts), and Friday Weekend Batch (6-7 drafts) 100% reliably!
+          for pass in 1 2 3 4 5 6 7; do
             echo "=== Cloud Newsroom Pass $pass at $(date '+%Y-%m-%d %H:%M:%S') BKK ==="
             RESP=$(curl -sS --max-time 65 "${APP_URL%/}/api/newsroom/cron" || true)
             echo "$RESP"

@@ -387,6 +387,8 @@ export async function updateOrReviseDraftPost(params: {
           )}`,
           badgeTagThai: item.badgeTagThai,
           sourceLabel: item.photoCredit || item.sourceName,
+          subCaptionThai:
+            item.subCaptionThai || item.summaryLineThai?.slice(0, 44),
         });
       }
     }

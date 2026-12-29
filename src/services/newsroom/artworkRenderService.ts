@@ -17,7 +17,8 @@ export interface RenderStepArtworkParams {
 export interface MonthlyHighlightPhotoCard {
   photoDataUri: string;
   badgeTagThai: string;
-  sourceLabel: string;
+  sourceLabel: string; // e.g. "28 ธ.ค. • ความร่วมมือองค์กร"
+  subCaptionThai?: string; // e.g. "ลงนาม MOU พัฒนาเศรษฐกิจฐานรากระดับอำเภอ"
 }
 
 export interface RenderMonthlyHighlightsParams {
@@ -438,10 +439,6 @@ export function buildMonthlyHighlightsArtworkHtml(
   const items = (params.items || []).slice(0, 5);
   const count = items.length;
 
-  /**
-   * Splits a short Thai highlight phrase cleanly into 2 big, punchy display lines
-   * (matching Reference 2: "หิว / ไม่ต้องรอ", "OLAH / RAGA")
-   */
   function splitBadgeIntoTwoDisplayLines(raw: string): [string, string] {
     const cleaned = String(raw || "")
       .replace(/^#\d+\s*/, "")
@@ -460,8 +457,7 @@ export function buildMonthlyHighlightsArtworkHtml(
         return [words.slice(0, mid).join(" "), words.slice(mid).join(" ")];
       }
     }
-    // Natural Thai compound split near midpoint if no space/pipe was provided
-    if (cleaned.length >= 10) {
+    if (cleaned.length >= 9) {
       const breakHints = [
         "กับ",
         "สู่",
@@ -480,7 +476,7 @@ export function buildMonthlyHighlightsArtworkHtml(
       ];
       for (const kw of breakHints) {
         const idx = cleaned.indexOf(kw);
-        if (idx >= 4 && idx <= cleaned.length - 4) {
+        if (idx >= 3 && idx <= cleaned.length - 3) {
           return [cleaned.slice(0, idx), cleaned.slice(idx)];
         }
       }
@@ -490,173 +486,212 @@ export function buildMonthlyHighlightsArtworkHtml(
     return [cleaned, ""];
   }
 
-  // Larger, gently overlapping collage layout (Point 1) + Frameless 2-line big floating display text (Point 2)
-  // Top-left (x:46..234, y:38..102) stays clean for the Black STeP Logo.
-  type CardSlotStyle = {
-    boxCss: string;
+  // Editorial Polaroid Pinboard Layout (1080 x 1350 4:5 Portrait Magazine Canvas)
+  // Matches "THE MODERN MUSE" Polaroid Pinboard aesthetic:
+  // - Warm off-white magazine paper (#F6F4EE)
+  // - Vintage cream Polaroid cards with colored matte pushpin dots (#E0312D, #FFC509, #1E96E0)
+  // - Bold 2-line Royal Marker Blue (#1258A0) titles starting on the Polaroid bottom chin (0% photo obstruction!)
+  // - Underlined date/category tag + 1-2 line crisp editorial subtitle below each Polaroid
+  type PolaroidSlot = {
+    posCss: string;
+    cardWidth: number;
+    photoHeight: number;
     tiltDeg: number;
     zIndex: number;
-    textColor: string;
-    accentLineColor: string;
-    captionPosCss: string;
-    captionAlign: "left" | "right" | "center";
+    pinColor: string;
+    pinLeftPct: number;
   };
 
-  const fiveSlots: CardSlotStyle[] = [
+  const fiveSlots: PolaroidSlot[] = [
     {
-      // 1: Large Upper-Left (shifted slightly up so caption sits cleanly below photo border, not covering people!)
-      boxCss: "left: 20px; top: 102px; width: 366px; height: 246px;",
-      tiltDeg: -4.0,
+      // Top-Left Polaroid
+      posCss: "left: 150px; top: 184px;",
+      cardWidth: 364,
+      photoHeight: 282,
+      tiltDeg: 3.6,
       zIndex: 12,
-      textColor: "#163B88",
-      accentLineColor: "#1D4ED8",
-      captionPosCss: "left: 14px; bottom: -54px; transform: rotate(-1.2deg);",
-      captionAlign: "left",
+      pinColor: "#E0312D",
+      pinLeftPct: 52,
     },
     {
-      // 2: Large Top-Center
-      boxCss: "left: 348px; top: 16px; width: 384px; height: 250px;",
-      tiltDeg: 1.6,
-      zIndex: 15,
-      textColor: "#0F5E3E",
-      accentLineColor: "#0D7A4E",
-      captionPosCss:
-        "left: 50%; bottom: -56px; transform: translateX(-50%) rotate(-1deg);",
-      captionAlign: "center",
-    },
-    {
-      // 3: Large Upper-Right
-      boxCss: "right: 18px; top: 76px; width: 366px; height: 246px;",
-      tiltDeg: 3.8,
-      zIndex: 13,
-      textColor: "#4A259D",
-      accentLineColor: "#5B21B6",
-      captionPosCss: "right: 14px; bottom: -54px; transform: rotate(1.2deg);",
-      captionAlign: "right",
-    },
-    {
-      // 4: Extra-Large Bottom-Left (raised so caption sits below/along bottom rim without covering people)
-      boxCss: "left: 20px; bottom: 84px; width: 524px; height: 292px;",
-      tiltDeg: -2.4,
-      zIndex: 13,
-      textColor: "#1E293B",
-      accentLineColor: "#B45309",
-      captionPosCss: "left: 20px; bottom: -52px; transform: rotate(-1deg);",
-      captionAlign: "left",
-    },
-    {
-      // 5: Extra-Large Bottom-Right
-      boxCss: "right: 18px; bottom: 80px; width: 524px; height: 292px;",
-      tiltDeg: 2.2,
+      // Top-Right Polaroid (overlaps #1's right edge organically)
+      posCss: "left: 514px; top: 218px;",
+      cardWidth: 372,
+      photoHeight: 286,
+      tiltDeg: -4.8,
       zIndex: 14,
-      textColor: "#18181B",
-      accentLineColor: "#1E3A8A",
-      captionPosCss: "right: 20px; bottom: -52px; transform: rotate(1deg);",
-      captionAlign: "right",
+      pinColor: ciYellow,
+      pinLeftPct: 45,
+    },
+    {
+      // Bottom-Left Polaroid
+      posCss: "left: 50px; top: 718px;",
+      cardWidth: 326,
+      photoHeight: 252,
+      tiltDeg: -3.2,
+      zIndex: 13,
+      pinColor: ciYellow,
+      pinLeftPct: 48,
+    },
+    {
+      // Bottom-Center Polaroid (stepped slightly lower & overlapping #3 and #5)
+      posCss: "left: 376px; top: 794px;",
+      cardWidth: 328,
+      photoHeight: 254,
+      tiltDeg: 3.8,
+      zIndex: 16,
+      pinColor: "#1E96E0",
+      pinLeftPct: 52,
+    },
+    {
+      // Bottom-Right Polaroid
+      posCss: "right: 48px; top: 704px;",
+      cardWidth: 326,
+      photoHeight: 252,
+      tiltDeg: -5.2,
+      zIndex: 14,
+      pinColor: "#E0312D",
+      pinLeftPct: 48,
     },
   ];
 
-  const fourSlots: CardSlotStyle[] = [
+  const fourSlots: PolaroidSlot[] = [
     {
-      boxCss: "left: 26px; top: 102px; width: 514px; height: 254px;",
-      tiltDeg: -2.8,
-      zIndex: 13,
-      textColor: "#163B88",
-      accentLineColor: "#1D4ED8",
-      captionPosCss: "left: 20px; bottom: -54px; transform: rotate(-1.2deg);",
-      captionAlign: "left",
+      posCss: "left: 118px; top: 192px;",
+      cardWidth: 392,
+      photoHeight: 296,
+      tiltDeg: 3.2,
+      zIndex: 12,
+      pinColor: "#E0312D",
+      pinLeftPct: 50,
     },
     {
-      boxCss: "right: 24px; top: 44px; width: 520px; height: 266px;",
+      posCss: "right: 114px; top: 224px;",
+      cardWidth: 392,
+      photoHeight: 296,
+      tiltDeg: -4.2,
+      zIndex: 14,
+      pinColor: ciYellow,
+      pinLeftPct: 46,
+    },
+    {
+      posCss: "left: 118px; top: 742px;",
+      cardWidth: 392,
+      photoHeight: 296,
+      tiltDeg: -3.4,
+      zIndex: 13,
+      pinColor: ciYellow,
+      pinLeftPct: 48,
+    },
+    {
+      posCss: "right: 114px; top: 766px;",
+      cardWidth: 392,
+      photoHeight: 296,
+      tiltDeg: 3.6,
+      zIndex: 15,
+      pinColor: "#1E96E0",
+      pinLeftPct: 52,
+    },
+  ];
+
+  const threeSlots: PolaroidSlot[] = [
+    {
+      posCss: "left: 334px; top: 186px;",
+      cardWidth: 412,
+      photoHeight: 306,
       tiltDeg: 2.8,
       zIndex: 14,
-      textColor: "#0F5E3E",
-      accentLineColor: "#0D7A4E",
-      captionPosCss: "right: 20px; bottom: -54px; transform: rotate(1.2deg);",
-      captionAlign: "right",
+      pinColor: "#E0312D",
+      pinLeftPct: 50,
     },
     {
-      boxCss: "left: 22px; bottom: 84px; width: 524px; height: 292px;",
-      tiltDeg: -2.4,
+      posCss: "left: 114px; top: 734px;",
+      cardWidth: 396,
+      photoHeight: 296,
+      tiltDeg: -3.6,
       zIndex: 13,
-      textColor: "#1E293B",
-      accentLineColor: "#B45309",
-      captionPosCss: "left: 20px; bottom: -52px; transform: rotate(-1deg);",
-      captionAlign: "left",
+      pinColor: ciYellow,
+      pinLeftPct: 48,
     },
     {
-      boxCss: "right: 20px; bottom: 80px; width: 524px; height: 292px;",
-      tiltDeg: 2.4,
-      zIndex: 14,
-      textColor: "#4A259D",
-      accentLineColor: "#5B21B6",
-      captionPosCss: "right: 20px; bottom: -52px; transform: rotate(1deg);",
-      captionAlign: "right",
-    },
-  ];
-
-  const threeSlots: CardSlotStyle[] = [
-    {
-      boxCss: "right: 36px; top: 38px; width: 616px; height: 282px;",
-      tiltDeg: 2.0,
-      zIndex: 14,
-      textColor: "#163B88",
-      accentLineColor: "#1D4ED8",
-      captionPosCss: "right: 22px; bottom: -54px; transform: rotate(1deg);",
-      captionAlign: "right",
-    },
-    {
-      boxCss: "left: 22px; bottom: 84px; width: 524px; height: 294px;",
-      tiltDeg: -2.4,
-      zIndex: 13,
-      textColor: "#0F5E3E",
-      accentLineColor: "#0D7A4E",
-      captionPosCss: "left: 20px; bottom: -52px; transform: rotate(-1deg);",
-      captionAlign: "left",
-    },
-    {
-      boxCss: "right: 20px; bottom: 80px; width: 524px; height: 294px;",
-      tiltDeg: 2.4,
-      zIndex: 14,
-      textColor: "#1E293B",
-      accentLineColor: "#B45309",
-      captionPosCss: "right: 20px; bottom: -52px; transform: rotate(1deg);",
-      captionAlign: "right",
+      posCss: "right: 110px; top: 748px;",
+      cardWidth: 396,
+      photoHeight: 296,
+      tiltDeg: 3.8,
+      zIndex: 15,
+      pinColor: "#1E96E0",
+      pinLeftPct: 52,
     },
   ];
 
   const activeSlots =
     count >= 5 ? fiveSlots : count === 4 ? fourSlots : threeSlots;
 
-  const cardsHtml = items
+  const polaroidsHtml = items
     .map((item, idx) => {
       const slot = activeSlots[idx] || fiveSlots[idx % fiveSlots.length];
       const [line1, line2] = splitBadgeIntoTwoDisplayLines(item.badgeTagThai);
-      const maxWidthPx = count >= 5 && idx < 3 ? 358 : 492;
+      const rawSource = String(item.sourceLabel || "CMU STeP");
+      const [dateTagPart, catTagPart] = rawSource.includes("•")
+        ? rawSource.split("•").map((s) => s.trim())
+        : [rawSource, "ภารกิจองค์กร"];
+      const subText = (item.subCaptionThai || "").trim();
+
       return `
-      <div class="photo-cutout" style="${slot.boxCss} z-index: ${slot.zIndex}; transform: rotate(${slot.tiltDeg}deg);">
-        <div class="photo-frame">
-          <img src="${item.photoDataUri}" alt="STeP Highlight ${idx + 1}" />
-        </div>
-        <div class="floating-wordart" data-maxw="${maxWidthPx}" style="${slot.captionPosCss} text-align: ${slot.captionAlign};">
-          <!-- Back unified white die-cut sticker contour layer (never overlaps front colored glyphs!) -->
-          <div class="wa-layer wa-stroke-back" aria-hidden="true">
-            <span class="wa-line1">${escapeHtml(line1)}</span>
-            ${line2 ? `<span class="wa-line2">${escapeHtml(line2)}</span>` : ""}
+      <article class="polaroid-unit" data-maxw="${
+        slot.cardWidth + 14
+      }" style="${slot.posCss} width: ${slot.cardWidth}px; z-index: ${
+        slot.zIndex
+      }; transform: rotate(${slot.tiltDeg}deg);">
+        <!-- Matte Round Pushpin Dot Sticker -->
+        <div class="pushpin-dot" style="left: ${
+          slot.pinLeftPct
+        }%; background: ${escapeHtml(slot.pinColor)};"></div>
+
+        <!-- Vintage Textured Polaroid Card -->
+        <div class="polaroid-paper">
+          <div class="polaroid-window" style="height: ${slot.photoHeight}px;">
+            <img src="${item.photoDataUri}" alt="STeP Highlight ${idx + 1}" />
           </div>
-          <!-- Front crisp colored fill layer (100% untouched vowels & tone marks!) -->
-          <div class="wa-layer wa-fill-front" style="color: ${slot.textColor};">
-            <span class="wa-line1">${escapeHtml(line1)}</span>
+          <div class="polaroid-chin"></div>
+        </div>
+
+        <!-- Typography anchored on the Polaroid bottom chin & flowing below (0% photo overlap!) -->
+        <div class="polaroid-caption-block">
+          <div class="pol-title-wrap">
+            <div class="pol-title-stroke" aria-hidden="true">
+              <span class="pol-tline pol-t1">${escapeHtml(line1)}</span>
+              ${
+                line2
+                  ? `<span class="pol-tline pol-t2">${escapeHtml(line2)}</span>`
+                  : ""
+              }
+            </div>
+            <div class="pol-title-fill">
+              <span class="pol-tline pol-t1">${escapeHtml(line1)}</span>
+              ${
+                line2
+                  ? `<span class="pol-tline pol-t2">${escapeHtml(line2)}</span>`
+                  : ""
+              }
+            </div>
+          </div>
+
+          <div class="pol-meta-line">
+            <span class="pol-meta-underlined">${escapeHtml(dateTagPart)}</span>
             ${
-              line2
-                ? `<span class="wa-line2" style="color: ${slot.accentLineColor};">${escapeHtml(
-                    line2
-                  )}</span>`
+              catTagPart
+                ? `<span class="pol-meta-cat">(${escapeHtml(catTagPart)})</span>`
                 : ""
             }
           </div>
+          ${
+            subText
+              ? `<div class="pol-sub-desc">${escapeHtml(subText)}</div>`
+              : ""
+          }
         </div>
-      </div>`;
+      </article>`;
     })
     .join("\n");
 
@@ -694,9 +729,9 @@ export function buildMonthlyHighlightsArtworkHtml(
 
     html, body {
       width: 1080px;
-      height: 1080px;
+      height: 1350px;
       overflow: hidden;
-      background: #FFFFFF;
+      background: #F6F4EE;
       font-family: 'LINE Seed Sans TH', sans-serif;
       -webkit-font-smoothing: antialiased;
       text-rendering: geometricPrecision;
@@ -705,18 +740,19 @@ export function buildMonthlyHighlightsArtworkHtml(
     .canvas {
       position: relative;
       width: 1080px;
-      height: 1080px;
+      height: 1350px;
       overflow: hidden;
-      background: radial-gradient(circle at 50% 50%, #FFFFFF 60%, #F8FAFC 100%);
+      background:
+        radial-gradient(circle at 50% 35%, #FAF8F3 0%, #F4F1E8 68%, #EFECE2 100%);
     }
 
-    /* Top-Left Black STeP Master Logo */
+    /* Top Magazine Header Bar: Black STeP Logo at Top-Left + Editorial Masthead */
     .brand-logo-black {
       position: absolute;
-      top: 38px;
-      left: 44px;
-      width: 184px;
-      max-height: 64px;
+      top: 42px;
+      left: 48px;
+      width: 162px;
+      max-height: 58px;
       height: auto;
       object-fit: contain;
       display: block;
@@ -724,165 +760,205 @@ export function buildMonthlyHighlightsArtworkHtml(
       z-index: 35;
     }
 
-    .sparkle {
+    .masthead {
       position: absolute;
-      user-select: none;
-      pointer-events: none;
-      z-index: 22;
-    }
-
-    /* Large, gently overlapping Polaroid/Magazine photo cutouts */
-    .photo-cutout {
-      position: absolute;
-    }
-
-    .photo-frame {
-      position: relative;
-      width: 100%;
-      height: 100%;
-      background: #FFFFFF;
-      padding: 8px;
-      border-radius: 26px;
-      box-shadow:
-        0 20px 44px rgba(15, 23, 42, 0.15),
-        0 4px 12px rgba(15, 23, 42, 0.08);
-      border: 1px solid rgba(15, 23, 42, 0.06);
-      overflow: hidden;
-    }
-
-    .photo-frame img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      object-position: 50% 24%;
-      border-radius: 19px;
-      display: block;
-    }
-
-    /* Point 2: Large, non-overlapping 2-line floating die-cut display words (Ref 2 style: NO box frame!) */
-    .floating-wordart {
-      position: absolute;
-      z-index: 28;
-      pointer-events: none;
-      filter:
-        drop-shadow(0 6px 14px rgba(15, 23, 42, 0.24))
-        drop-shadow(0 1px 3px rgba(15, 23, 42, 0.16));
-    }
-
-    .wa-layer {
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
-    }
-
-    .wa-stroke-back {
-      position: absolute;
-      inset: 0;
-      z-index: 1;
-      color: #FFFFFF;
-    }
-
-    .wa-stroke-back .wa-line1,
-    .wa-stroke-back .wa-line2 {
-      color: #FFFFFF;
-      paint-order: stroke fill;
-      -webkit-text-stroke: 11px #FFFFFF;
-      stroke-linejoin: round;
-    }
-
-    .wa-fill-front {
-      position: relative;
-      z-index: 2;
-    }
-
-    .wa-line1,
-    .wa-line2 {
-      display: block;
-      font-family: 'LINE Seed Sans TH', sans-serif;
-      font-weight: 800;
-      font-size: 35px;
-      line-height: 1.32;
-      letter-spacing: -0.1px;
-      white-space: nowrap;
-      font-feature-settings: "kern" 1, "mark" 1, "mkmk" 1;
-    }
-
-    .wa-line2 {
-      font-size: 33px;
-    }
-
-    /* Point 3: Soft, Airy, Relaxed Editorial Centerpiece (no rigid bricks, no stretched text, no hard borders) */
-    .center-stage {
-      position: absolute;
-      left: 50%;
-      top: 50.5%;
-      transform: translate(-50%, -50%);
-      z-index: 26;
+      top: 38px;
+      left: 55%;
+      transform: translateX(-50%);
       display: flex;
       flex-direction: column;
       align-items: center;
       text-align: center;
-      padding: 14px 36px;
-      border-radius: 48px;
-      background: radial-gradient(
-        ellipse at center,
-        rgba(255, 255, 255, 0.96) 52%,
-        rgba(255, 255, 255, 0.78) 78%,
-        rgba(255, 255, 255, 0) 100%
-      );
+      z-index: 30;
     }
 
-    .mh-title-monthly {
+    .masthead-title {
       font-family: 'LINE Seed Sans TH', sans-serif;
       font-weight: 800;
-      font-size: 76px;
-      line-height: 0.96;
-      letter-spacing: 1.5px;
-      color: #F5B400;
-      paint-order: stroke fill;
-      -webkit-text-stroke: 8px #FFFFFF;
-      filter: drop-shadow(0 4px 14px rgba(245, 180, 0, 0.16));
+      font-size: 38px;
+      line-height: 1.05;
+      letter-spacing: 3.2px;
+      color: #18181B;
+      white-space: nowrap;
     }
 
-    .mh-title-highlights {
-      margin-top: 2px;
-      font-family: 'LINE Seed Sans TH', sans-serif;
-      font-weight: 800;
-      font-size: 74px;
-      line-height: 0.98;
-      letter-spacing: 0.5px;
-      color: #1E293B;
-      paint-order: stroke fill;
-      -webkit-text-stroke: 8px #FFFFFF;
-    }
-
-    .mh-dot-accent {
+    .masthead-accent-dot {
       color: ${escapeHtml(ciYellow)};
     }
 
-    .mh-soft-month-badge {
-      margin-top: 12px;
+    .masthead-subrow {
+      margin-top: 8px;
       display: inline-flex;
       align-items: center;
       gap: 10px;
-      background: ${escapeHtml(ciYellow)};
-      color: #1E293B;
-      padding: 7px 26px;
-      border-radius: 999px;
-      font-family: 'LINE Seed Sans TH', sans-serif;
-      font-weight: 800;
-      font-size: 22px;
-      letter-spacing: 2.2px;
-      box-shadow: 0 6px 18px rgba(255, 197, 9, 0.30);
     }
 
-    .mh-soft-subtext {
-      margin-top: 9px;
-      font-family: 'LINE Seed Sans TH', sans-serif;
+    .masthead-month-pill {
+      background: ${escapeHtml(ciYellow)};
+      color: #18181B;
+      font-weight: 800;
+      font-size: 16px;
+      letter-spacing: 2.2px;
+      padding: 4px 18px;
+      border-radius: 999px;
+      box-shadow: 0 3px 10px rgba(255, 197, 9, 0.25);
+    }
+
+    .masthead-edition {
+      font-size: 13px;
       font-weight: 700;
-      font-size: 17px;
-      color: #64748B;
+      letter-spacing: 1.4px;
+      color: #57534E;
+      text-transform: uppercase;
+    }
+
+    /* Polaroid Card Unit */
+    .polaroid-unit {
+      position: absolute;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .pushpin-dot {
+      position: absolute;
+      top: -17px;
+      transform: translateX(-50%);
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      z-index: 25;
+      box-shadow:
+        0 4px 8px rgba(28, 25, 23, 0.18),
+        inset 0 2px 4px rgba(255, 255, 255, 0.35);
+    }
+
+    .polaroid-paper {
+      width: 100%;
+      padding: 15px 15px 0 15px;
+      background: linear-gradient(
+        165deg,
+        #FCFBF8 0%,
+        #F3F0E6 65%,
+        #E8E3D5 100%
+      );
+      border: 1px solid rgba(120, 113, 100, 0.32);
+      border-radius: 3px;
+      box-shadow:
+        0 16px 32px rgba(28, 25, 23, 0.13),
+        0 3px 8px rgba(28, 25, 23, 0.07);
+    }
+
+    .polaroid-window {
+      width: 100%;
+      overflow: hidden;
+      background: #E7E5E4;
+      position: relative;
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.10);
+    }
+
+    .polaroid-window img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: 50% 24%;
+      display: block;
+    }
+
+    /* Classic wide Polaroid bottom chin — gives natural resting space for the 1st title line! */
+    .polaroid-chin {
+      width: 100%;
+      height: 66px;
+    }
+
+    /* Caption starts inside the blank Polaroid chin (-48px) so 0% of the photograph is covered! */
+    .polaroid-caption-block {
+      margin-top: -48px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      z-index: 22;
+      width: 112%;
+    }
+
+    .pol-title-wrap {
+      position: relative;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .pol-title-stroke,
+    .pol-title-fill {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1px;
+    }
+
+    .pol-title-stroke {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+    }
+
+    .pol-title-stroke .pol-tline {
+      color: #F6F4EE;
+      paint-order: stroke fill;
+      -webkit-text-stroke: 8px #F6F4EE;
+      stroke-linejoin: round;
+    }
+
+    .pol-title-fill {
+      position: relative;
+      z-index: 2;
+      color: #1258A0;
+    }
+
+    .pol-tline {
+      display: block;
+      font-family: 'LINE Seed Sans TH', sans-serif;
+      font-weight: 900;
+      font-size: 33px;
+      line-height: 1.28;
       letter-spacing: 0.2px;
+      white-space: nowrap;
+      font-feature-settings: "kern" 1, "mark" 1, "mkmk" 1;
+    }
+
+    .pol-meta-line {
+      margin-top: 6px;
+      font-size: 15px;
+      font-weight: 700;
+      color: #1C1917;
+      line-height: 1.3;
+      white-space: nowrap;
+    }
+
+    .pol-meta-underlined {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      text-decoration-thickness: 1.2px;
+    }
+
+    .pol-meta-cat {
+      margin-left: 4px;
+      font-weight: 400;
+      color: #44403C;
+    }
+
+    .pol-sub-desc {
+      margin-top: 2px;
+      font-size: 14.5px;
+      font-weight: 700;
+      color: #292524;
+      line-height: 1.34;
+      max-width: 264px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
     }
   </style>
 </head>
@@ -891,52 +967,35 @@ export function buildMonthlyHighlightsArtworkHtml(
     <!-- Top-Left Official STeP Logo in Solid Black -->
     <img class="brand-logo-black" src="${resolvedLogoUri}" alt="STeP CMU" />
 
-    <!-- Subtle Vector Sparkle Accents -->
-    <svg class="sparkle" style="left: 318px; top: 54px; width: 22px; height: 22px;" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}"><path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2Z"/></svg>
-    <svg class="sparkle" style="right: 332px; top: 48px; width: 18px; height: 18px;" viewBox="0 0 24 24" fill="#3B82F6"><path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2Z"/></svg>
-    <svg class="sparkle" style="left: 196px; top: 446px; width: 20px; height: 20px;" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}"><path d="M12 1.5L15.1 8.2L22.5 9.1L17 14.2L18.5 21.5L12 17.9L5.5 21.5L7 14.2L1.5 9.1L8.9 8.2Z"/></svg>
-    <svg class="sparkle" style="right: 188px; top: 438px; width: 20px; height: 20px;" viewBox="0 0 24 24" fill="#8B5CF6"><path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2Z"/></svg>
-    <svg class="sparkle" style="left: 175px; top: 642px; width: 16px; height: 16px;" viewBox="0 0 24 24" fill="#10B981"><path d="M10 3H14V10H21V14H14V21H10V14H3V10H10Z"/></svg>
-    <svg class="sparkle" style="right: 176px; top: 640px; width: 22px; height: 22px;" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}"><path d="M12 1.5L15.1 8.2L22.5 9.1L17 14.2L18.5 21.5L12 17.9L5.5 21.5L7 14.2L1.5 9.1L8.9 8.2Z"/></svg>
+    <!-- Clean Editorial Magazine Masthead -->
+    <header class="masthead">
+      <div class="masthead-title">MONTHLY HIGHLIGHTS<span class="masthead-accent-dot">.</span></div>
+      <div class="masthead-subrow">
+        <span class="masthead-month-pill">${escapeHtml(params.monthYearEnUpper)}</span>
+        <span class="masthead-edition">CMU STeP • OFFICIAL RECAP</span>
+      </div>
+    </header>
 
-    <!-- 3 to 5 Large, Gently Overlapping Real STeP Organizational Photos -->
-    ${cardsHtml}
-
-    <!-- Airy, Easy-on-the-Eyes Centerpiece Lockup -->
-    <section class="center-stage">
-      <div class="mh-title-monthly">MONTHLY</div>
-      <div class="mh-title-highlights">HIGHLIGHTS<span class="mh-dot-accent">.</span></div>
-      <div class="mh-soft-month-badge">${escapeHtml(params.monthYearEnUpper)}</div>
-      <div class="mh-soft-subtext">ไฮไลต์ภารกิจและความสำเร็จประจำเดือน • CMU STeP</div>
-    </section>
+    <!-- 3 to 5 Vintage Polaroid Cards Pinned to Editorial Board -->
+    ${polaroidsHtml}
   </div>
 
   <script>
-    /**
-     * Keeps every 2-line floating wordart as HUGE as possible (48px / 45px target, ~40% bigger than before!)
-     * while gently clamping only if an unusually long Thai word would exceed its photo card width.
-     */
-    function fitFloatingWordarts() {
-      const blocks = Array.from(document.querySelectorAll('.floating-wordart'));
-      for (const block of blocks) {
-        const maxW = Number(block.getAttribute('data-maxw') || 420);
-        const l1Els = Array.from(block.querySelectorAll('.wa-line1'));
-        const l2Els = Array.from(block.querySelectorAll('.wa-line2'));
-        let sz1 = 35;
-        let sz2 = 33;
-        const apply = () => {
-          l1Els.forEach((el) => (el.style.fontSize = sz1 + 'px'));
-          l2Els.forEach((el) => (el.style.fontSize = sz2 + 'px'));
-        };
-        apply();
-        while (sz1 > 26 && block.getBoundingClientRect().width > maxW) {
-          sz1 -= 1;
-          sz2 = Math.round(sz1 * 0.94);
-          apply();
+    function fitPolaroidTitles() {
+      const units = Array.from(document.querySelectorAll('.polaroid-unit'));
+      for (const u of units) {
+        const maxW = Number(u.getAttribute('data-maxw') || 340);
+        const wrap = u.querySelector('.pol-title-wrap');
+        const lines = Array.from(u.querySelectorAll('.pol-tline'));
+        let sz = 33;
+        lines.forEach((l) => (l.style.fontSize = sz + 'px'));
+        while (sz > 23 && wrap.getBoundingClientRect().width > maxW) {
+          sz -= 1;
+          lines.forEach((l) => (l.style.fontSize = sz + 'px'));
         }
       }
     }
-    document.fonts.ready.then(fitFloatingWordarts);
+    document.fonts.ready.then(fitPolaroidTitles);
   </script>
 </body>
 </html>`;
@@ -956,7 +1015,8 @@ export async function renderMonthlyHighlightsArtworkJpegBuffer(
 
   try {
     const page = await browser.newPage();
-    await page.setViewport({ width: 1080, height: 1080, deviceScaleFactor: 2 });
+    // 4:5 Portrait Magazine Canvas @2x Retina (2160 x 2700 px — optimal for both FB & IG!)
+    await page.setViewport({ width: 1080, height: 1350, deviceScaleFactor: 2 });
     await page.setContent(html, { waitUntil: "load" });
     await page.evaluate(async () => {
       await document.fonts.ready;

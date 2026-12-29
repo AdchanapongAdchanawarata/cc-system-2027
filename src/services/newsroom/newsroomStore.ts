@@ -31,6 +31,7 @@ export type ContentPillarKey =
 export interface MonthlyHighlightStoryItem {
   titleEn: string;
   badgeTagThai: string;
+  subCaptionThai?: string;
   summaryLineThai: string;
   sourceName: string;
   photoCredit: string;

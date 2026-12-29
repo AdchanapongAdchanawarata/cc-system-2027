@@ -633,7 +633,13 @@ export default function AiNewsroomSandboxHub() {
               {renderStatusBadge(selectedPost)}
             </div>
 
-            <div className="aspect-square w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-950 shadow-md">
+            <div
+              className={`${
+                selectedPost.slot === "monthly_highlights"
+                  ? "aspect-[4/5]"
+                  : "aspect-square"
+              } w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-950 shadow-md`}
+            >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={selectedPost.artworkPublicUrl}

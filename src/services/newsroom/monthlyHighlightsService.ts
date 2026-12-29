@@ -45,8 +45,7 @@ interface RawCmuStepOrgPost {
 const OPENROUTER_CLAUDE_MODELS = [
   "anthropic/claude-opus-5.6",
   "anthropic/claude-sonnet-5.6",
-  "anthropic/claude-opus-5.5",
-  "anthropic/claude-sonnet-5.5",
+  "anthropic/claude-haiku-5.5",
 ];
 
 const MANDATORY_MONTHLY_HASHTAGS = [
@@ -355,7 +354,7 @@ async function callClaudeForOrgHighlights(
             body: JSON.stringify({
               model,
               temperature: 0.5,
-              max_tokens: 3800,
+              max_tokens: 1800,
               messages: [
                 { role: "system", content: systemPrompt },
                 { role: "user", content: userPrompt },
@@ -397,7 +396,7 @@ async function callClaudeForOrgHighlights(
   }
 
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${geminiKey}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },

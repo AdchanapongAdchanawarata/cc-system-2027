@@ -588,6 +588,29 @@ function computeViralAndPillarScore(params: {
   return score;
 }
 
+function extractCleanArticleParagraphsFromHtml(html: string, maxCount = 12): string[] {
+  const articleScope =
+    /<article\b[^>]*>([\s\S]*?)<\/article>/i.exec(html)?.[1] ||
+    /<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(html)?.[1] ||
+    html;
+
+  const paragraphs: string[] = [];
+  const pRegex = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
+  let pm: RegExpExecArray | null;
+  while ((pm = pRegex.exec(articleScope)) !== null && paragraphs.length < maxCount) {
+    const txt = stripTags(pm[1]);
+    if (
+      txt.length >= 70 &&
+      !/cookie|subscribe|newsletter|copyright|all rights reserved|sign up for/i.test(
+        txt
+      )
+    ) {
+      paragraphs.push(txt);
+    }
+  }
+  return paragraphs;
+}
+
 export async function fetchArticleFullBodyExcerpt(
   sourceUrl: string,
   fallbackSummary = ""
@@ -603,18 +626,7 @@ export async function fetchArticleFullBodyExcerpt(
     });
     if (!res.ok) return fallbackSummary;
     const html = await res.text();
-    const paragraphs: string[] = [];
-    const pRegex = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
-    let pm: RegExpExecArray | null;
-    while ((pm = pRegex.exec(html)) !== null && paragraphs.length < 12) {
-      const txt = stripTags(pm[1]);
-      if (
-        txt.length >= 70 &&
-        !/cookie|subscribe|newsletter|copyright|all rights reserved/i.test(txt)
-      ) {
-        paragraphs.push(txt);
-      }
-    }
+    const paragraphs = extractCleanArticleParagraphsFromHtml(html, 12);
     return paragraphs.join("\n").slice(0, 3800) || fallbackSummary;
   } catch {
     return fallbackSummary;
@@ -728,6 +740,15 @@ async function enrichArticleAndVerifyPhoto(
       const u = new URL(candidate.link);
       ogImage = `${u.origin}${ogImage}`;
     }
+    // Unwrap pre-cropped RebelMouse/IEEE media-library social banners (&height=600&coordinates=...) to get the full uncropped master photograph!
+    if (ogImage && /media-library\/image\.jpg\?id=\d+/i.test(ogImage)) {
+      try {
+        const imgU = new URL(ogImage);
+        imgU.searchParams.delete("height");
+        imgU.searchParams.delete("coordinates");
+        ogImage = imgU.toString();
+      } catch {}
+    }
 
     if (!ogImage || /logo|default-share|placeholder|avatar|icon/i.test(ogImage)) {
       return null;
@@ -739,18 +760,7 @@ async function enrichArticleAndVerifyPhoto(
     }
 
     const ogDesc = extractMeta("og:description") || candidate.description;
-    const paragraphs: string[] = [];
-    const pRegex = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
-    let pm: RegExpExecArray | null;
-    while ((pm = pRegex.exec(html)) !== null && paragraphs.length < 10) {
-      const txt = stripTags(pm[1]);
-      if (
-        txt.length >= 70 &&
-        !/cookie|subscribe|newsletter|copyright|all rights reserved/i.test(txt)
-      ) {
-        paragraphs.push(txt);
-      }
-    }
+    const paragraphs = extractCleanArticleParagraphsFromHtml(html, 10);
 
     const fullBodyExcerpt = paragraphs.join("\n").slice(0, 3600) || ogDesc;
 
@@ -906,8 +916,9 @@ export async function scoutSpecificStiArticleByUrl(params: {
   url: string;
   slot: NewsroomSlot;
   pillar: ContentPillarKey;
+  existingPosts?: NewsroomPostRecord[];
 }): Promise<ScoutedStiArticle> {
-  const cleanInputUrl = params.url.trim();
+  const cleanInputUrl = params.url.split("?")[0].trim();
   const host = new URL(cleanInputUrl).hostname.replace(/^www\./i, "");
   const matchedFeed = VERIFIED_PRIMARY_FEEDS.find((f) => {
     try {
@@ -927,51 +938,132 @@ export async function scoutSpecificStiArticleByUrl(params: {
     ? "ScienceDaily"
     : matchedFeed?.creditLabel || host;
 
-  const res = await fetch(cleanInputUrl, {
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
-    },
-    signal: AbortSignal.timeout(12000),
-  });
-  if (!res.ok) {
-    throw new Error(`โหลดหน้าเว็บต้นฉบับไม่สำเร็จ (HTTP ${res.status})`);
-  }
-  const html = await res.text();
-  const titleMatch =
-    /<meta[^>]+(?:property|name)=["']og:title["'][^>]+content=["']([^"']+)["']/i.exec(
-      html
-    ) ||
-    /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']og:title["']/i.exec(
-      html
-    ) ||
-    /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-  const extractedTitle = titleMatch?.[1]
-    ? decodeHtmlEntities(stripTags(titleMatch[1]))
-    : cleanInputUrl;
-
-  const enriched = await enrichArticleAndVerifyPhoto(
-    {
-      source: matchedFeed || {
-        name: fallbackName,
-        creditLabel: fallbackName,
-        url: cleanInputUrl,
-        priorityBoost: 25,
-        pillars: [params.pillar],
+  // 1. Try direct HTML fetch first
+  try {
+    const res = await fetch(cleanInputUrl, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
       },
-      title: extractedTitle,
-      link: cleanInputUrl,
-      description: "",
-      pubDate: new Date().toISOString(),
-      enclosureImg: "",
-      buzzScore: 95,
-    },
-    params.slot,
-    params.pillar
-  );
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) {
+      const html = await res.text();
+      const titleMatch =
+        /<meta[^>]+(?:property|name)=["']og:title["'][^>]+content=["']([^"']+)["']/i.exec(
+          html
+        ) ||
+        /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']og:title["']/i.exec(
+          html
+        ) ||
+        /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+      const extractedTitle = titleMatch?.[1]
+        ? decodeHtmlEntities(stripTags(titleMatch[1]))
+        : cleanInputUrl;
 
-  if (!enriched) {
-    throw new Error(`ไม่สามารถดึงภาพถ่ายจริงความละเอียดสูงจาก ${cleanInputUrl} ได้`);
+      const enriched = await enrichArticleAndVerifyPhoto(
+        {
+          source: matchedFeed || {
+            name: fallbackName,
+            creditLabel: fallbackName,
+            url: cleanInputUrl,
+            priorityBoost: 25,
+            pillars: [params.pillar],
+          },
+          title: extractedTitle,
+          link: cleanInputUrl,
+          description: "",
+          pubDate: new Date().toISOString(),
+          enclosureImg: "",
+          buzzScore: 95,
+        },
+        params.slot,
+        params.pillar
+      );
+      if (enriched) return enriched;
+    }
+  } catch {}
+
+  // 2. Fallback for publishers that block direct HTML scrape (e.g. Fast Company 403):
+  //    Match against the publisher's RSS XML feed OR previously cached NewsroomPostRecord!
+  const matchingFeeds = VERIFIED_PRIMARY_FEEDS.filter((f) => {
+    try {
+      return new URL(f.url).hostname.replace(/^www\./i, "").includes(host);
+    } catch {
+      return false;
+    }
+  });
+
+  for (const feed of matchingFeeds) {
+    try {
+      const rssRes = await fetch(feed.url, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0",
+        },
+        signal: AbortSignal.timeout(9000),
+      });
+      if (!rssRes.ok) continue;
+      const xml = await rssRes.text();
+      const items = parseFeedItems(xml);
+      const hit = items.find((it) =>
+        it.link.split("?")[0].toLowerCase().includes(cleanInputUrl.toLowerCase())
+      );
+      if (hit && hit.enclosureImg) {
+        const photoCheck = await fetchAndVerifyRealPressPhoto(hit.enclosureImg);
+        if (photoCheck.ok && photoCheck.buffer && photoCheck.mimeType) {
+          return {
+            sourceName: feed.name,
+            sourceUrl: cleanInputUrl,
+            title: hit.title,
+            summary: hit.description,
+            fullBodyExcerpt: hit.description,
+            imageUrl: hit.enclosureImg,
+            imageBuffer: photoCheck.buffer,
+            imageMimeType: photoCheck.mimeType,
+            photoCredit: feed.creditLabel,
+            publishedAt: hit.pubDate,
+            buzzScore: 95,
+            slot: params.slot,
+            pillar: params.pillar,
+          };
+        }
+      }
+    } catch {}
   }
-  return enriched;
+
+  // 3. Fallback to cached record in existingPosts if previously scouted
+  const cached = (params.existingPosts || []).find((p) =>
+    p.sourceUrl.split("?")[0].toLowerCase().includes(cleanInputUrl.toLowerCase())
+  );
+  if (cached && cached.sourceImageUrl) {
+    let imgUrl = cached.sourceImageUrl;
+    if (/media-library\/image\.jpg\?id=\d+/i.test(imgUrl)) {
+      try {
+        const u = new URL(imgUrl);
+        u.searchParams.delete("height");
+        u.searchParams.delete("coordinates");
+        imgUrl = u.toString();
+      } catch {}
+    }
+    const photoCheck = await fetchAndVerifyRealPressPhoto(imgUrl);
+    if (photoCheck.ok && photoCheck.buffer && photoCheck.mimeType) {
+      return {
+        sourceName: cached.sourceName,
+        sourceUrl: cleanInputUrl,
+        title: cached.sourceTitle,
+        summary: cached.sourceSummary,
+        fullBodyExcerpt: cached.sourceSummary,
+        imageUrl: imgUrl,
+        imageBuffer: photoCheck.buffer,
+        imageMimeType: photoCheck.mimeType,
+        photoCredit: cached.photoCredit || fallbackName,
+        buzzScore: 95,
+        slot: params.slot,
+        pillar: params.pillar,
+      };
+    }
+  }
+
+  throw new Error(`ไม่สามารถดึงข้อมูลและภาพถ่ายจริงความละเอียดสูงจาก ${cleanInputUrl} ได้`);
 }

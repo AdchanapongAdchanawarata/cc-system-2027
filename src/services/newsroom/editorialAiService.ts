@@ -32,23 +32,19 @@ export interface OpenRouterBudgetStatus {
   error?: string;
 }
 
-// Flagship Claude Opus 5.6 first (fully within $10/month budget at ~$0.03/post) for maximum human Thai naturalness!
+// Flagship Claude Opus 5.6 -> Sonnet 5.6 -> Haiku 5.5 (100% real Anthropic Claude 5.x on AWS even when prepaid wallet is low!)
 const OPENROUTER_CLAUDE_FLAGSHIP_MODELS = [
   "anthropic/claude-opus-5.6",
   "anthropic/claude-sonnet-5.6",
-  "anthropic/claude-opus-5.5",
-  "anthropic/claude-sonnet-5.5",
+  "anthropic/claude-haiku-5.5",
 ];
 
 const OPENROUTER_CLAUDE_DIGEST_MODELS = [
   "anthropic/claude-sonnet-5.6",
-  "anthropic/claude-opus-5.6",
-  "anthropic/claude-sonnet-5.5",
   "anthropic/claude-haiku-5.5",
 ];
 
 const GEMINI_FALLBACK_MODELS = [
-  "gemini-2.5-flash",
   "gemini-3-flash-preview",
   "gemini-flash-lite-latest",
 ];
@@ -408,11 +404,14 @@ function parseTaggedEditorialOutput(raw: string): {
 
   const subheadline = cleanSingleGraphicLine(extractTag("SUBHEADLINE"), true);
 
-  // Preserve Claude's natural human paragraph breaks (\n\n), strip bullet markers & strip ANY raw URLs
+  // Preserve Claude's natural human paragraph breaks (\n\n), strip bullet markers, fix stray English connector glitches & strip ANY raw URLs
   let captionBodyFormatted = extractTag("CAPTION")
     .replace(/\r\n/g, "\n")
     .replace(/\u2028|\u2029/g, "\n")
     .replace(/https?:\/\/\S+/gi, "")
+    .replace(/([\u0E00-\u0E7F])\s+and\s+([\u0E00-\u0E7F])/gi, "$1 และ $2")
+    .replace(/([\u0E00-\u0E7F])\s+or\s+([\u0E00-\u0E7F])/gi, "$1 หรือ $2")
+    .replace(/([\u0E00-\u0E7F])\s+with\s+([\u0E00-\u0E7F])/gi, "$1 กับ $2")
     .split("\n")
     .map((line) => line.replace(/^\s*(?:[•▪▸\-*]|(?:\d+[.)]))\s+/, "").trimEnd())
     .join("\n")
@@ -722,16 +721,45 @@ ${params.headlineLines.join(" / ")} (รอง: ${params.subheadline})
  * right in the center of the clear visual window instead of clipping it into a corner!
  * Returns format `"focal:CX,CY,SPAN"` (e.g. `"focal:24,20,25"`).
  */
+function detectActualImageMime(buf: Buffer, fallbackMime?: string): string {
+  if (buf.length >= 12) {
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+      return "image/jpeg";
+    }
+    if (
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47
+    ) {
+      return "image/png";
+    }
+    if (
+      buf.slice(0, 4).toString("ascii") === "RIFF" &&
+      buf.slice(8, 12).toString("ascii") === "WEBP"
+    ) {
+      return "image/webp";
+    }
+  }
+  return fallbackMime && fallbackMime.startsWith("image/")
+    ? fallbackMime
+    : "image/jpeg";
+}
+
 export async function detectPhotoSubjectFocalSpec(params: {
   imageBuffer: Buffer;
   imageMimeType: string;
   articleTitle: string;
   settings: NewsroomSettings;
 }): Promise<string> {
+  const trueMime = detectActualImageMime(
+    params.imageBuffer,
+    params.imageMimeType
+  );
   const b64 = params.imageBuffer.toString("base64");
-  const dataUri = `data:${params.imageMimeType || "image/jpeg"};base64,${b64}`;
+  const dataUri = `data:${trueMime};base64,${b64}`;
   const visionPrompt = `Analyze this news photograph for the article "${params.articleTitle}".
-Find the SINGLE most important visual subject (e.g., a microchip on a finger, a solar eclipse sun, a prototype gadget, a key person's face/upper body, or central object).
+Find the SINGLE most important visual subject (for example: a microchip on a finger, a solar eclipse sun, a prototype gadget, a key person's face, or primary object).
 Return ONLY valid JSON with integers 0-100:
 {"cx": <horizontal center 0=left..100=right>, "cy": <vertical center 0=top..100=bottom>, "span": <approximate subject size 10..90 as % of image>}
 No markdown, no explanation.`;
@@ -743,7 +771,10 @@ No markdown, no explanation.`;
       const obj = JSON.parse(m[0]);
       const cx = Math.min(92, Math.max(8, Math.round(Number(obj.cx))));
       const cy = Math.min(90, Math.max(8, Math.round(Number(obj.cy))));
-      const span = Math.min(90, Math.max(12, Math.round(Number(obj.span || 35))));
+      const span = Math.min(
+        90,
+        Math.max(12, Math.round(Number(obj.span || 35)))
+      );
       if (!Number.isNaN(cx) && !Number.isNaN(cy)) {
         return `focal:${cx},${cy},${span}`;
       }
@@ -751,7 +782,51 @@ No markdown, no explanation.`;
     return null;
   };
 
-  // 1. Fast Gemini 2.5 Flash Vision check first ($0 free tier, ~1.5s latency!)
+  // 1. Primary: Claude Vision on OpenRouter (Sonnet 5.6 -> Haiku 5.5, ~$0.00003/image, ultra-accurate spatial grounding!)
+  const orKey = (params.settings.openRouterApiKey || "").trim();
+  if (orKey) {
+    for (const vModel of [
+      "anthropic/claude-sonnet-5.6",
+      "anthropic/claude-haiku-5.5",
+    ]) {
+      try {
+        const res = await fetch(
+          "https://openrouter.ai/api/v1/chat/completions",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${orKey}`,
+              "HTTP-Referer": "https://ccteam.vercel.app",
+              "X-Title": "CMU STeP AI Vision Focal Framing",
+            },
+            body: JSON.stringify({
+              model: vModel,
+              temperature: 0.1,
+              max_tokens: 90,
+              messages: [
+                {
+                  role: "user",
+                  content: [
+                    { type: "text", text: visionPrompt },
+                    { type: "image_url", image_url: { url: dataUri } },
+                  ],
+                },
+              ],
+            }),
+            signal: AbortSignal.timeout(10000),
+          }
+        );
+        if (!res.ok) continue;
+        const data = await res.json();
+        const txt = data?.choices?.[0]?.message?.content || "";
+        const parsed = parseFocalJson(txt);
+        if (parsed) return parsed;
+      } catch {}
+    }
+  }
+
+  // 2. Secondary: Gemini 3 Flash Vision
   const geminiKey =
     process.env.GEMINI_API_KEY ||
     process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
@@ -759,7 +834,7 @@ No markdown, no explanation.`;
   if (geminiKey) {
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${geminiKey}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -771,16 +846,16 @@ No markdown, no explanation.`;
                   { text: visionPrompt },
                   {
                     inlineData: {
-                      mimeType: params.imageMimeType || "image/jpeg",
+                      mimeType: trueMime,
                       data: b64,
                     },
                   },
                 ],
               },
             ],
-            generationConfig: { temperature: 0.1, maxOutputTokens: 120 },
+            generationConfig: { temperature: 0.1 },
           }),
-          signal: AbortSignal.timeout(9000),
+          signal: AbortSignal.timeout(10000),
         }
       );
       if (res.ok) {
@@ -789,43 +864,6 @@ No markdown, no explanation.`;
           data?.candidates?.[0]?.content?.parts
             ?.map((p: any) => p.text || "")
             .join("") || "";
-        const parsed = parseFocalJson(txt);
-        if (parsed) return parsed;
-      }
-    } catch {}
-  }
-
-  // 2. Fallback to Claude Sonnet 5.6 Vision on OpenRouter
-  const orKey = (params.settings.openRouterApiKey || "").trim();
-  if (orKey) {
-    try {
-      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${orKey}`,
-          "HTTP-Referer": "https://ccteam.vercel.app",
-          "X-Title": "CMU STeP AI Vision Focal Framing",
-        },
-        body: JSON.stringify({
-          model: "anthropic/claude-sonnet-5.6",
-          temperature: 0.1,
-          max_tokens: 100,
-          messages: [
-            {
-              role: "user",
-              content: [
-                { type: "text", text: visionPrompt },
-                { type: "image_url", image_url: { url: dataUri } },
-              ],
-            },
-          ],
-        }),
-        signal: AbortSignal.timeout(10000),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const txt = data?.choices?.[0]?.message?.content || "";
         const parsed = parseFocalJson(txt);
         if (parsed) return parsed;
       }
@@ -946,7 +984,7 @@ ${article.fullBodyExcerpt}
     NATIVE_THAI_DIGEST_SYSTEM_PROMPT,
     digestPrompt,
     settings,
-    { preferFlagshipOpus: false, maxTokens: 1400, temperature: 0.4 }
+    { preferFlagshipOpus: false, maxTokens: 900, temperature: 0.4 }
   );
 
   // Pass 2 (Flagship Claude Opus 5.6): Craft crisp cover graphic headline + warm, natural Thai social storytelling
@@ -968,7 +1006,7 @@ ${pass1.text}
 
   const pass2 = await callClaudeOrFallback(sysPrompt, pass2Prompt, settings, {
     preferFlagshipOpus: true,
-    maxTokens: 2400,
+    maxTokens: 1450,
     temperature: 0.55,
   });
   const parsed = parseTaggedEditorialOutput(pass2.text);
@@ -1063,7 +1101,7 @@ export async function reviseEditorialWithFeedback(params: {
     NATIVE_THAI_DIGEST_SYSTEM_PROMPT,
     digestPrompt,
     params.settings,
-    { preferFlagshipOpus: false, maxTokens: 1400, temperature: 0.4 }
+    { preferFlagshipOpus: false, maxTokens: 900, temperature: 0.4 }
   );
 
   const pass2Prompt = `ผู้ตรวจอนุมัติสั่งปรับแก้โพสต์ดังนี้:
@@ -1081,7 +1119,7 @@ ${pass1.text}
     sysPrompt,
     pass2Prompt,
     params.settings,
-    { preferFlagshipOpus: true, maxTokens: 2400, temperature: 0.55 }
+    { preferFlagshipOpus: true, maxTokens: 1450, temperature: 0.55 }
   );
   const parsed = parseTaggedEditorialOutput(pass2.text);
 

@@ -6,6 +6,7 @@ import {
   loadEngagementWeights,
   loadNewsroomPosts,
   loadNewsroomSettings,
+  loadRenderedArtworkBuffer,
   saveMasterStepLogoDataUri,
   saveNewsroomSettings,
   upsertNewsroomPost,
@@ -13,6 +14,7 @@ import {
 import { fetchOpenRouterBudgetStatus } from "@/services/newsroom/editorialAiService";
 import {
   registerTelegramWebhook,
+  sendTelegramApprovalCard,
   sendTelegramTextMessage,
   verifyTelegramBot,
 } from "@/services/newsroom/telegramApprovalService";
@@ -321,6 +323,53 @@ export async function POST(request: Request) {
         post: res.post,
         telegramSent: res.telegramSent,
         message: "อัปเดตเนื้อหาและเรนเดอร์ Artwork @2x ใหม่สำเร็จแล้ว",
+      });
+    }
+
+    if (action === "send_existing_to_telegram") {
+      const postId = String(body.postId || "");
+      const post = await getNewsroomPostById(postId);
+      if (!post) {
+        return NextResponse.json(
+          { success: false, error: "ไม่พบรายการข่าว" },
+          { status: 404 }
+        );
+      }
+      const settings = await loadNewsroomSettings();
+      const jpegBuffer = await loadRenderedArtworkBuffer(post.id);
+      if (!jpegBuffer || !settings.telegramBotToken || !settings.telegramChatId) {
+        return NextResponse.json(
+          { success: false, error: "ไม่พบไฟล์ภาพหรือการตั้งค่า Telegram" },
+          { status: 400 }
+        );
+      }
+      const slot = post.slot || "morning";
+      const slotTimeBkk =
+        slot === "monthly_highlights"
+          ? settings.monthlyHighlightsPublishTimeBkk || "12:00"
+          : slot === "evening"
+          ? settings.eveningPublishTimeBkk || "20:30"
+          : settings.publishTimeBkk || "08:30";
+      const budgetStatus = await fetchOpenRouterBudgetStatus(settings).catch(
+        () => undefined
+      );
+      const tgRes = await sendTelegramApprovalCard({
+        botToken: settings.telegramBotToken,
+        chatId: settings.telegramChatId,
+        post,
+        jpegBuffer,
+        publishTimeBkk: slotTimeBkk,
+        budgetStatus,
+      });
+      if (tgRes.ok) {
+        post.telegramMessageId = tgRes.messageId;
+        post.telegramChatId = settings.telegramChatId;
+        await upsertNewsroomPost(post);
+      }
+      return NextResponse.json({
+        success: tgRes.ok,
+        telegramMessageId: tgRes.messageId,
+        error: tgRes.error,
       });
     }
 

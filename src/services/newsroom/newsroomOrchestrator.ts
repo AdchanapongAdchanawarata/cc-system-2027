@@ -89,6 +89,7 @@ export async function generateDraftAndDispatchTelegram(options: {
         url: options.specificArticleUrl.trim(),
         slot,
         pillar,
+        existingPosts,
       })
     : await scoutTopGlobalStiStory({
         existingPosts,

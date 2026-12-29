@@ -86,40 +86,22 @@ export async function registerTelegramWebhook(params: {
 
 function formatCaptionHtmlForTelegramPreview(
   rawCaption: string,
-  sourceUrl: string
+  _sourceUrl: string
 ): string {
   const lines = String(rawCaption || "").split(/\r?\n/);
   return lines
     .map((line) => {
       const trimmed = line.trim();
-      // 1. Make "ที่มา: ..." or "ภาพและข้อมูลต้นฉบับ: ..." line clickable in Telegram preview ONLY (while FB/IG caption stays 100% URL-free!)
-      if (/^(?:ที่มา|ภาพและข้อมูลต้นฉบับ|ภาพและข้อมูล)\s*:/i.test(trimmed) && sourceUrl) {
-        const prefixMatch = /^((?:ที่มา|ภาพและข้อมูลต้นฉบับ|ภาพและข้อมูล)\s*:)\s*(.*)$/i.exec(
-          trimmed
-        );
-        const prefix = prefixMatch ? prefixMatch[1] : "ที่มา:";
-        const labelPart = (prefixMatch ? prefixMatch[2] : trimmed)
+      // Keep "ที่มา: <WebsiteName>" as 100% plain non-clickable text (zero embedded link anywhere!)
+      if (/^(?:ที่มา|ภาพและข้อมูลต้นฉบับ|ภาพและข้อมูล)\s*:/i.test(trimmed)) {
+        const cleanPlain = trimmed
           .replace(/\s*\(https?:\/\/[^)]+\)\s*$/, "")
+          .replace(/https?:\/\/\S+/gi, "")
           .trim();
-        return `${escapeTelegramHtml(prefix)} <a href="${escapeTelegramHtml(
-          sourceUrl
-        )}">${escapeTelegramHtml(labelPart || "เปิดอ่านต้นฉบับ")}</a>`;
+        return escapeTelegramHtml(cleanPlain);
       }
 
-      // 1B. Make per-item "👉 อ่านข่าวเต็ม: https://..." lines clickable links in Telegram preview!
-      const readMoreMatch = /^(👉\s*อ่านข่าวเต็ม\s*:\s*)(https?:\/\/\S+)\s*$/i.exec(
-        trimmed
-      );
-      if (readMoreMatch) {
-        return `${escapeTelegramHtml(
-          readMoreMatch[1]
-        )}<a href="${escapeTelegramHtml(
-          readMoreMatch[2]
-        )}">${escapeTelegramHtml(readMoreMatch[2])}</a>`;
-      }
-
-      // 2. Fix Telegram's Thai vowel hashtag highlighting bug (e.g. สระอู / ไม้หันอากาศ breaking purple highlight mid-word)
-      // so every Thai & English hashtag renders 100% full clickable link from start to finish!
+      // Fix Telegram's Thai vowel hashtag highlighting bug so every Thai & English hashtag renders cleanly
       if (trimmed.includes("#")) {
         return escapeTelegramHtml(line).replace(
           /#([\p{L}\p{M}\p{N}_]+)/gu,

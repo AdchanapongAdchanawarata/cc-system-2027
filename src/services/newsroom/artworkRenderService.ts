@@ -322,7 +322,7 @@ export function buildStepArtworkHtml(
       const targetY = 390; // Sweet-spot center of upper hero window (36.1%)
       const baseScale = Math.max(1080 / natW, 1080 / natH);
 
-      const maxZoom = span <= 0.36 ? 1.44 : span <= 0.55 ? 1.24 : 1.08;
+      const maxZoom = span <= 0.36 ? 1.62 : span <= 0.55 ? 1.28 : 1.10;
       const reqW = Math.max(targetX / Math.max(0.08, fx), (1080 - targetX) / Math.max(0.08, 1 - fx));
       const reqH = Math.max(targetY / Math.max(0.08, fy), (1080 - targetY) / Math.max(0.08, 1 - fy));
       const reqZoom = Math.max(1.0, reqW / (natW * baseScale), reqH / (natH * baseScale));

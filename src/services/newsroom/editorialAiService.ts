@@ -842,9 +842,9 @@ export async function detectPhotoSubjectFocalSpec(params: {
   const b64 = params.imageBuffer.toString("base64");
   const dataUri = `data:${trueMime};base64,${b64}`;
   const visionPrompt = `Analyze this news photograph for the article "${params.articleTitle}".
-Find the SINGLE most important visual subject (for example: a microchip on a finger, a solar eclipse sun, a prototype gadget, a key person's face, or primary object).
+Find the SINGLE most important focal hero object itself (for example: lock tightly onto the microchip itself rather than the whole finger/hand; lock onto the glowing solar eclipse sun itself; lock onto the product/device or primary face).
 Return ONLY valid JSON with integers 0-100:
-{"cx": <horizontal center 0=left..100=right>, "cy": <vertical center 0=top..100=bottom>, "span": <approximate subject size 10..90 as % of image>}
+{"cx": <exact horizontal center of that focal object 0=left..100=right>, "cy": <exact vertical center of that focal object 0=top..100=bottom>, "span": <tight width/height % of just that focal object 10..90>}
 No markdown, no explanation.`;
 
   const parseFocalJson = (raw: string): string | null => {

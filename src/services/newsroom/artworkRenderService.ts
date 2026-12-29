@@ -49,6 +49,36 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
+function parsePhotoFocalSpec(rawSpec?: string): {
+  fx: number;
+  fy: number;
+  span: number;
+} {
+  const spec = String(rawSpec || "").trim();
+  const focalMatch =
+    /^focal:(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)(?:,(\d+(?:\.\d+)?))?$/i.exec(spec);
+  if (focalMatch) {
+    return {
+      fx: Math.min(0.92, Math.max(0.08, Number(focalMatch[1]) / 100)),
+      fy: Math.min(0.9, Math.max(0.08, Number(focalMatch[2]) / 100)),
+      span: focalMatch[3]
+        ? Math.min(0.9, Math.max(0.12, Number(focalMatch[3]) / 100))
+        : 0.4,
+    };
+  }
+  const pctMatch = /(\d+(?:\.\d+)?)%\s+(\d+(?:\.\d+)?)%/.exec(spec);
+  if (pctMatch) {
+    const px = Number(pctMatch[1]) / 100;
+    const py = Number(pctMatch[2]) / 100;
+    return {
+      fx: Math.min(0.9, Math.max(0.1, px)),
+      fy: Math.min(0.88, Math.max(0.12, py)),
+      span: Math.abs(px - 0.5) > 0.15 || py < 0.18 ? 0.35 : 0.5,
+    };
+  }
+  return { fx: 0.5, fy: 0.35, span: 0.5 };
+}
+
 export function buildStepArtworkHtml(
   params: RenderStepArtworkParams,
   resolvedLogoUri: string
@@ -67,7 +97,7 @@ export function buildStepArtworkHtml(
   );
 
   const accentColor = params.accentColor || "#FFC509";
-  const photoPosition = params.photoPosition || "focal:50,35,50";
+  const parsedFocal = parsePhotoFocalSpec(params.photoPosition);
   const safeLines = (params.headlineLines || [])
     .map((l) => cleanSingleGraphicLine(l, false))
     .filter(Boolean)
@@ -283,7 +313,7 @@ export function buildStepArtworkHtml(
   </div>
 
   <script>
-    const RAW_PHOTO_SPEC = ${JSON.stringify(photoPosition)};
+    const FOCAL_SPEC = ${JSON.stringify(parsedFocal)};
 
     /**
      * Smart Focal Hero Framing:
@@ -297,26 +327,9 @@ export function buildStepArtworkHtml(
 
       const natW = img.naturalWidth;
       const natH = img.naturalHeight;
-      let fx = 0.50;
-      let fy = 0.35;
-      let span = 0.50;
-
-      const spec = String(RAW_PHOTO_SPEC || '').trim();
-      const focalMatch = /^focal:(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)(?:,(\d+(?:\.\d+)?))?$/i.exec(spec);
-      if (focalMatch) {
-        fx = Math.min(0.92, Math.max(0.08, Number(focalMatch[1]) / 100));
-        fy = Math.min(0.90, Math.max(0.08, Number(focalMatch[2]) / 100));
-        span = focalMatch[3] ? Math.min(0.90, Math.max(0.12, Number(focalMatch[3]) / 100)) : 0.40;
-      } else {
-        const pctMatch = /(\d+(?:\.\d+)?)%\s+(\d+(?:\.\d+)?)%/.exec(spec);
-        if (pctMatch) {
-          const px = Number(pctMatch[1]) / 100;
-          const py = Number(pctMatch[2]) / 100;
-          fx = Math.min(0.90, Math.max(0.10, px));
-          fy = Math.min(0.88, Math.max(0.12, py));
-          span = (Math.abs(px - 0.5) > 0.15 || py < 0.18) ? 0.35 : 0.50;
-        }
-      }
+      const fx = FOCAL_SPEC.fx;
+      const fy = FOCAL_SPEC.fy;
+      const span = FOCAL_SPEC.span;
 
       const targetX = 540; // Dead-center horizontally (50%)
       const targetY = 390; // Sweet-spot center of upper hero window (36.1%)

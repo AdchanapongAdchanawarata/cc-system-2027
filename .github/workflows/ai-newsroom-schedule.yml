@@ -2,39 +2,57 @@ name: CMU STeP AI STI Newsroom 24/7 Cloud Schedule
 
 on:
   schedule:
-    # 08:30 น. + Watchdog 08:48 น. เวลาไทย: โพสต์ข่าวรอบเช้าที่อนุมัติแล้วลงเพจ cmustep & IG @cmustep คู่กัน 100%
-    - cron: '30 1 * * *'
-    - cron: '48 1 * * *'
-    # 10:00 น. เวลาไทย (03:00 UTC) จันทร์–ศุกร์: ส่งตรวจข่าวแบบ B (จ.-พฤ. ส่งแพ็กคู่พรุ่งนี้ • ศุกร์ ส่งรวบยอดเสาร์-อาทิตย์-จันทร์ + ข่าวเด่นสิ้นเดือน)
-    - cron: '0 3 * * 1-5'
-    # 12:00 น. + Watchdog 12:18 น. เวลาไทย ช่วงปลายเดือน (28-31): โพสต์ MONTHLY HIGHLIGHTS ลงเพจ cmustep & IG @cmustep คู่กัน
-    - cron: '0 5 28-31 * *'
-    - cron: '18 5 28-31 * *'
-    # 17:00 น. เวลาไทย (10:00 UTC) จันทร์–ศุกร์: แจ้งเตือนกันลืมใน Telegram หากยังมีข่าวรอกด OK
-    - cron: '0 10 * * 1-5'
-    # 20:30 น. + Watchdog 20:48 น. เวลาไทย ทุกวัน: โพสต์ข่าวรอบค่ำลงเพจ cmustep & IG @cmustep คู่กัน 100%
-    - cron: '30 13 * * *'
-    - cron: '48 13 * * *'
-    # วันอาทิตย์ 10:00 น.: ซิงค์ยอด Like/Comment/Share จริงจากเพจ cmustep & IG เพื่อให้ AI เรียนรู้ความชอบลูกเพจ
-    - cron: '5 3 * * 0'
+    # ใช้เทคนิค Off-Peak Pre-Warm (ตั้งก่อนชั่วโมง/ครึ่งชั่วโมง 4 นาที เพื่อหลบคิวติดขัดระดับโลกของ GitHub Actions นาทีที่ :00 และ :30)
+    # แล้วรอจนถึงวินาทีตรงเวลาเป๊ะใน Runner ก่อนยิง API เพื่อให้ส่งตรงเวลา 08:30 / 10:00 / 12:00 / 20:30 น. ทุกวัน!
+
+    # 1) รอบเช้า 08:30 น. เวลาไทย (เริ่มเตรียม Runner 08:26 น. + Watchdog สำรอง 08:42 น.)
+    - cron: '26 1 * * *'
+    - cron: '42 1 * * *'
+    # 2) รอบส่งตรวจข่าวล่วงหน้า 10:00 น. จันทร์–ศุกร์ (เริ่มเตรียม Runner 09:56 น. + สำรอง 10:12 น.)
+    - cron: '56 2 * * 1-5'
+    - cron: '12 3 * * 1-5'
+    # 3) รอบเที่ยงวันสิ้นเดือน 12:00 น. MONTHLY Highlights (เริ่มเตรียม Runner 11:56 น. + สำรอง 12:14 น.)
+    - cron: '56 4 28-31 * *'
+    - cron: '14 5 28-31 * *'
+    # 4) รอบเตือนกันลืม 17:00 น. จันทร์–ศุกร์ (เริ่มเตรียม Runner 16:56 น.)
+    - cron: '56 9 * * 1-5'
+    # 5) รอบค่ำ 20:30 น. ทุกวัน (เริ่มเตรียม Runner 20:26 น. + Watchdog สำรอง 20:42 น.)
+    - cron: '26 13 * * *'
+    - cron: '42 13 * * *'
+    # 6) วันอาทิตย์ 10:00 น.: ซิงค์ยอด Like/Comment/Share จริงจากเพจ cmustep & IG
+    - cron: '4 3 * * 0'
   workflow_dispatch:
 
 jobs:
   trigger-cloud-newsroom:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger CC System Cloud Newsroom Cycle (Multi-Batch Safe)
+      - name: Precision Bangkok Clock Alignment & Multi-Batch Cloud Newsroom Trigger
         env:
           APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL || 'https://ccteam.vercel.app' }}
+          TZ: Asia/Bangkok
         run: |
+          # If woken up 1-4 minutes early by our off-peak pre-warm cron (:26 or :56),
+          # sleep precisely until the :30 or :00 target boundary so execution hits right on time!
+          MIN=$(date +%M)
+          SEC=$(date +%S)
+          if [ "$MIN" -ge 55 ]; then
+            WAIT=$(( (60 - 10#$MIN) * 60 - 10#$SEC + 2 ))
+            echo "Pre-warmed at $(date '+%H:%M:%S') BKK -> aligning ${WAIT}s to exact :00..."
+            sleep "$WAIT"
+          elif [ "$MIN" -ge 25 ] && [ "$MIN" -lt 30 ]; then
+            WAIT=$(( (30 - 10#$MIN) * 60 - 10#$SEC + 2 ))
+            echo "Pre-warmed at $(date '+%H:%M:%S') BKK -> aligning ${WAIT}s to exact :30..."
+            sleep "$WAIT"
+          fi
+
           # Loop up to 3 sequential calls (each call generates at most 2 @2x Retina drafts within 60s)
-          # so Friday's 6-post Weekend Batch completes 100% reliably without serverless timeout!
           for pass in 1 2 3; do
-            echo "=== Cloud Newsroom Pass $pass ==="
+            echo "=== Cloud Newsroom Pass $pass at $(date '+%Y-%m-%d %H:%M:%S') BKK ==="
             RESP=$(curl -sS --max-time 65 "${APP_URL%/}/api/newsroom/cron" || true)
             echo "$RESP"
             if ! echo "$RESP" | grep -q "drafted_"; then
               break
             fi
-            sleep 8
+            sleep 6
           done

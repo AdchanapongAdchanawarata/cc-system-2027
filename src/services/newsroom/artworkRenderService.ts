@@ -504,30 +504,30 @@ export function buildMonthlyHighlightsArtworkHtml(
 
   const fiveSlots: PolaroidSlot[] = [
     {
-      // Top-Left Polaroid
-      posCss: "left: 150px; top: 184px;",
-      cardWidth: 364,
-      photoHeight: 282,
-      tiltDeg: 3.6,
+      // Top-Left Polaroid (shifted down cleanly to give hero logo lockup full commanding stage)
+      posCss: "left: 146px; top: 294px;",
+      cardWidth: 356,
+      photoHeight: 266,
+      tiltDeg: 3.5,
       zIndex: 12,
       pinColor: "#E0312D",
       pinLeftPct: 52,
     },
     {
       // Top-Right Polaroid (overlaps #1's right edge organically)
-      posCss: "left: 514px; top: 218px;",
-      cardWidth: 372,
-      photoHeight: 286,
-      tiltDeg: -4.8,
+      posCss: "left: 512px; top: 324px;",
+      cardWidth: 362,
+      photoHeight: 270,
+      tiltDeg: -4.6,
       zIndex: 14,
       pinColor: ciYellow,
       pinLeftPct: 45,
     },
     {
       // Bottom-Left Polaroid
-      posCss: "left: 50px; top: 718px;",
-      cardWidth: 326,
-      photoHeight: 252,
+      posCss: "left: 48px; top: 794px;",
+      cardWidth: 322,
+      photoHeight: 240,
       tiltDeg: -3.2,
       zIndex: 13,
       pinColor: ciYellow,
@@ -535,20 +535,20 @@ export function buildMonthlyHighlightsArtworkHtml(
     },
     {
       // Bottom-Center Polaroid (stepped slightly lower & overlapping #3 and #5)
-      posCss: "left: 376px; top: 794px;",
-      cardWidth: 328,
-      photoHeight: 254,
-      tiltDeg: 3.8,
+      posCss: "left: 377px; top: 858px;",
+      cardWidth: 326,
+      photoHeight: 242,
+      tiltDeg: 3.6,
       zIndex: 16,
       pinColor: "#1E96E0",
       pinLeftPct: 52,
     },
     {
       // Bottom-Right Polaroid
-      posCss: "right: 48px; top: 704px;",
-      cardWidth: 326,
-      photoHeight: 252,
-      tiltDeg: -5.2,
+      posCss: "right: 46px; top: 782px;",
+      cardWidth: 322,
+      photoHeight: 240,
+      tiltDeg: -5.0,
       zIndex: 14,
       pinColor: "#E0312D",
       pinLeftPct: 48,
@@ -557,36 +557,36 @@ export function buildMonthlyHighlightsArtworkHtml(
 
   const fourSlots: PolaroidSlot[] = [
     {
-      posCss: "left: 118px; top: 192px;",
-      cardWidth: 392,
-      photoHeight: 296,
+      posCss: "left: 118px; top: 300px;",
+      cardWidth: 384,
+      photoHeight: 278,
       tiltDeg: 3.2,
       zIndex: 12,
       pinColor: "#E0312D",
       pinLeftPct: 50,
     },
     {
-      posCss: "right: 114px; top: 224px;",
-      cardWidth: 392,
-      photoHeight: 296,
+      posCss: "right: 114px; top: 326px;",
+      cardWidth: 384,
+      photoHeight: 278,
       tiltDeg: -4.2,
       zIndex: 14,
       pinColor: ciYellow,
       pinLeftPct: 46,
     },
     {
-      posCss: "left: 118px; top: 742px;",
-      cardWidth: 392,
-      photoHeight: 296,
+      posCss: "left: 118px; top: 806px;",
+      cardWidth: 384,
+      photoHeight: 278,
       tiltDeg: -3.4,
       zIndex: 13,
       pinColor: ciYellow,
       pinLeftPct: 48,
     },
     {
-      posCss: "right: 114px; top: 766px;",
-      cardWidth: 392,
-      photoHeight: 296,
+      posCss: "right: 114px; top: 826px;",
+      cardWidth: 384,
+      photoHeight: 278,
       tiltDeg: 3.6,
       zIndex: 15,
       pinColor: "#1E96E0",
@@ -596,27 +596,27 @@ export function buildMonthlyHighlightsArtworkHtml(
 
   const threeSlots: PolaroidSlot[] = [
     {
-      posCss: "left: 334px; top: 186px;",
-      cardWidth: 412,
-      photoHeight: 306,
+      posCss: "left: 338px; top: 294px;",
+      cardWidth: 404,
+      photoHeight: 288,
       tiltDeg: 2.8,
       zIndex: 14,
       pinColor: "#E0312D",
       pinLeftPct: 50,
     },
     {
-      posCss: "left: 114px; top: 734px;",
-      cardWidth: 396,
-      photoHeight: 296,
+      posCss: "left: 114px; top: 800px;",
+      cardWidth: 390,
+      photoHeight: 282,
       tiltDeg: -3.6,
       zIndex: 13,
       pinColor: ciYellow,
       pinLeftPct: 48,
     },
     {
-      posCss: "right: 110px; top: 748px;",
-      cardWidth: 396,
-      photoHeight: 296,
+      posCss: "right: 110px; top: 814px;",
+      cardWidth: 390,
+      photoHeight: 282,
       tiltDeg: 3.8,
       zIndex: 15,
       pinColor: "#1E96E0",
@@ -746,13 +746,13 @@ export function buildMonthlyHighlightsArtworkHtml(
         radial-gradient(circle at 50% 35%, #FAF8F3 0%, #F4F1E8 68%, #EFECE2 100%);
     }
 
-    /* Top Magazine Header Bar: Black STeP Logo at Top-Left + Editorial Masthead */
+    /* Top-Left Black STeP Logo + Custom Iconic MONTHLY HIGHLIGHTS Logo Lockup */
     .brand-logo-black {
       position: absolute;
-      top: 42px;
-      left: 48px;
-      width: 162px;
-      max-height: 58px;
+      top: 34px;
+      left: 44px;
+      width: 152px;
+      max-height: 54px;
       height: auto;
       object-fit: contain;
       display: block;
@@ -760,56 +760,134 @@ export function buildMonthlyHighlightsArtworkHtml(
       z-index: 35;
     }
 
-    .masthead {
+    .top-edition-tag {
       position: absolute;
-      top: 38px;
-      left: 55%;
+      top: 44px;
+      right: 48px;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 2px;
+      color: #57534E;
+      text-transform: uppercase;
+      z-index: 35;
+    }
+
+    /* Custom Graphic Brand Logo Lockup for MONTHLY HIGHLIGHTS */
+    .logo-emblem-stage {
+      position: absolute;
+      top: 66px;
+      left: 50%;
       transform: translateX(-50%);
       display: flex;
       flex-direction: column;
       align-items: center;
-      text-align: center;
-      z-index: 30;
+      z-index: 32;
+      width: 860px;
     }
 
-    .masthead-title {
+    .logo-top-row {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      z-index: 3;
+      margin-bottom: -10px;
+    }
+
+    .logo-monthly-stamp {
+      background: ${escapeHtml(ciYellow)};
+      color: #141414;
       font-family: 'LINE Seed Sans TH', sans-serif;
-      font-weight: 800;
-      font-size: 38px;
+      font-weight: 900;
+      font-size: 46px;
       line-height: 1.05;
-      letter-spacing: 3.2px;
-      color: #18181B;
+      letter-spacing: 6px;
+      padding: 6px 28px 4px 32px;
+      border-radius: 16px;
+      border: 3.5px solid #141414;
+      box-shadow: 5px 5px 0px #141414;
+      transform: rotate(-1.8deg);
+      text-transform: uppercase;
+    }
+
+    .logo-highlights-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 2;
+    }
+
+    .logo-highlights-word {
+      font-family: 'LINE Seed Sans TH', sans-serif;
+      font-weight: 900;
+      font-size: 94px;
+      line-height: 0.98;
+      letter-spacing: 2.5px;
+      color: #141414;
+      text-transform: uppercase;
       white-space: nowrap;
+      /* Crisp white keyline + bold 3D offset STeP CI Yellow logo shadow */
+      paint-order: stroke fill;
+      -webkit-text-stroke: 6px #FAF8F3;
+      filter:
+        drop-shadow(5px 5px 0px ${escapeHtml(ciYellow)})
+        drop-shadow(2px 2px 0px #141414);
     }
 
-    .masthead-accent-dot {
-      color: ${escapeHtml(ciYellow)};
+    .logo-spark-left {
+      position: absolute;
+      left: -38px;
+      top: 10px;
+      width: 30px;
+      height: 30px;
     }
 
-    .masthead-subrow {
+    .logo-spark-right {
+      position: absolute;
+      right: -38px;
+      bottom: 14px;
+      width: 32px;
+      height: 32px;
+    }
+
+    .logo-bottom-bar {
       margin-top: 8px;
       display: inline-flex;
       align-items: center;
+      gap: 14px;
+      z-index: 3;
+    }
+
+    .logo-rule-line {
+      width: 68px;
+      height: 2.5px;
+      background: #141414;
+      border-radius: 2px;
+      opacity: 0.25;
+    }
+
+    .logo-month-capsule {
+      display: inline-flex;
+      align-items: center;
       gap: 10px;
-    }
-
-    .masthead-month-pill {
-      background: ${escapeHtml(ciYellow)};
-      color: #18181B;
+      background: #141414;
+      color: ${escapeHtml(ciYellow)};
+      font-family: 'LINE Seed Sans TH', sans-serif;
       font-weight: 800;
-      font-size: 16px;
-      letter-spacing: 2.2px;
-      padding: 4px 18px;
+      font-size: 22px;
+      letter-spacing: 3.2px;
+      padding: 6px 26px;
       border-radius: 999px;
-      box-shadow: 0 3px 10px rgba(255, 197, 9, 0.25);
+      box-shadow: 0 6px 16px rgba(20, 20, 20, 0.14);
     }
 
-    .masthead-edition {
-      font-size: 13px;
-      font-weight: 700;
-      letter-spacing: 1.4px;
-      color: #57534E;
-      text-transform: uppercase;
+    .logo-month-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: ${escapeHtml(ciYellow)};
+      display: inline-block;
     }
 
     /* Polaroid Card Unit */
@@ -966,13 +1044,26 @@ export function buildMonthlyHighlightsArtworkHtml(
   <div class="canvas">
     <!-- Top-Left Official STeP Logo in Solid Black -->
     <img class="brand-logo-black" src="${resolvedLogoUri}" alt="STeP CMU" />
+    <div class="top-edition-tag">CMU STeP • OFFICIAL RECAP</div>
 
-    <!-- Clean Editorial Magazine Masthead -->
-    <header class="masthead">
-      <div class="masthead-title">MONTHLY HIGHLIGHTS<span class="masthead-accent-dot">.</span></div>
-      <div class="masthead-subrow">
-        <span class="masthead-month-pill">${escapeHtml(params.monthYearEnUpper)}</span>
-        <span class="masthead-edition">CMU STeP • OFFICIAL RECAP</span>
+    <!-- Large Custom Iconic Brand Logo Lockup for MONTHLY HIGHLIGHTS -->
+    <header class="logo-emblem-stage">
+      <div class="logo-top-row">
+        <div class="logo-monthly-stamp">MONTHLY</div>
+      </div>
+      <div class="logo-highlights-wrap">
+        <svg class="logo-spark-left" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}" stroke="#141414" stroke-width="1.5"><path d="M12 1L14.8 9.2L23 12L14.8 14.8L12 23L9.2 14.8L1 12L9.2 9.2Z"/></svg>
+        <div class="logo-highlights-word">HIGHLIGHTS</div>
+        <svg class="logo-spark-right" viewBox="0 0 24 24" fill="${escapeHtml(ciYellow)}" stroke="#141414" stroke-width="1.5"><path d="M12 1L14.8 9.2L23 12L14.8 14.8L12 23L9.2 14.8L1 12L9.2 9.2Z"/></svg>
+      </div>
+      <div class="logo-bottom-bar">
+        <span class="logo-rule-line"></span>
+        <div class="logo-month-capsule">
+          <span class="logo-month-dot"></span>
+          <span>${escapeHtml(params.monthYearEnUpper)}</span>
+          <span class="logo-month-dot"></span>
+        </div>
+        <span class="logo-rule-line"></span>
       </div>
     </header>
 

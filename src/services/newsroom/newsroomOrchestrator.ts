@@ -18,12 +18,15 @@ import {
 import {
   fetchAndVerifyRealPressPhoto,
   fetchArticleFullBodyExcerpt,
+  scoutSpecificStiArticleByUrl,
   scoutTopGlobalStiStory,
 } from "./stiNewsScoutService";
 import {
   composeHumanStiEditorial,
+  detectPhotoSubjectFocalSpec,
   fetchOpenRouterBudgetStatus,
   reviseEditorialWithFeedback,
+  sanitizeCaptionRemoveAllLinks,
 } from "./editorialAiService";
 import {
   MonthlyHighlightPhotoCard,
@@ -43,6 +46,7 @@ import {
   deleteScheduledFacebookPost,
   publishApprovedPostToMeta,
   schedulePhotoPostToFacebookPlanner,
+  updateExistingFacebookPostMessage,
 } from "./metaSocialPublishService";
 import { syncSocialEngagementAndLearn } from "./engagementLearningService";
 
@@ -52,6 +56,7 @@ export async function generateDraftAndDispatchTelegram(options: {
   slot?: NewsroomSlot;
   pillarOverride?: ContentPillarKey;
   preferredTopicHint?: string;
+  specificArticleUrl?: string;
   excludeUrls?: string[];
   excludeSourceCredits?: string[];
   sendToTelegram?: boolean;
@@ -78,27 +83,37 @@ export async function generateDraftAndDispatchTelegram(options: {
       ? settings.eveningPublishTimeBkk || "20:30"
       : settings.publishTimeBkk || "08:30";
 
-  // 1. Scout verified non-duplicate primary story + real press photograph
-  const article = await scoutTopGlobalStiStory({
-    existingPosts,
-    slot,
-    pillar,
-    excludeUrls: options.excludeUrls,
-    excludeSourceCredits: options.excludeSourceCredits,
-    preferredTopicHint: options.preferredTopicHint,
-  });
+  // 1. Scout verified non-duplicate primary story + real press photograph (or specific requested URL)
+  const article = options.specificArticleUrl?.trim()
+    ? await scoutSpecificStiArticleByUrl({
+        url: options.specificArticleUrl.trim(),
+        slot,
+        pillar,
+      })
+    : await scoutTopGlobalStiStory({
+        existingPosts,
+        slot,
+        pillar,
+        excludeUrls: options.excludeUrls,
+        excludeSourceCredits: options.excludeSourceCredits,
+        preferredTopicHint: options.preferredTopicHint,
+      });
 
-  // 2. Compose polite, everyday-readable ~10-line Thai copy via Claude 2-Pass Editorial Engine
+  // 2. Run Flagship Claude Opus 5.6 Editorial Engine AND Multimodal Vision Focal-Point Analyzer in parallel!
   const recentHeadlines = existingPosts
     .slice(0, 25)
     .map((p) => p.headlineLines.join(" "));
-  const editorial = await composeHumanStiEditorial(
-    article,
-    settings,
-    recentHeadlines
-  );
+  const [editorial, smartFocalSpec] = await Promise.all([
+    composeHumanStiEditorial(article, settings, recentHeadlines),
+    detectPhotoSubjectFocalSpec({
+      imageBuffer: article.imageBuffer,
+      imageMimeType: article.imageMimeType,
+      articleTitle: article.title,
+      settings,
+    }),
+  ]);
 
-  // 3. Render @2x Ultra-HD Retina (2160x2160) CMU STeP HTML/CSS + Master STeP LOGO.png
+  // 3. Render @2x Ultra-HD Retina (2160x2160) CMU STeP HTML/CSS + Master STeP LOGO.png + Smart Focal Crop
   const photoDataUri = `data:${
     article.imageMimeType
   };base64,${article.imageBuffer.toString("base64")}`;
@@ -108,7 +123,7 @@ export async function generateDraftAndDispatchTelegram(options: {
     headlineLines: editorial.headlineLines,
     subheadline: editorial.subheadline,
     accentColor: settings.accentColor,
-    photoPosition: "50% 20%",
+    photoPosition: smartFocalSpec,
     customLogoDataUri: settings.customLogoDataUri,
   });
 
@@ -132,7 +147,7 @@ export async function generateDraftAndDispatchTelegram(options: {
     sourceSummary: article.summary,
     sourceImageUrl: article.imageUrl,
     photoCredit: article.photoCredit,
-    photoPosition: "50% 20%",
+    photoPosition: smartFocalSpec,
     headlineLines: editorial.headlineLines,
     subheadline: editorial.subheadline,
     captionText: editorial.captionText,
@@ -341,7 +356,7 @@ export async function updateOrReviseDraftPost(params: {
     params.manualCaptionText !== undefined
       ? params.manualCaptionText
       : existing.captionText;
-  const photoPosition = params.manualPhotoPosition || existing.photoPosition;
+  let photoPosition = params.manualPhotoPosition || existing.photoPosition;
   let addTokens = 0;
   let addCost = 0;
 
@@ -371,6 +386,14 @@ export async function updateOrReviseDraftPost(params: {
     addTokens = revised.totalTokens;
     addCost = revised.estimatedCostUsd;
   }
+
+  captionText = sanitizeCaptionRemoveAllLinks({
+    captionText,
+    sourceName: existing.sourceName,
+    photoCredit: existing.photoCredit,
+    sourceUrl: existing.sourceUrl,
+    isMonthlyHighlights: existing.slot === "monthly_highlights",
+  });
 
   const thaiDateShort = formatThaiShortDateFromIso(existing.targetPublishDate);
   let jpegBuffer: Buffer;
@@ -421,6 +444,19 @@ export async function updateOrReviseDraftPost(params: {
       }
       photoBuf = fetched.buffer;
       photoMime = fetched.mimeType || "image/jpeg";
+    }
+    if (
+      params.replacementPhotoBuffer ||
+      params.manualPhotoPosition === "auto" ||
+      !photoPosition ||
+      photoPosition === "50% 20%"
+    ) {
+      photoPosition = await detectPhotoSubjectFocalSpec({
+        imageBuffer: photoBuf,
+        imageMimeType: photoMime,
+        articleTitle: existing.sourceTitle,
+        settings,
+      });
     }
     const photoDataUri = `data:${photoMime};base64,${photoBuf.toString(
       "base64"
@@ -560,10 +596,17 @@ export async function approvePostAndSyncFacebookPlanner(params: {
     scheduledUnix >= nowUnix + 660 &&
     scheduledUnix <= nowUnix + 29 * 86400;
 
+  const cleanCaptionText = sanitizeCaptionRemoveAllLinks({
+    captionText: post.captionText,
+    sourceName: post.sourceName,
+    photoCredit: post.photoCredit,
+    sourceUrl: post.sourceUrl,
+    isMonthlyHighlights: post.slot === "monthly_highlights",
+  });
+
   if (
     !fbNativeScheduled &&
     withinMetaScheduleWindow &&
-    settings.publishToFacebook &&
     settings.metaPageId &&
     settings.metaPageAccessToken
   ) {
@@ -573,7 +616,7 @@ export async function approvePostAndSyncFacebookPlanner(params: {
         pageId: settings.metaPageId,
         pageAccessToken: settings.metaPageAccessToken,
         jpegBuffer,
-        captionText: post.captionText,
+        captionText: cleanCaptionText,
         scheduledUnix,
       });
       if (schedRes.ok && schedRes.postId) {
@@ -587,11 +630,23 @@ export async function approvePostAndSyncFacebookPlanner(params: {
     } else {
       fbPlannerError = "ไม่พบไฟล์ภาพ Artwork สำหรับส่งเข้า Facebook Planner";
     }
+  } else if (
+    fbNativeScheduled &&
+    fbPostId &&
+    settings.metaPageAccessToken &&
+    cleanCaptionText !== post.captionText
+  ) {
+    await updateExistingFacebookPostMessage({
+      fbPostId,
+      pageAccessToken: settings.metaPageAccessToken,
+      captionText: cleanCaptionText,
+    });
   }
 
   const nowIso = new Date().toISOString();
   const saved = await upsertNewsroomPost({
     ...post,
+    captionText: cleanCaptionText,
     status: "approved_scheduled",
     approvedBy: params.actorName,
     approvedAt: post.approvedAt || nowIso,
@@ -675,7 +730,63 @@ export async function executePublishForApprovedPost(postId: string): Promise<{
     );
   }
 
-  const jpegBuffer = await loadRenderedArtworkBuffer(post.id);
+  let jpegBuffer = await loadRenderedArtworkBuffer(post.id);
+  // Self-healing fallback: if artwork buffer was ever cleared, re-render @2x on the fly so IG & FB NEVER fail!
+  if (!jpegBuffer) {
+    const thaiDateShort = formatThaiShortDateFromIso(post.targetPublishDate);
+    if (
+      post.slot === "monthly_highlights" &&
+      Array.isArray(post.monthlyHighlightItems) &&
+      post.monthlyHighlightItems.length >= 3
+    ) {
+      const cards: MonthlyHighlightPhotoCard[] = [];
+      for (const item of post.monthlyHighlightItems) {
+        const fetched = await fetchAndVerifyRealPressPhoto(item.imageUrl);
+        if (fetched.ok && fetched.buffer && fetched.mimeType) {
+          cards.push({
+            photoDataUri: `data:${fetched.mimeType};base64,${fetched.buffer.toString("base64")}`,
+            badgeTagThai: item.badgeTagThai,
+            sourceLabel: item.photoCredit || item.sourceName,
+            subCaptionThai: buildWholeWordSubCaption(
+              item.subCaptionThai || "",
+              item.summaryLineThai || ""
+            ),
+          });
+        }
+      }
+      jpegBuffer = await renderMonthlyHighlightsArtworkJpegBuffer({
+        monthYearEnUpper:
+          post.headlineLines[2] ||
+          formatEnglishMonthYearUpper(post.targetPublishDate),
+        thaiDateShort,
+        items: cards,
+        accentColor: settings.accentColor || "#FFC509",
+        customLogoDataUri: settings.customLogoDataUri,
+      });
+    } else if (post.sourceImageUrl) {
+      const fetched = await fetchAndVerifyRealPressPhoto(post.sourceImageUrl);
+      if (fetched.ok && fetched.buffer) {
+        const photoDataUri = `data:${fetched.mimeType || "image/jpeg"};base64,${fetched.buffer.toString("base64")}`;
+        jpegBuffer = await renderStepArtworkJpegBuffer({
+          photoDataUri,
+          thaiDateShort,
+          headlineLines: post.headlineLines,
+          subheadline: post.subheadline,
+          accentColor: settings.accentColor,
+          photoPosition: post.photoPosition,
+          customLogoDataUri: settings.customLogoDataUri,
+        });
+      }
+    }
+    if (jpegBuffer) {
+      post.artworkPublicUrl = await saveRenderedArtworkBuffer(
+        post.id,
+        jpegBuffer,
+        process.env.NEXT_PUBLIC_APP_URL || "https://ccteam.vercel.app"
+      );
+      await upsertNewsroomPost(post);
+    }
+  }
   if (!jpegBuffer) {
     throw new Error("ไม่พบไฟล์ภาพ Artwork ที่เรนเดอร์ไว้ในระบบ");
   }
@@ -686,10 +797,9 @@ export async function executePublishForApprovedPost(postId: string): Promise<{
     settings,
   });
 
-  const wantFb =
-    settings.publishToFacebook !== false && Boolean(settings.metaPageId);
-  const wantIg =
-    settings.publishToInstagram !== false && Boolean(settings.metaIgBusinessId);
+  // Every scheduled post MUST publish to BOTH FB and IG whenever connected!
+  const wantFb = Boolean(settings.metaPageId);
+  const wantIg = Boolean(settings.metaIgBusinessId);
   const finalFbId = pubRes.fbPostId || post.fbPostId;
   const finalIgId = pubRes.igMediaId || post.igMediaId;
   const allTargetsDone =
@@ -883,6 +993,15 @@ export async function runNewsroomScheduledCycle(params: {
         const pubRes = await executePublishForApprovedPost(p.id);
         actionsRun.push(`published_${pSlot}:${p.id}:ok=${pubRes.ok}`);
       }
+    }
+
+    // If we executed live social publishing in this HTTP pass, return now so the next sequential pass gets a fresh 60s budget for drafting!
+    if (!params.forceJob && actionsRun.length > 0) {
+      return {
+        success: true,
+        bangkokTime: `${today.dateStr} ${today.timeStr}`,
+        actionsRun,
+      };
     }
 
     // 2. DRAFT GENERATION (10:00 น. BKK — Option B Weekday + Friday Weekend Batch)

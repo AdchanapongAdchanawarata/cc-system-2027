@@ -92,15 +92,18 @@ function formatCaptionHtmlForTelegramPreview(
   return lines
     .map((line) => {
       const trimmed = line.trim();
-      // 1. Make "ภาพและข้อมูลต้นฉบับ: ..." line 100% clickable hyperlink in Telegram!
-      if (/^ภาพและข้อมูลต้นฉบับ\s*:/i.test(trimmed) && sourceUrl) {
-        const labelPart = trimmed
-          .replace(/^ภาพและข้อมูลต้นฉบับ\s*:\s*/i, "")
+      // 1. Make "ที่มา: ..." or "ภาพและข้อมูลต้นฉบับ: ..." line clickable in Telegram preview ONLY (while FB/IG caption stays 100% URL-free!)
+      if (/^(?:ที่มา|ภาพและข้อมูลต้นฉบับ|ภาพและข้อมูล)\s*:/i.test(trimmed) && sourceUrl) {
+        const prefixMatch = /^((?:ที่มา|ภาพและข้อมูลต้นฉบับ|ภาพและข้อมูล)\s*:)\s*(.*)$/i.exec(
+          trimmed
+        );
+        const prefix = prefixMatch ? prefixMatch[1] : "ที่มา:";
+        const labelPart = (prefixMatch ? prefixMatch[2] : trimmed)
           .replace(/\s*\(https?:\/\/[^)]+\)\s*$/, "")
           .trim();
-        return `ภาพและข้อมูลต้นฉบับ: <a href="${escapeTelegramHtml(
+        return `${escapeTelegramHtml(prefix)} <a href="${escapeTelegramHtml(
           sourceUrl
-        )}">${escapeTelegramHtml(labelPart || sourceUrl)}</a>`;
+        )}">${escapeTelegramHtml(labelPart || "เปิดอ่านต้นฉบับ")}</a>`;
       }
 
       // 1B. Make per-item "👉 อ่านข่าวเต็ม: https://..." lines clickable links in Telegram preview!

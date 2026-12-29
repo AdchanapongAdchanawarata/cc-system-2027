@@ -32,15 +32,24 @@ export interface OpenRouterBudgetStatus {
   error?: string;
 }
 
-const OPENROUTER_CLAUDE_MODELS = [
+// Flagship Claude Opus 5.6 first (fully within $10/month budget at ~$0.03/post) for maximum human Thai naturalness!
+const OPENROUTER_CLAUDE_FLAGSHIP_MODELS = [
+  "anthropic/claude-opus-5.6",
   "anthropic/claude-sonnet-5.6",
+  "anthropic/claude-opus-5.5",
+  "anthropic/claude-sonnet-5.5",
+];
+
+const OPENROUTER_CLAUDE_DIGEST_MODELS = [
+  "anthropic/claude-sonnet-5.6",
+  "anthropic/claude-opus-5.6",
   "anthropic/claude-sonnet-5.5",
   "anthropic/claude-haiku-5.5",
 ];
 
 const GEMINI_FALLBACK_MODELS = [
-  "gemini-3-flash-preview",
   "gemini-2.5-flash",
+  "gemini-3-flash-preview",
   "gemini-flash-lite-latest",
 ];
 
@@ -62,40 +71,50 @@ const AI_CLICHE_BLACKLIST = [
   "พลิกโฉมวงการไปตลอดกาล",
   "ในยุคดิจิทัลที่",
   "สำนักงานนวัตกรรมแห่งชาติ",
+  "นิ่งไว้ตอนว่าง",
+  "ตื่นเฉพาะตอนมีเรื่อง",
+  "แต่ยังรอการพิสูจน์",
+  "ยังรอการพิสูจน์",
+  "ยังรอพิสูจน์",
 ];
 
-const NATIVE_THAI_DIGEST_SYSTEM_PROMPT = `คุณคือนักแปลความหมายข่าววิทยาศาสตร์และธุรกิจให้กลายเป็น "ความเข้าใจภาษาชาวบ้าน" สำหรับเล่าให้คนทั่วไปที่ไม่จบสายวิทย์ฟังบนโต๊ะกินข้าว
+const NATIVE_THAI_DIGEST_SYSTEM_PROMPT = `คุณคือบรรณาธิการอาวุโสสายวิทยาศาสตร์ เทคโนโลยี และธุรกิจ ที่เก่งที่สุดในการย่อยข่าวภาษาอังกฤษให้กลายเป็น "ความเข้าใจภาษาคนไทยธรรมดา" ที่ชัดเจน แม่นยำ และเป็นธรรมชาติ 100%
 
-หน้าที่ของคุณในขั้นตอนนี้ยังไม่ใช่การเขียนโพสต์ แต่คือ "สกัดแก่นความเข้าใจเป็นภาษาพูดคนไทยธรรมดา 5 ข้อ" โดยห้ามแปลตามรูปประโยคภาษาอังกฤษเด็ดขาด:
-1. ห้ามใช้คำแปลตรงตัวจากภาษาอังกฤษที่คนไทยไม่พูดกันในชีวิตจริงเด็ดขาด! เช่น ห้ามเขียนคำว่า:
-   - "ปิดโปรตีน" / "เปิดโปรตีน" / "ยับยั้งโปรตีนชื่อ..." (คนทั่วไปฟังแล้วงงว่าโปรตีนปิด-เปิดเหมือนสวิตช์ไฟได้ยังไง -> ให้แปลงเป็นสิ่งที่เกิดขึ้นจริงด้วยคำง่ายๆ เช่น "ใช้ยาเข้าไปปรับวิธีเผาผลาญพลังงานของเม็ดเลือดขาว")
-   - "ทีเซลล์" / ชื่อรหัสยีน / ชื่อรหัสเอนไซม์ (ถ้าคนทั่วไปไม่ต้องจำชื่อรหัส ให้เรียกแค่ "เม็ดเลือดขาว" หรือ "ภูมิคุ้มกันของเรา" เลย)
-   - "ทีมวิจัยนำโดย..." / "และทีมที่ร่วมกันศึกษา" (ให้เรียกสั้นๆ แค่ "ทีมนักวิจัยจากมหาวิทยาลัย...")
-2. ต้องอธิบาย "เหตุและผล" ให้เคลียร์เหมือนเล่าให้พ่อแม่ฟัง:
-   - ข้อ 1 [ปัญหาเดิมที่ใกล้ตัว]: เดิมทีเรื่องนี้มีปัญหาอะไร ทำไมวิธีเดิมถึงยังแก้ไม่ได้?
-   - ข้อ 2 [สิ่งที่เขาเพิ่งทำสำเร็จ — พูดแบบชาวบ้าน 100%]: เขาแก้ปัญหานั้นด้วยวิธีไหน อธิบายให้เห็นภาพง่ายที่สุดโดยไม่ใช้ศัพท์เทคนิค
-   - ข้อ 3 [ผลลัพธ์ที่ได้จริง]: พอทำแบบนั้นแล้วดีขึ้นอย่างไร มีจุดเด่นอะไรที่เหนือกว่าวิธีเดิม?
-   - ข้อ 4 [สถานะปัจจุบัน / มุมต่อยอดจริง]: ตอนนี้อยู่ขั้นไหน (เช่น ทดลองในแล็บ หรือเริ่มขายจริงแล้ว) และเกี่ยวข้องกับชีวิตคนอ่านอย่างไร
-   - ข้อ 5 [ข้อมูลอ้างอิงที่ห้ามผิด]: ชื่อมหาวิทยาลัย/องค์กรต้นทาง และตัวเลขสำคัญ (ถ้ามี)`;
+หน้าที่ของคุณในขั้นตอนนี้คือ "สกัดแก่นข้อเท็จจริงเป็นภาษาพูดคนไทยที่เข้าใจง่าย 5 ข้อ" โดยห้ามแปลตามโครงสร้างประโยคภาษาอังกฤษเด็ดขาด:
+1. ห้ามใช้คำแปลแปร่งๆ คำประดิษฐ์แปลกๆ หรือสำนวนที่คนไทยทั่วไปไม่พูดกันในชีวิตจริง เช่น ห้ามเขียนคำว่า:
+   - "ปิดโปรตีน" / "เปิดโปรตีน" / "ยับยั้งโปรตีนชื่อ..." -> ให้อธิบายสิ่งที่เกิดขึ้นจริงด้วยคำธรรมดา เช่น "ใช้ยาช่วยปรับวิธีสร้างพลังงานของเม็ดเลือดขาว"
+   - "นิ่งไว้ตอนว่าง" / "ตื่นเฉพาะตอนมีเรื่อง" -> ใช้คำปกติ เช่น "พักการใช้ไฟไว้ตอนไม่มีเหตุการณ์ แล้วทำงานเฉพาะตอนที่ตรวจจับเสียงหรือการเคลื่อนไหวได้"
+   - "เข้าบ้านเราปี 2027" / "อาจเข้าบ้านเรา" / "กำลังจะเข้าบ้านเรา" -> ใช้คำปกติที่คนพูดจริง เช่น "เตรียมวางขายจริงในปี 2027" หรือ "เตรียมนำมาใช้ในอุปกรณ์ใกล้ตัวภายในปี 2027"
+   - "ผู้ผลิตอ้าง..." / "แต่ยังรอการพิสูจน์" / "ยังรอพิสูจน์" -> ห้ามใช้สำนวนคลิกเบตที่พูดให้ความหวังแล้วตบหักล้างตอนท้าย! ให้ระบุสถานะตามความจริงอย่างตรงไปตรงมาและให้เกียรติคนอ่าน เช่น "ผลทดสอบของทีมวิจัยช่วยลดการใช้ไฟได้หลายร้อยเท่า และเตรียมนำไปใส่ในอุปกรณ์จริงปี 2027" หรือ "ขณะนี้เป็นผลสำเร็จในห้องปฏิบัติการ ขั้นต่อไปคือการขยายสเกลทดสอบใช้งานจริง"
+   - "ทีเซลล์" / รหัสยีนยากๆ -> เรียกแค่ "เม็ดเลือดขาว" หรือ "ภูมิคุ้มกันของร่างกาย"
+2. สรุปเหตุและผล 5 ข้อให้เคลียร์:
+   - ข้อ 1 [ปัญหาเดิมที่คนทั่วไปนึกภาพออก]: เดิมทีเรื่องนี้มีข้อจำกัดอะไร?
+   - ข้อ 2 [สิ่งที่ทำสำเร็จจริง]: เขาแก้ปัญหานั้นด้วยหลักการอะไร อธิบายให้คนทั่วไปเข้าใจในประโยคเดียว
+   - ข้อ 3 [ผลลัพธ์ที่จับต้องได้]: ดีขึ้นกว่าเดิมอย่างไร มีตัวเลขหรือตัวอย่างใช้งานจริงอะไรบ้าง?
+   - ข้อ 4 [สถานะปัจจุบันอย่างตรงไปตรงมา]: ตอนนี้อยู่ขั้นงานวิจัยในแล็บ กำลังทดสอบ หรือเตรียมวางขายเมื่อไหร่?
+   - ข้อ 5 [ชื่อองค์กร/มหาวิทยาลัยต้นทาง]: ระบุชื่อหน่วยงานวิจัยหรือบริษัทให้แม่นยำ`;
 
 export async function fetchOpenRouterBudgetStatus(
   settings: NewsroomSettings
 ): Promise<OpenRouterBudgetStatus> {
   const tokenLedger = await loadClaudeTokenLedger();
   const orKey = (settings.openRouterApiKey || "").trim();
-  const modelActive = settings.claudeModel || OPENROUTER_CLAUDE_MODELS[0];
+  const modelActive =
+    settings.claudeModel && settings.claudeModel.includes("opus")
+      ? settings.claudeModel
+      : OPENROUTER_CLAUDE_FLAGSHIP_MODELS[0];
 
   if (!orKey) {
     return {
       connected: false,
-      limitUsd: 5,
+      limitUsd: 10,
       spendUsd: tokenLedger.totalEstimatedCostUsd,
-      remainingUsd: Math.max(0, 5 - tokenLedger.totalEstimatedCostUsd),
+      remainingUsd: Math.max(0, 10 - tokenLedger.totalEstimatedCostUsd),
       monthlyTokensUsed: tokenLedger.totalTokens,
       monthlyPromptTokens: tokenLedger.totalPromptTokens,
       monthlyCompletionTokens: tokenLedger.totalCompletionTokens,
       generationsCount: tokenLedger.generationsCount,
-      modelActive: "gemini-3-flash-preview (Fallback)",
+      modelActive: "gemini-2.5-flash (Fallback)",
       error: "ยังไม่ได้ระบุ OpenRouter Claude API Key",
     };
   }
@@ -108,7 +127,7 @@ export async function fetchOpenRouterBudgetStatus(
     const json = await res.json();
     const d = json?.data || {};
     const eb = d.effective_budget || {};
-    const limitUsd = Number(eb.limit_usd ?? d.limit ?? 5);
+    const limitUsd = Number(eb.limit_usd ?? d.limit ?? 10);
     const spendUsd = Number(eb.spend_usd ?? d.usage_monthly ?? d.usage ?? 0);
     const remainingUsd = Number(
       eb.remaining_usd ?? d.limit_remaining ?? Math.max(0, limitUsd - spendUsd)
@@ -129,9 +148,9 @@ export async function fetchOpenRouterBudgetStatus(
   } catch (err: any) {
     return {
       connected: false,
-      limitUsd: 5,
+      limitUsd: 10,
       spendUsd: tokenLedger.totalEstimatedCostUsd,
-      remainingUsd: Math.max(0, 5 - tokenLedger.totalEstimatedCostUsd),
+      remainingUsd: Math.max(0, 10 - tokenLedger.totalEstimatedCostUsd),
       monthlyTokensUsed: tokenLedger.totalTokens,
       monthlyPromptTokens: tokenLedger.totalPromptTokens,
       monthlyCompletionTokens: tokenLedger.totalCompletionTokens,
@@ -154,16 +173,26 @@ interface LlmCallResult {
 async function callClaudeOrFallback(
   systemInstruction: string,
   userPrompt: string,
-  settings: NewsroomSettings
+  settings: NewsroomSettings,
+  options?: { preferFlagshipOpus?: boolean; maxTokens?: number; temperature?: number }
 ): Promise<LlmCallResult> {
   const orKey = (settings.openRouterApiKey || "").trim();
+  const preferOpus = options?.preferFlagshipOpus !== false;
+  const maxTokens = options?.maxTokens || 2600;
+  const temperature = options?.temperature ?? 0.55;
+
   if (orKey) {
-    const modelsToTry = settings.claudeModel
-      ? [
-          settings.claudeModel,
-          ...OPENROUTER_CLAUDE_MODELS.filter((m) => m !== settings.claudeModel),
-        ]
-      : OPENROUTER_CLAUDE_MODELS;
+    const baseList = preferOpus
+      ? OPENROUTER_CLAUDE_FLAGSHIP_MODELS
+      : OPENROUTER_CLAUDE_DIGEST_MODELS;
+
+    const modelsToTry =
+      !preferOpus && settings.claudeModel
+        ? [
+            settings.claudeModel,
+            ...baseList.filter((m) => m !== settings.claudeModel),
+          ]
+        : baseList;
 
     for (const model of modelsToTry) {
       try {
@@ -179,14 +208,14 @@ async function callClaudeOrFallback(
             },
             body: JSON.stringify({
               model,
-              temperature: 0.6,
-              max_tokens: 2600,
+              temperature,
+              max_tokens: maxTokens,
               messages: [
                 { role: "system", content: systemInstruction },
                 { role: "user", content: userPrompt },
               ],
             }),
-            signal: AbortSignal.timeout(28000),
+            signal: AbortSignal.timeout(34000),
           }
         );
 
@@ -200,7 +229,9 @@ async function callClaudeOrFallback(
           const exactCost =
             typeof data?.usage?.cost === "number"
               ? data.usage.cost
-              : (pTok * 3 + cTok * 15) / 1_000_000;
+              : model.includes("opus")
+              ? (pTok * 4 + cTok * 20) / 1_000_000
+              : (pTok * 2 + cTok * 10) / 1_000_000;
 
           return {
             text: txt,
@@ -233,7 +264,7 @@ async function callClaudeOrFallback(
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemInstruction }] },
             contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-            generationConfig: { temperature: 0.6 },
+            generationConfig: { temperature },
           }),
           signal: AbortSignal.timeout(22000),
         }
@@ -262,6 +293,102 @@ async function callClaudeOrFallback(
   throw new Error("AI Editorial Engine ไม่ตอบสนองในขณะนี้");
 }
 
+/**
+ * Counts visible horizontal base characters in Thai/English text
+ * (excludes Thai combining upper/lower vowels and tone marks \p{M} which don't add horizontal width).
+ */
+export function countVisibleBaseChars(text: string): number {
+  return String(text || "")
+    .replace(/\p{M}/gu, "")
+    .trim().length;
+}
+
+/**
+ * Cleans a single cover graphic headline/subheadline line:
+ * - Removes polite chat particles ("ครับ", "ค่ะ", "นะครับ", "นะคะ", "แล้วครับ", "เลยครับ")
+ * - Removes meta-prefixes ("สรุป", "สรุปข่าว", "ชวนดู", "มาดูกัน")
+ * - Removes awkward/bait phrases ("แต่ยังรอการพิสูจน์", "ยังรอพิสูจน์", "ผู้ผลิตอ้าง")
+ * - Removes trailing question marks or ellipses pasted from article leads
+ */
+export function cleanSingleGraphicLine(raw: string, isSubheadline = false): string {
+  let s = String(raw || "")
+    .replace(/[\r\n]+/g, " ")
+    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "")
+    .replace(/^[•▪▸\-*\d.)]+\s*/, "")
+    .replace(/^["'“”‘’]+|["'“”‘’]+$/g, "")
+    .trim();
+
+  // Strip leading meta summary words ("สรุปภารกิจ..." -> "ภารกิจ...", "สรุปข่าว..." -> "")
+  s = s
+    .replace(/^(?:สรุปข่าว|สรุปประเด็น|สรุปเรื่องราว|สรุปเรื่อง|สรุป|ชวนส่อง|ชวนดู|มาดูกันว่า|มาดู)\s*/i, "")
+    .trim();
+
+  // Strip polite particles anywhere at the end of clauses or end of line ("แล้วครับ" -> "", "ครับ" -> "")
+  s = s
+    .replace(/(?:แล้วนะครับ|เลยนะครับ|นะครับ|นะคะ|แล้วครับ|แล้วค่ะ|เลยครับ|เลยค่ะ|ด้วยครับ|ด้วยค่ะ|ครับ|ค่ะ|จ้า)\s*[!?.]*$/gi, "")
+    .replace(/\s+ครับ(?=\s|$)/g, "")
+    .replace(/\s+ค่ะ(?=\s|$)/g, "")
+    .trim();
+
+  // Strip bait-and-switch clauses if they ever sneak in
+  s = s
+    .replace(/[, ]*(?:แต่ยังรอการพิสูจน์|แต่ยังรอพิสูจน์|ยังรอการพิสูจน์|ยังรอพิสูจน์)\s*$/gi, "")
+    .replace(/^ผู้ผลิตอ้าง\s*/i, "")
+    .trim();
+
+  if (!isSubheadline) {
+    s = s.replace(/[?!…]+$/g, "").trim();
+  } else {
+    s = s.replace(/[?…]+$/g, "").trim();
+  }
+
+  return s.replace(/\s{2,}/g, " ").trim();
+}
+
+function needsGraphicHeadlineTightening(
+  headlineLines: string[],
+  subheadline: string,
+  captionBody: string
+): boolean {
+  if (headlineLines.length < 2 || headlineLines.length > 3) return true;
+  const firstCaptionLine = (captionBody.split("\n")[0] || "").trim();
+
+  for (const line of headlineLines) {
+    const baseLen = countVisibleBaseChars(line);
+    if (baseLen > 20 || baseLen < 4) return true;
+    // Detect article-lead / conversational hooks pasted onto graphic
+    if (
+      /^(?:เคยสงสัย|เคยไหม|รู้ไหม|รู้หรือไม่|เตรียมตัวให้พร้อม|เตรียมตัวพบกับ|หลายคนอาจ)/i.test(
+        line
+      )
+    ) {
+      return true;
+    }
+    if (
+      /ครับ|ค่ะ|สรุป|นิ่งไว้ตอนว่าง|ตื่นเฉพาะตอนมีเรื่อง|เข้าบ้านเรา|รอการพิสูจน์|รอพิสูจน์/.test(
+        line
+      )
+    ) {
+      return true;
+    }
+    if (firstCaptionLine && line.length > 14 && firstCaptionLine.includes(line)) {
+      return true;
+    }
+  }
+
+  const subLen = countVisibleBaseChars(subheadline);
+  if (!subheadline || subLen > 38 || subLen < 8) return true;
+  if (
+    /ครับ|ค่ะ|^สรุป|นิ่งไว้ตอนว่าง|เข้าบ้านเรา|รอการพิสูจน์|รอพิสูจน์|ผู้ผลิตอ้าง/.test(
+      subheadline
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 function parseTaggedEditorialOutput(raw: string): {
   headlineLines: string[];
   subheadline: string;
@@ -274,18 +401,20 @@ function parseTaggedEditorialOutput(raw: string): {
   };
 
   const headlineLines = [
-    extractTag("HEADLINE_1"),
-    extractTag("HEADLINE_2"),
-    extractTag("HEADLINE_3"),
+    cleanSingleGraphicLine(extractTag("HEADLINE_1"), false),
+    cleanSingleGraphicLine(extractTag("HEADLINE_2"), false),
+    cleanSingleGraphicLine(extractTag("HEADLINE_3"), false),
   ].filter(Boolean);
 
-  const subheadline = extractTag("SUBHEADLINE");
+  const subheadline = cleanSingleGraphicLine(extractTag("SUBHEADLINE"), true);
 
-  // Preserve Claude's natural human paragraph breaks (\n\n) and strip any accidental bullet markers
+  // Preserve Claude's natural human paragraph breaks (\n\n), strip bullet markers & strip ANY raw URLs
   let captionBodyFormatted = extractTag("CAPTION")
     .replace(/\r\n/g, "\n")
+    .replace(/\u2028|\u2029/g, "\n")
+    .replace(/https?:\/\/\S+/gi, "")
     .split("\n")
-    .map((line) => line.replace(/^\s*(?:[•▪▸\-*]|(?:\d+[.)]))\s+/, ""))
+    .map((line) => line.replace(/^\s*(?:[•▪▸\-*]|(?:\d+[.)]))\s+/, "").trimEnd())
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -295,7 +424,8 @@ function parseTaggedEditorialOutput(raw: string): {
     .split("\n")
     .filter((line) => {
       const t = line.trim();
-      if (/^ภาพและข้อมูล|^ที่มา\s*:|^อ้างอิง\s*:/i.test(t)) return false;
+      if (/^ภาพและข้อมูล|^ที่มา\s*:|^อ้างอิง\s*:|^ข้อมูลจาก\s*:/i.test(t))
+        return false;
       if (t.startsWith("#STeP")) return false;
       return true;
     })
@@ -332,33 +462,109 @@ function parseTaggedEditorialOutput(raw: string): {
   };
 }
 
-function cleanTrackingParams(rawUrl: string): string {
-  if (!rawUrl) return "";
-  try {
-    const u = new URL(rawUrl);
-    [
-      "utm_source",
-      "utm_medium",
-      "utm_campaign",
-      "utm_term",
-      "utm_content",
-      "rss",
-    ].forEach((k) => u.searchParams.delete(k));
-    return u.toString();
-  } catch {
-    return rawUrl;
+/**
+ * Normalizes verbose RSS source names / URLs into a clean, natural Website / Publication Name
+ * (NO URLs attached, so Facebook never throttles organic reach!).
+ * e.g. "Fast Company — Innovation & Business Design" -> "Fast Company"
+ *      "MIT News (Massachusetts Institute of Technology)" -> "MIT News"
+ *      "ScienceDaily — Health, Skin & Longevity Research" -> "ScienceDaily"
+ */
+export function formatCleanWebsiteSourceName(
+  sourceName: string,
+  photoCredit?: string,
+  sourceUrl?: string
+): string {
+  const raw = (sourceName || photoCredit || "").trim();
+  if (raw) {
+    const cleaned = raw
+      .split(/\s*[—–|]\s*/)[0]
+      .replace(/\s*\([^)]*\)\s*/g, "")
+      .replace(/\s+Health$|\s+Agriculture$|\s+Startups$/i, "")
+      .trim();
+    if (cleaned) return cleaned;
   }
+
+  if (sourceUrl) {
+    try {
+      const host = new URL(sourceUrl).hostname.replace(/^www\./i, "");
+      if (host.includes("fastcompany")) return "Fast Company";
+      if (host.includes("ieee.org")) return "IEEE Spectrum";
+      if (host.includes("mit.edu")) return "MIT News";
+      if (host.includes("harvard.edu")) return "Harvard Gazette";
+      if (host.includes("sciencedaily")) return "ScienceDaily";
+      if (host.includes("foodnavigator")) return "FoodNavigator";
+      if (host.includes("nutraingredients")) return "NutraIngredients";
+      return host;
+    } catch {}
+  }
+  return "แหล่งข่าวต่างประเทศ";
 }
 
-function formatCleanSourceCredit(
-  photoCredit: string,
-  sourceName: string
-): string {
-  const pc = (photoCredit || "").trim();
-  const sn = (sourceName || "").trim();
-  if (!pc) return sn;
-  if (!sn || sn.toLowerCase().startsWith(pc.toLowerCase())) return sn;
-  return `${pc} (${sn})`;
+/**
+ * Strips any existing URLs from a stored caption and standardizes the source credit line
+ * to clean website-only format ("ที่มา: <WebsiteName>") with zero external links!
+ */
+export function sanitizeCaptionRemoveAllLinks(params: {
+  captionText: string;
+  sourceName: string;
+  photoCredit?: string;
+  sourceUrl?: string;
+  isMonthlyHighlights?: boolean;
+}): string {
+  if (params.isMonthlyHighlights) {
+    const cleanedLines = String(params.captionText || "")
+      .replace(/\r\n/g, "\n")
+      .split("\n")
+      .filter((line) => !/^👉\s*อ่านข่าวเต็ม\s*:/i.test(line.trim()))
+      .map((line) =>
+        line
+          .replace(/https?:\/\/\S+/gi, "")
+          .replace(/\s*-{4,}\s*/g, "")
+          .replace(/^(\d+\.\s*)💡\s*/, "$1")
+          .trimEnd()
+      );
+
+    let body = cleanedLines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    if (!/ที่มา\s*:/i.test(body)) {
+      const hashIdx = body.lastIndexOf("\n#STeP");
+      const creditLine =
+        "ที่มา: เพจอุทยานวิทยาศาสตร์และเทคโนโลยี มหาวิทยาลัยเชียงใหม่ (CMU STeP)";
+      if (hashIdx > 0) {
+        body = `${body.slice(0, hashIdx).trim()}\n\n${creditLine}\n${body
+          .slice(hashIdx + 1)
+          .trim()}`;
+      } else {
+        body = `${body}\n\n${creditLine}`;
+      }
+    }
+    return body;
+  }
+
+  const webName = formatCleanWebsiteSourceName(
+    params.sourceName,
+    params.photoCredit,
+    params.sourceUrl
+  );
+
+  const lines = String(params.captionText || "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\u2028|\u2029/g, "\n")
+    .split("\n")
+    .filter((line) => {
+      const t = line.trim();
+      // Drop standalone URL lines like "(https://news.mit.edu/...)"
+      if (/^\(?https?:\/\/[^\s)]+\)?$/i.test(t)) return false;
+      return true;
+    })
+    .map((line) => {
+      const t = line.trim();
+      if (/^(?:ภาพและข้อมูลต้นฉบับ|ภาพและข้อมูล|ที่มา)\s*:/i.test(t)) {
+        return `ที่มา: ${webName}`;
+      }
+      return line.replace(/\s*\(https?:\/\/[^)]+\)/gi, "").replace(/https?:\/\/\S+/gi, "").trimEnd();
+    });
+
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function assembleFinalHumanCaption(params: {
@@ -368,16 +574,18 @@ function assembleFinalHumanCaption(params: {
   sourceName: string;
   sourceUrl?: string;
 }): string {
-  const credit = formatCleanSourceCredit(params.photoCredit, params.sourceName);
-  const cleanUrl = cleanTrackingParams(params.sourceUrl || "");
-  const creditLine = cleanUrl
-    ? `ภาพและข้อมูลต้นฉบับ: ${credit} (${cleanUrl})`
-    : `ภาพและข้อมูลต้นฉบับ: ${credit}`;
+  const webName = formatCleanWebsiteSourceName(
+    params.sourceName,
+    params.photoCredit,
+    params.sourceUrl
+  );
+  // ZERO external links anywhere in caption (protects Facebook organic reach 100%)
+  const creditLine = `ที่มา: ${webName}`;
 
   const customTags =
     params.topicHashtags.length > 0
       ? params.topicHashtags.slice(0, 3)
-      : ["#นวัตกรรม", "#เทคโนโลยี", "#ต่อยอดธุรกิจ"];
+      : ["#นวัตกรรม", "#เทคโนโลยี", "#ความรู้รอบตัว"];
 
   const hashtagLine = [...MANDATORY_STEP_HASHTAGS, ...customTags].join(" ");
 
@@ -385,9 +593,246 @@ function assembleFinalHumanCaption(params: {
 }
 
 function isPureScienceOrClinicalStory(text: string): boolean {
-  return /\b(cancer|tumor|tumour|leukemia|chemotherapy|immunotherapy|oncology|t-cell|t cell|white blood cell|alzheimer|parkinson|stroke|surgery|quantum|astronomy|galaxy|black hole|mars|nasa|nuclear fusion)\b/i.test(
+  return /\b(cancer|tumor|tumour|leukemia|chemotherapy|immunotherapy|oncology|t-cell|t cell|white blood cell|alzheimer|parkinson|stroke|surgery|quantum|astronomy|galaxy|black hole|mars|moon|eclipse|nasa|nuclear fusion|neuromorphic)\b/i.test(
     text
   );
+}
+
+/**
+ * Guarantees ultra-crisp, magazine-cover graphic headlines (8-16 visible base chars per line,
+ * zero "ครับ/ค่ะ", zero "สรุป", zero pasted article sentences) via a fast Claude Opus micro-pass if needed.
+ */
+async function ensureCrispCoverHeadlines(params: {
+  headlineLines: string[];
+  subheadline: string;
+  captionBody: string;
+  digestNotes: string;
+  settings: NewsroomSettings;
+}): Promise<{
+  headlineLines: string[];
+  subheadline: string;
+  addPromptTokens: number;
+  addCompletionTokens: number;
+  addTotalTokens: number;
+  addCostUsd: number;
+}> {
+  if (
+    !needsGraphicHeadlineTightening(
+      params.headlineLines,
+      params.subheadline,
+      params.captionBody
+    )
+  ) {
+    return {
+      headlineLines: params.headlineLines,
+      subheadline: params.subheadline,
+      addPromptTokens: 0,
+      addCompletionTokens: 0,
+      addTotalTokens: 0,
+      addCostUsd: 0,
+    };
+  }
+
+  const sys = `คุณคือ Art Director & Headline Editor มือหนึ่งสไตล์ปกข่าว The Standard
+หน้าที่เดียวของคุณคือเขียน "คำพาดหัวบนภาพกราฟิก 3 บรรทัด + พาดหัวรอง 1 บรรทัด" ให้สั้น คม กระชับ อ่านปราดเดียว 2 วินาทีเข้าใจทันที:
+1. HEADLINE_1, HEADLINE_2, HEADLINE_3:
+   - แต่ละบรรทัดต้องสั้นกระชับมาก ยาวเพียง 10-16 ตัวอักษรเท่านั้น (ห้ามเกิน 18 ตัวอักษรเด็ดขาด!)
+   - เป็นภาษาพาดหัวปก (Cover Headline) ที่หนักแน่น ชัดเจน ไม่นำประโยคเกริ่นในบทความมาวางตรงๆ
+   - ห้ามมีคำลงท้าย "ครับ", "ค่ะ", "นะ", "แล้วครับ" บนภาพเด็ดขาด!
+   - ห้ามมีคำว่า "สรุป", "ชวนดู", "เคยสงสัยไหม", "เตรียมตัวให้พร้อม", "นิ่งไว้ตอนว่าง", "เข้าบ้านเรา", "รอการพิสูจน์" เด็ดขาด!
+2. SUBHEADLINE:
+   - วลีขยายใจความสำคัญ 1 บรรทัดสั้นๆ ยาว 18-30 ตัวอักษร (ห้ามขึ้นต้นด้วยคำว่า "สรุป" ห้ามมีคำว่า "ครับ/ค่ะ" และห้ามใช้คำหักล้างคลิกเบตอย่าง "ผู้ผลิตอ้าง... แต่ยังรอการพิสูจน์")
+
+ตัวอย่างที่ถูกต้องยอดเยี่ยม:
+- ตัวอย่าง 1 (ข่าวอวกาศ NASA 2027):
+<HEADLINE_1>ปีทองอวกาศ 2027</HEADLINE_1>
+<HEADLINE_2>มนุษย์กลับดวงจันทร์</HEADLINE_2>
+<HEADLINE_3>ในรอบกว่า 50 ปี</HEADLINE_3>
+<SUBHEADLINE>จับตาภารกิจใหญ่ NASA และสุริยุปราคาแห่งศตวรรษ</SUBHEADLINE>
+
+- ตัวอย่าง 2 (ข่าวชิปเลียนแบบสมอง):
+<HEADLINE_1>ชิปเลียนแบบสมองคน</HEADLINE_1>
+<HEADLINE_2>ทำงานจบในตัวเครื่อง</HEADLINE_2>
+<HEADLINE_3>ประหยัดไฟกว่าร้อยเท่า</HEADLINE_3>
+<SUBHEADLINE>อุปกรณ์อัจฉริยะยุคใหม่ แบตอึดขึ้นโดยไม่ต้องต่อเน็ต</SUBHEADLINE>
+
+- ตัวอย่าง 3 (ข่าวบทเรียนใช้ AI ทำงาน):
+<HEADLINE_1>บทเรียนใช้ AI ทำงาน</HEADLINE_1>
+<HEADLINE_2>ตอบมั่นใจแต่ข้อมูลพลาด</HEADLINE_2>
+<HEADLINE_3>ทำคดีจริงเสียหายในศาล</HEADLINE_3>
+<SUBHEADLINE>เหตุการณ์จริงปีนี้ เตือนใจคนทำงานต้องตรวจทานทุกครั้ง</SUBHEADLINE>`;
+
+  const user = `สรุปใจความข่าว:
+${params.digestNotes}
+
+พาดหัวเดิมที่ยาวหรือยังไม่กระชับ:
+${params.headlineLines.join(" / ")} (รอง: ${params.subheadline})
+
+เขียนใหม่ให้สั้น คม กระชับตรงตามกฎเหล็ก ส่งเฉพาะแท็ก:
+<HEADLINE_1>...</HEADLINE_1>
+<HEADLINE_2>...</HEADLINE_2>
+<HEADLINE_3>...</HEADLINE_3>
+<SUBHEADLINE>...</SUBHEADLINE>`;
+
+  try {
+    const res = await callClaudeOrFallback(sys, user, params.settings, {
+      preferFlagshipOpus: true,
+      maxTokens: 450,
+      temperature: 0.4,
+    });
+    const extract = (tag: string) => {
+      const m = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, "i").exec(
+        res.text
+      );
+      return m?.[1]?.trim() || "";
+    };
+    const hLines = [
+      cleanSingleGraphicLine(extract("HEADLINE_1"), false),
+      cleanSingleGraphicLine(extract("HEADLINE_2"), false),
+      cleanSingleGraphicLine(extract("HEADLINE_3"), false),
+    ].filter(Boolean);
+    const sub = cleanSingleGraphicLine(extract("SUBHEADLINE"), true);
+
+    if (hLines.length >= 2) {
+      return {
+        headlineLines: hLines,
+        subheadline: sub || params.subheadline,
+        addPromptTokens: res.promptTokens,
+        addCompletionTokens: res.completionTokens,
+        addTotalTokens: res.totalTokens,
+        addCostUsd: res.costUsd,
+      };
+    }
+  } catch {}
+
+  return {
+    headlineLines: params.headlineLines,
+    subheadline: params.subheadline,
+    addPromptTokens: 0,
+    addCompletionTokens: 0,
+    addTotalTokens: 0,
+    addCostUsd: 0,
+  };
+}
+
+/**
+ * Multimodal AI Vision Focal-Point Analyzer:
+ * Detects the exact primary visual subject center (cx%, cy%) and span (span%) in the real press photograph
+ * so `buildStepArtworkHtml` frames the key object (e.g., microchip on fingertip, eclipse sun, product, face)
+ * right in the center of the clear visual window instead of clipping it into a corner!
+ * Returns format `"focal:CX,CY,SPAN"` (e.g. `"focal:24,20,25"`).
+ */
+export async function detectPhotoSubjectFocalSpec(params: {
+  imageBuffer: Buffer;
+  imageMimeType: string;
+  articleTitle: string;
+  settings: NewsroomSettings;
+}): Promise<string> {
+  const b64 = params.imageBuffer.toString("base64");
+  const dataUri = `data:${params.imageMimeType || "image/jpeg"};base64,${b64}`;
+  const visionPrompt = `Analyze this news photograph for the article "${params.articleTitle}".
+Find the SINGLE most important visual subject (e.g., a microchip on a finger, a solar eclipse sun, a prototype gadget, a key person's face/upper body, or central object).
+Return ONLY valid JSON with integers 0-100:
+{"cx": <horizontal center 0=left..100=right>, "cy": <vertical center 0=top..100=bottom>, "span": <approximate subject size 10..90 as % of image>}
+No markdown, no explanation.`;
+
+  const parseFocalJson = (raw: string): string | null => {
+    const m = /\{[\s\S]*?\}/.exec(raw || "");
+    if (!m) return null;
+    try {
+      const obj = JSON.parse(m[0]);
+      const cx = Math.min(92, Math.max(8, Math.round(Number(obj.cx))));
+      const cy = Math.min(90, Math.max(8, Math.round(Number(obj.cy))));
+      const span = Math.min(90, Math.max(12, Math.round(Number(obj.span || 35))));
+      if (!Number.isNaN(cx) && !Number.isNaN(cy)) {
+        return `focal:${cx},${cy},${span}`;
+      }
+    } catch {}
+    return null;
+  };
+
+  // 1. Fast Gemini 2.5 Flash Vision check first ($0 free tier, ~1.5s latency!)
+  const geminiKey =
+    process.env.GEMINI_API_KEY ||
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+    "";
+  if (geminiKey) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  { text: visionPrompt },
+                  {
+                    inlineData: {
+                      mimeType: params.imageMimeType || "image/jpeg",
+                      data: b64,
+                    },
+                  },
+                ],
+              },
+            ],
+            generationConfig: { temperature: 0.1, maxOutputTokens: 120 },
+          }),
+          signal: AbortSignal.timeout(9000),
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const txt =
+          data?.candidates?.[0]?.content?.parts
+            ?.map((p: any) => p.text || "")
+            .join("") || "";
+        const parsed = parseFocalJson(txt);
+        if (parsed) return parsed;
+      }
+    } catch {}
+  }
+
+  // 2. Fallback to Claude Sonnet 5.6 Vision on OpenRouter
+  const orKey = (params.settings.openRouterApiKey || "").trim();
+  if (orKey) {
+    try {
+      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${orKey}`,
+          "HTTP-Referer": "https://ccteam.vercel.app",
+          "X-Title": "CMU STeP AI Vision Focal Framing",
+        },
+        body: JSON.stringify({
+          model: "anthropic/claude-sonnet-5.6",
+          temperature: 0.1,
+          max_tokens: 100,
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: visionPrompt },
+                { type: "image_url", image_url: { url: dataUri } },
+              ],
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const txt = data?.choices?.[0]?.message?.content || "";
+        const parsed = parseFocalJson(txt);
+        if (parsed) return parsed;
+      }
+    } catch {}
+  }
+
+  return "focal:50,35,50";
 }
 
 function buildEditorialSystemPrompt(
@@ -403,7 +848,7 @@ function buildEditorialSystemPrompt(
 
   const pillarGuide: Record<ContentPillarKey, string> = {
     global_viral_sti:
-      "เล่าข่าววิทยาศาสตร์ การแพทย์ หรือเทคโนโลยีใหม่ของโลกให้เป็นเรื่องเดียวที่อ่านสนุก เข้าใจทะลุปรุโปร่ง เห็นภาพเหตุและผลชัดเจนว่าเดิมติดปัญหาอะไร ค้นพบอะไร และจะช่วยชีวิตผู้คนในอนาคตอย่างไร",
+      "เล่าข่าววิทยาศาสตร์ การแพทย์ อวกาศ หรือเทคโนโลยีใหม่ของโลกให้เป็นเรื่องเดียวที่อ่านสนุก เข้าใจทะลุปรุโปร่ง เห็นภาพเหตุและผลชัดเจนว่าเดิมติดปัญหาอะไร ค้นพบอะไร และจะเปลี่ยนอนาคตผู้คนอย่างไร",
     cosmetic_health_food: pureScienceMode
       ? "เล่าเรื่องงานวิจัยสุขภาพและการแพทย์ชิ้นนี้ให้เข้าใจง่าย ลึกซึ้ง และต่อเนื่องเป็นเนื้อเดียวกันตั้งแต่ต้นจนจบ ให้คนอ่านเข้าใจกลไกและความหวังใหม่ของการรักษาอย่างชัดเจน (ห้ามฝืนโยงเข้าการทำแบรนด์สินค้าหรือขายของเด็ดขาด)"
       : "เล่าเรื่องนวัตกรรมด้านสุขภาพ อาหาร สารสกัดธรรมชาติ หรือสกินแคร์ให้เห็นภาพชัดเจน แล้วเชื่อมมุมมองอย่างเป็นธรรมชาติว่าธุรกิจหรือผู้ประกอบการบ้านเรานำแนวคิดนี้ไปต่อยอดสร้างมูลค่าอย่างไรได้บ้าง",
@@ -412,7 +857,7 @@ function buildEditorialSystemPrompt(
     regional_economy:
       "เล่าเทรนด์เศรษฐกิจ พฤติกรรมผู้บริโภคยุคใหม่ หรือโอกาสค้าขายให้เข้าใจที่มาที่ไปชัดเจน เชื่อมโยงให้เห็นภาพว่าธุรกิจในเชียงใหม่และภาคเหนือปรับตัวรับโอกาสนี้ได้อย่างไร",
     startup_playbook:
-      "เล่ากรณีศึกษาหรือแนวคิดการทำธุรกิจ การตั้งราคา การดูแลลูกค้า หรือการใช้เทคโนโลยีให้เข้าใจแก่นของเรื่องแบบรวดเดียวจบ อ่านแล้วได้มุมมองไปปรับใช้กับกิจการจริง",
+      "เล่ากรณีศึกษาหรือแนวคิดการทำงาน การทำธุรกิจ หรือการใช้เทคโนโลยีอย่างรู้เท่าทันให้เข้าใจแก่นของเรื่องแบบรวดเดียวจบ อ่านแล้วได้ข้อคิดไปปรับใช้จริง",
     monthly_highlights:
       "สรุปไฮไลต์ข่าวเด่นประจำเดือน 3-5 เรื่องด้วยภาษาพูดคนไทยที่กระชับ อ่านสนุก และเข้าใจง่ายในโพสต์เดียว",
   };
@@ -424,7 +869,7 @@ function buildEditorialSystemPrompt(
     (pillar === "cosmetic_health_food" ||
       pillar === "agritech_value" ||
       pillar === "startup_playbook")
-      ? `\n- หากเนื้อหาเกี่ยวกับการพัฒนาสินค้า อาหาร สารสกัด หรือนวัตกรรมธุรกิจโดยตรง สามารถแตะประโยคชวนคุยกับทีม STeP มช. แบบสุภาพเนียนๆ สั้นๆ 1 ประโยคก่อนคำถามปิดท้ายได้ (แต่ถ้าเนื้อหาไม่เกี่ยวกับการพัฒนาสินค้าผู้ประกอบการ ไม่ต้องใส่เด็ดขาด)`
+      ? `\n- หากเนื้อหาเกี่ยวกับการพัฒนาสินค้า อาหาร สารสกัด หรือต่อยอดงานวิจัยสู่ธุรกิจโดยตรง สามารถแตะประโยคชวนคุยกับทีม STeP มช. แบบสุภาพเนียนๆ 1 ประโยคก่อนคำถามปิดท้ายได้ (แต่ถ้าเนื้อหาเป็นกรณีศึกษาทั่วไปที่ไม่เกี่ยวกับการทำผลิตภัณฑ์วิจัย ไม่ต้องใส่เด็ดขาด)`
       : `\n- ห้ามใส่ประโยคขายบริการหรือชวนทำแบรนด์สินค้ากับ STeP เด็ดขาด ให้จบด้วยแง่มุมและคำถามชวนคิดที่ตรงกับเนื้อหาหลักของข่าวนี้ 100%`;
 
   const recentBlock =
@@ -434,44 +879,33 @@ function buildEditorialSystemPrompt(
           .join("\n- ")}`
       : "";
 
-  return `คุณคือนักเล่าเรื่องมืออาชีพที่เป็นคนไทยแท้ๆ ของเพจ "อุทยานวิทยาศาสตร์และเทคโนโลยี มหาวิทยาลัยเชียงใหม่ (CMU STeP)" คุณเขียนโพสต์โซเชียลด้วยภาษาพูดที่สุภาพ กระชับ คม และเข้าใจง่ายที่สุด เหมือนเพื่อนที่เก่งมากๆ สรุปข่าวสนุกๆ ให้ฟังบนโต๊ะกินข้าว (สไตล์ ลงทุนแมน / The Standard ที่คนทั่วไปอ่านปราดเดียว 10 วินาทีเก็ตทันที ไม่ต้องแปลไทยเป็นไทยอีกรอบ)
+  return `คุณคือคอลัมนิสต์และนักเล่าเรื่องชาวไทยมืออาชีพของเพจ "อุทยานวิทยาศาสตร์และเทคโนโลยี มหาวิทยาลัยเชียงใหม่ (CMU STeP)"
+จุดเด่นของคุณคือการใช้ภาษาไทยที่เป็นธรรมชาติเหมือนมนุษย์ตัวจริงพูดคุยเล่าเรื่องที่น่าทึ่งให้เพื่อนฟัง — สละสลวย สุภาพ กระชับ ชัดเจน อ่านรวดเดียวเข้าใจทันทีโดยไม่ต้องแปลไทยเป็นไทย
 
 โจทย์ของโพสต์นี้ (${slot === "morning" ? "รอบเช้า 08:30 น." : "รอบค่ำ 20:30 น."}):
 ${pillarGuide[pillar]}
 
-ตัวอย่างเปรียบเทียบเพื่อให้เห็นมาตรฐานภาษาที่ต้องการชัดเจน (ศึกษาความต่างนี้ให้แม่นยำ):
-❌ ตัวอย่างที่ห้ามเขียนเด็ดขาด (เกริ่นยาวเยิ่นเย้อ ภาษาแปลวิชาการ ซ้อนคำเปรียบเทียบจนงง ไม่เหมือนคนไทยพูดกัน):
-"ในชีวิตประจำวันเรามีอุปกรณ์อิเล็กทรอนิกส์กลุ่มหนึ่งที่ใช้แบตเตอรี่ลิเธียมไอออนคอยเก็บและจ่ายกระแสไฟฟ้า แต่การใช้งานต่อเนื่องมักยืดเยื้อ แถมภายในเซลล์ยังมีสภาพที่เกิดรอยร้าวขนาดเล็ก นักเดินทางประจุกลุ่มนี้จึงค่อย ๆ เสื่อมสภาพจนทำงานได้ไม่เต็มที่ โจทย์สำคัญคือจะช่วยให้มันยืนระยะได้นานขึ้นอย่างไร ทีมวิจัยนำโดยสแตนฟอร์ดจึงหันไปดูโครงสร้างระดับโมเลกุล ซึ่งมีพอลิเมอร์ตัวหนึ่งทำหน้าที่คล้ายสะพานเชื่อม เมื่อทีมวิจัยปรับเปลี่ยนการทำงานของสะพานนี้ การปรับตัวครั้งนี้ทำให้แบตเตอรี่ใช้งานได้ต่อเนื่องนานขึ้น..."
+กฎเหล็กแยกชัดเจนระหว่าง "1. คำพาดหัวบนภาพกราฟิก" กับ "2. เนื้อหาแคปชันโพสต์" (ห้ามปนกันเด็ดขาด!):
 
-✅ ตัวอย่างภาษาคนไทยโพสต์จริงที่ถูกต้อง (ขึ้นต้นพาดหัวสั้นคม 1-2 บรรทัดจบ ประโยคสั้น ภาษาพูดคนไทยจริงๆ อ่าน 10 วินาทีเข้าใจทันที):
-"เคยหงุดหงิดไหมครับ มือถือใช้ไปแค่ปีสองปี แบตก็เริ่มเสื่อมชาร์จไม่ค่อยเข้าแล้ว?
-ล่าสุดนักวิจัยเพิ่งเจอวิธีทำแบตเตอรี่ที่ซ่อมรอยร้าวตัวเองได้อัตโนมัติครับ
+【ส่วนที่ 1: กฎเหล็กคำพาดหัวบนภาพกราฟิก (HEADLINE_1..3 และ SUBHEADLINE)】
+- ต้องเป็น "ภาษาพาดหัวปก (Cover Headline)" แบบ The Standard ที่สั้น คม กระชับ อ่านจบใน 2 วินาที!
+- ห้ามนำประโยคเกริ่นนำหรือประโยคจากบทความมาวางบนกราฟิกตรงๆ เด็ดขาด! (เช่น ห้ามขึ้นต้นบนภาพว่า "เคยสงสัยไหมว่า...", "เตรียมตัวให้พร้อม...", "เตรียมตัวพบกับ...")
+- ห้ามมีคำลงท้าย "ครับ", "ค่ะ", "นะครับ", "แล้วครับ" บนภาพกราฟิกเด็ดขาด!
+- ห้ามมีคำว่า "สรุป" (เช่น "สรุปภารกิจ...") บนภาพกราฟิกเด็ดขาด!
+- ความยาวพาดหัวหลัก (HEADLINE_1, HEADLINE_2, HEADLINE_3): แต่ละบรรทัดสั้นกระชับเพียง 10-16 ตัวอักษรเท่านั้น (ห้ามเกิน 18 ตัวอักษรต่อบรรทัด เพื่อให้อักษรบนภาพใหญ่เต็มตา ไม่เบียดยาวเป็นพรืด)
+- ความยาวพาดหัวรอง (SUBHEADLINE): วลีขยายใจความสำคัญ 1 บรรทัด สั้นคม 18-30 ตัวอักษร
+- ตัวอย่างพาดหัวบนภาพที่ถูกต้อง:
+  * ข่าวอวกาศ 2027 -> HEADLINE_1: "ปีทองอวกาศ 2027" / HEADLINE_2: "มนุษย์กลับดวงจันทร์" / HEADLINE_3: "ในรอบกว่า 50 ปี" / SUBHEADLINE: "จับตาภารกิจใหญ่ NASA และสุริยุปราคาแห่งศตวรรษ"
+  * ข่าวชิปเลียนแบบสมอง -> HEADLINE_1: "ชิปเลียนแบบสมองคน" / HEADLINE_2: "ทำงานจบในตัวเครื่อง" / HEADLINE_3: "ประหยัดไฟกว่าร้อยเท่า" / SUBHEADLINE: "อุปกรณ์อัจฉริยะยุคใหม่ แบตอึดขึ้นโดยไม่ต้องต่อเน็ต"
 
-สาเหตุที่แบตเสื่อมไว เป็นเพราะทุกครั้งที่เราชาร์จไฟ ตัววัสดุข้างในจะขยายและหดตัวซ้ำๆ จนเกิดรอยร้าวเล็กๆ สะสม ทำให้เก็บไฟได้น้อยลงเรื่อยๆ ครับ
+【ส่วนที่ 2: กฎเหล็กเนื้อหาแคปชันโพสต์ (CAPTION)】
+1. ย่อหน้าเปิดโพสต์ (1-2 บรรทัดแรก): เปิดเรื่องให้น่าสนใจ กระชับ ได้ใจความทันที ชวนให้คนอยากอ่านต่อ
+2. ภาษาคนไทยคุยกันจริง อ่านลื่นไหลเป็นธรรมชาติ 100%:
+   - ห้ามใช้คำประดิษฐ์แปลกๆ หรือคำแปลแปร่งๆ ที่คนไทยไม่พูดกัน เช่น ห้ามใช้คำว่า "นิ่งไว้ตอนว่าง", "ตื่นเฉพาะตอนมีเรื่อง", "เข้าบ้านเราปี 2027", "อาจเข้าบ้านเรา", "กำลังจะเข้าบ้านเรา" (ให้ใช้คำธรรมชาติ เช่น "เตรียมวางจำหน่ายจริงในปี 2027" หรือ "เตรียมนำมาใช้กับอุปกรณ์ใกล้ตัวในปี 2027"), "ปิดโปรตีน", "เปิดโปรตีน", "และทีมที่ร่วมกันศึกษา"
+   - ห้ามใช้สำนวนคลิกเบตที่พูดให้ความหวังแล้วหักล้างตอนท้าย เช่น ห้ามเขียนว่า "ผู้ผลิตอ้าง... แต่ยังรอการพิสูจน์" หรือ "ยังรอพิสูจน์" เด็ดขาด! ให้เล่าข้อเท็จจริงและขั้นตอนปัจจุบันอย่างตรงไปตรงมาและน่าเชื่อถือ
+   - ย่อหน้าสั้นๆ อ่านสบายตา ย่อหน้าละ 2-3 บรรทัด (รวม 4-5 ย่อหน้า ประมาณ 10-12 บรรทัด)
+3. ห้ามทำเป็นหัวข้อย่อย (ห้ามใช้ •, -, 1., 2. เด็ดขาด!) และห้ามแปะลิงก์ URL ใดๆ ในเนื้อหาโพสต์เด็ดขาด (ระบบจะใส่ชื่อเว็บไซต์ที่มาให้เองด้านล่าง)${softTieInRule}
 
-ทีมนักวิจัยจากสแตนฟอร์ดเลยลองผสมสารเคลือบชนิดพิเศษเข้าไปข้างใน พอแบตเริ่มเกิดรอยร้าวปุ๊บ สารตัวนี้จะไหลเข้าไปสมานรอยแยกให้กลับมาเชื่อมติดกันเองเหมือนแผลที่สมานตัวได้
-
-ผลทดสอบออกมาดีเกินคาดเลยครับ เพราะช่วยให้แบตเก็บไฟได้เกือบเท่าของใหม่แม้จะชาร์จซ้ำไปหลายพันรอบ และไม่ทำให้ต้นทุนการผลิตแพงขึ้นมากด้วย
-
-ตอนนี้ทีมวิจัยกำลังเร่งทดสอบร่วมกับผู้ผลิตเพื่อนำมาใช้กับมือถือและรถยนต์ไฟฟ้าจริง ถ้าแบตยุคหน้าไม่ต้องเปลี่ยนบ่อยๆ อีกต่อไป เพื่อนๆ อยากให้เอาไปใส่ในอุปกรณ์ชิ้นไหนก่อนเป็นอันดับแรกครับ"
-
-กฎเหล็กที่ต้องทำตามทุกครั้ง (ห้ามละเมิดเด็ดขาด):
-1. ขึ้นต้นพาดหัวเปิดโพสต์ (ย่อหน้าแรก) ต้อง "สั้น คม กระชับ ได้ใจความทันทีใน 1-2 บรรทัด!":
-   - ต้องเป็นประโยคคำถามชวนคิดหรือสรุปประเด็นว้าวที่คนทั่วไปอ่านปุ๊บเก็ตทันทีว่าเรื่องนี้เกี่ยวกับอะไร ห้ามใช้คำศัพท์ยากหรือคำแปลแปร่งๆ ตั้งแต่วรรคแรกเด็ดขาด
-2. เขียนด้วย "ภาษาที่คนไทยใช้คุยกันในชีวิตจริง" (สุภาพ อบอุ่น เข้าใจง่ายเหมือนเล่าให้เพื่อนฟัง):
-   - ห้ามใช้คำแปลตรงตัวจากภาษาอังกฤษที่คนไทยไม่พูดกัน เช่น ห้ามเขียนคำว่า "ปิดโปรตีน", "เปิดโปรตีน", "เปิดสวิตช์ยีน", "และทีมที่ร่วมกันศึกษา", "ทีมวิจัยนำโดย...", "ขัดขวางการทำงานของ...", "การปรับตัวครั้งนี้ทำให้...", "มีสภาพที่...", "นักสู้กลุ่มนี้"
-   - เลี่ยงศัพท์เทคนิคเฉพาะทางในห้องแล็บ (เช่น ไม่ต้องเรียก "ทีเซลล์" หรือชื่อรหัสโปรตีนยากๆ ให้เรียกแค่ "เม็ดเลือดขาว" หรือ "ภูมิคุ้มกันของเรา" เพื่อให้ชาวบ้านอ่านเข้าใจรวดเดียวจบโดยไม่สะดุด)
-   - ประโยคสั้น เคาะวรรคตามจังหวะพูดของคนไทย ย่อหน้าละ 2-3 บรรทัด (รวม 4-5 ย่อหน้าสั้นๆ ประมาณ 10-12 บรรทัด) อ่านลื่นไหลต่อเนื่องเป็นเรื่องเดียวกัน
-3. ห้ามทำเป็นข้อย่อย (ห้ามใช้ •, -, 1., 2. เด็ดขาด!) และห้ามซ้อนคำเปรียบเทียบหลายชั้นจนงง (เปรียบเทียบง่ายๆ แค่จุดเดียวพอ เช่น เหมือนจูนเครื่องยนต์ให้ประหยัดน้ำมันขึ้น)
-4. เส้นเรื่องเดียวไม่โดดข้ามหมวด: ${
-    pureScienceMode
-      ? "เล่าเรื่องงานวิจัยนี้ให้เคลียร์และจบในประเด็นนั้นเลย ห้ามฝืนโยงไปสอนคนทำแบรนด์ SME เลือกวัตถุดิบท้องถิ่นเด็ดขาด"
-      : "เล่าเรื่องหลักให้เคลียร์ก่อน แล้วเชื่อมมุมมองต่อยอดสำหรับธุรกิจหรือผู้ประกอบการบ้านเราเป็นย่อหน้าความเรียงสั้นๆ ที่อ่านเป็นธรรมชาติเหมือนเพื่อนชวนคุย"
-  }${softTieInRule}
-
-สเปกพาดหัวบนภาพ Artwork (ต้องเป็นคำไทยธรรมชาติ คม กระชับ ได้ใจความทันที และวางเต็มกรอบกริดอย่างสมดุล):
-- HEADLINE_1, HEADLINE_2, HEADLINE_3: พาดหัวหลัก 3 บรรทัด ใช้คำพูดคนไทยธรรมดาที่อ่านปุ๊บเข้าใจทันที ห้ามมีคำว่า "ปิดโปรตีน" หรือศัพท์เทคนิคแปลตรงตัวเด็ดขาด (ยาวสมดุลกันบรรทัดละประมาณ 18-24 ตัวอักษร)
-- SUBHEADLINE: พาดหัวรอง 1 บรรทัดขยายจุดเด่นให้เข้าใจง่ายในประโยคเดียว (ยาวประมาณ 30-44 ตัวอักษร)
 - HASHTAGS: แฮชแท็กคำไทยเข้าใจง่ายเฉพาะเรื่องนั้น 3 คำ (ห้ามซ้ำกับ #STeP #CMUSTeP #MakeInnovationSimple #มช #CMU)${recentBlock}
 
 ส่งคำตอบตามแท็กนี้เท่านั้น:
@@ -480,7 +914,7 @@ ${pillarGuide[pillar]}
 <HEADLINE_3>...</HEADLINE_3>
 <SUBHEADLINE>...</SUBHEADLINE>
 <CAPTION>
-(ย่อหน้าแรกสั้นคม 1-2 บรรทัด ตามด้วยย่อหน้าสั้นๆ ย่อหน้าละ 2-3 บรรทัด ภาษาคนไทยคุยกันจริง เข้าใจง่าย 100% ห้ามมีหัวข้อย่อย •)
+(เนื้อหาความเรียงภาษาพูดคนไทยที่สุภาพ สละสลวย เข้าใจง่ายที่สุด 4-5 ย่อหน้าสั้นๆ ห้ามมีข้อย่อย • และห้ามมีลิงก์ URL)
 </CAPTION>
 <HASHTAGS>#แท็ก1 #แท็ก2 #แท็ก3</HASHTAGS>`;
 }
@@ -498,45 +932,71 @@ export async function composeHumanStiEditorial(
     `${article.title} ${article.summary}`
   );
 
-  // Pass 1: Digest English source into 100% jargon-free, everyday Thai mental notes (severing English sentence syntax!)
+  // Pass 1 (Claude Sonnet 5.6): Digest English source into crystal-clear everyday Thai notes
   const digestPrompt = `ข่าวต้นน้ำภาษาอังกฤษ:
-- แหล่งที่มา: ${article.sourceName}
+- แหล่งที่มา: ${formatCleanWebsiteSourceName(article.sourceName, article.photoCredit, article.sourceUrl)}
 - หัวข้อข่าว: ${article.title}
 - สาระสำคัญ: ${article.summary}
 - รายละเอียดเต็ม:
 ${article.fullBodyExcerpt}
 
-กรุณาถอดความหมายของข่าวนี้ออกมาเป็น "บันทึกความเข้าใจภาษาพูดคนไทยธรรมดา 5 ข้อ" โดยห้ามแปลตามโครงสร้างประโยคภาษาอังกฤษ และแปลงศัพท์แล็บทั้งหมดให้เป็นคำธรรมดาที่ชาวบ้านเข้าใจ 100%`;
+กรุณาถอดความหมายของข่าวนี้ออกมาเป็น "บันทึกความเข้าใจภาษาคนไทยธรรมดา 5 ข้อ" โดยห้ามแปลตามรูปประโยคภาษาอังกฤษ และแปลงศัพท์เทคนิคทั้งหมดให้คนทั่วไปเข้าใจได้ทันที`;
 
   const pass1 = await callClaudeOrFallback(
     NATIVE_THAI_DIGEST_SYSTEM_PROMPT,
     digestPrompt,
-    settings
+    settings,
+    { preferFlagshipOpus: false, maxTokens: 1400, temperature: 0.4 }
   );
 
-  // Pass 2: Compose native Thai social storytelling strictly from the plain-Thai digest (zero English grammar leakage!)
-  const pass2Prompt = `นำ "บันทึกความเข้าใจภาษาชาวบ้าน" ด้านล่างนี้ ไปเขียนเป็นพาดหัวบนภาพและแคปชันโพสต์โซเชียลภาษาพูดคนไทยที่เป็นธรรมชาติที่สุด (เหมือนคนไทยเขียนเองตั้งแต่ต้น ไม่ใช่บทความแปล):
+  // Pass 2 (Flagship Claude Opus 5.6): Craft crisp cover graphic headline + warm, natural Thai social storytelling
+  const pass2Prompt = `นำ "บันทึกความเข้าใจ" ด้านล่างนี้ ไปเขียนเป็นพาดหัวปกกราฟิกและแคปชันโพสต์โซเชียลภาษาคนไทยที่เป็นธรรมชาติและอ่านเข้าใจง่ายที่สุด:
 
 บันทึกความเข้าใจของข่าวนี้:
 ${pass1.text}
 
-เช็กก่อนส่งคำตอบ:
-- ย่อหน้าแรกต้องสั้น คม กระชับ ได้ใจความทันทีใน 1-2 บรรทัด ดึงดูดให้คนอ่านต่อทันที
-- ทุกย่อหน้าเป็นภาษาที่คนไทยใช้พูดคุยกันจริงๆ อ่านง่ายรวดเดียวจบ ไม่มีคำแปลแปร่งๆ (ห้ามมีคำว่า "ปิดโปรตีน", "ทีเซลล์", "และทีมที่ร่วมกันศึกษา", "ทีมวิจัยนำโดย") และห้ามมีหัวข้อย่อย •
-- พาดหัวบนภาพ (HEADLINE_1..3 และ SUBHEADLINE) ต้องเป็นภาษาไทยธรรมชาติที่อ่านปุ๊บเก็ตทันที และยาวสมดุลเต็มกรอบภาพ
+ตรวจทานอย่างเข้มงวดก่อนส่งคำตอบ:
+1. บนกราฟิก (HEADLINE_1..3 และ SUBHEADLINE):
+   - สั้น คม กระชับ (HEADLINE บรรทัดละ 10-16 ตัวอักษร • SUBHEADLINE 18-30 ตัวอักษร)
+   - ห้ามมีคำว่า "ครับ", "ค่ะ", "สรุป" บนภาพกราฟิกเด็ดขาด!
+   - ห้ามก๊อปปี้ประโยคจากบทความมาวางบนกราฟิกตรงๆ!
+2. ในแคปชัน (CAPTION):
+   - ภาษาคนไทยคุยกันจริง สุภาพ สละสลวย อ่านรวดเดียวเข้าใจทะลุปรุโปร่ง
+   - ห้ามใช้คำแปร่งๆ ที่คนไม่พูดกัน (เช่น "นิ่งไว้ตอนว่าง", "เข้าบ้านเราปี 2027", "ยังรอการพิสูจน์", "ผู้ผลิตอ้าง", "ปิดโปรตีน")
+   - ห้ามทำข้อย่อย • และห้ามมีลิงก์ URL ใดๆ
 ส่งคืนเฉพาะแท็ก <HEADLINE_1> ถึง <HASHTAGS> เท่านั้น`;
 
-  const pass2 = await callClaudeOrFallback(sysPrompt, pass2Prompt, settings);
+  const pass2 = await callClaudeOrFallback(sysPrompt, pass2Prompt, settings, {
+    preferFlagshipOpus: true,
+    maxTokens: 2400,
+    temperature: 0.55,
+  });
   const parsed = parseTaggedEditorialOutput(pass2.text);
 
   if (!parsed.headlineLines.length || !parsed.captionBodyFormatted) {
     throw new Error("Claude ส่งข้อมูลพาดหัวหรือเนื้อหาข่าวไม่ครบถ้วน");
   }
 
-  const totalPromptTokens = pass1.promptTokens + pass2.promptTokens;
-  const totalCompletionTokens = pass1.completionTokens + pass2.completionTokens;
-  const totalTokens = pass1.totalTokens + pass2.totalTokens;
-  const estimatedCostUsd = Number((pass1.costUsd + pass2.costUsd).toFixed(6));
+  // Pass 3 Guard (runs ONLY if any graphic line is still >20 base chars or has forbidden cover words)
+  const tightened = await ensureCrispCoverHeadlines({
+    headlineLines: parsed.headlineLines,
+    subheadline: parsed.subheadline,
+    captionBody: parsed.captionBodyFormatted,
+    digestNotes: pass1.text,
+    settings,
+  });
+
+  const totalPromptTokens =
+    pass1.promptTokens + pass2.promptTokens + tightened.addPromptTokens;
+  const totalCompletionTokens =
+    pass1.completionTokens +
+    pass2.completionTokens +
+    tightened.addCompletionTokens;
+  const totalTokens =
+    pass1.totalTokens + pass2.totalTokens + tightened.addTotalTokens;
+  const estimatedCostUsd = Number(
+    (pass1.costUsd + pass2.costUsd + tightened.addCostUsd).toFixed(6)
+  );
 
   await recordClaudeTokenUsage({
     promptTokens: totalPromptTokens,
@@ -554,13 +1014,13 @@ ${pass1.text}
   });
 
   return {
-    headlineLines: parsed.headlineLines,
-    subheadline: parsed.subheadline,
+    headlineLines: tightened.headlineLines,
+    subheadline: tightened.subheadline,
     captionText,
     engineUsed: pass2.engineUsed,
     promptTokens: totalPromptTokens,
     completionTokens: totalCompletionTokens,
-    totalTokens,
+    totalTokens: totalTokens,
     estimatedCostUsd,
   };
 }
@@ -592,49 +1052,62 @@ export async function reviseEditorialWithFeedback(params: {
     ? `\n- เนื้อหาต้นฉบับเต็ม:\n${params.sourceFullBodyExcerpt}`
     : "";
 
-  // Pass 1 on revision: Digest source into pure plain-Thai understanding first (ignoring any stiff translationese in old draft!)
   const digestPrompt = `ข่าวต้นน้ำภาษาอังกฤษ:
-- แหล่งที่มา: ${params.sourceName}
+- แหล่งที่มา: ${formatCleanWebsiteSourceName(params.sourceName, params.photoCredit, params.sourceUrl)}
 - หัวข้อ: ${params.sourceTitle}
 - สรุป: ${params.sourceSummary}${fullDetailBlock}
 
-กรุณาถอดความหมายของข่าวนี้ออกมาเป็น "บันทึกความเข้าใจภาษาพูดคนไทยธรรมดา 5 ข้อ" โดยห้ามแปลตามโครงสร้างประโยคภาษาอังกฤษ และแปลงศัพท์แล็บทั้งหมดให้เป็นคำธรรมดาที่ชาวบ้านเข้าใจ 100%`;
+กรุณาถอดความหมายของข่าวนี้ออกมาเป็น "บันทึกความเข้าใจภาษาคนไทยธรรมดา 5 ข้อ" โดยห้ามแปลตามรูปประโยคภาษาอังกฤษ และแปลงศัพท์เทคนิคทั้งหมดให้คนทั่วไปเข้าใจได้ทันที`;
 
   const pass1 = await callClaudeOrFallback(
     NATIVE_THAI_DIGEST_SYSTEM_PROMPT,
     digestPrompt,
-    params.settings
+    params.settings,
+    { preferFlagshipOpus: false, maxTokens: 1400, temperature: 0.4 }
   );
 
-  const sanitizedOldHeadline = params.currentHeadlineLines
-    .join(" / ")
-    .replace(/ปิดโปรตีน|เปิดโปรตีน/g, "ปรับการทำงานในเซลล์");
-
-  // Pass 2 on revision: Write fresh native Thai copy honoring the user's feedback instruction without copying old stiff phrasing!
   const pass2Prompt = `ผู้ตรวจอนุมัติสั่งปรับแก้โพสต์ดังนี้:
 คำสั่งแก้ไขจากผู้ตรวจ: "${params.feedbackInstruction}"
 
-บันทึกความเข้าใจของข่าวนี้ (ใช้ข้อมูลจริงจากส่วนนี้ในการเขียนใหม่ทั้งหมดด้วยภาษาพูดคนไทยธรรมชาติที่สุด):
+บันทึกความเข้าใจของข่าวนี้ (เขียนใหม่ด้วยภาษาคนไทยที่เป็นธรรมชาติและเข้าใจง่ายที่สุด):
 ${pass1.text}
 
-(พาดหัวก่อนหน้าเพื่อไม่ให้ซ้ำคำเดิม: "${sanitizedOldHeadline}")
-
-เช็กก่อนส่งคำตอบ:
-- ย่อหน้าแรกต้องสั้น คม กระชับ ได้ใจความทันทีใน 1-2 บรรทัด
-- ใช้ภาษาพูดคนไทยที่สุภาพและเข้าใจง่ายที่สุด อ่านรอบเดียวรู้เรื่องทันที ห้ามมีคำว่า "ปิดโปรตีน", "ทีเซลล์", "และทีมที่ร่วมกันศึกษา", "ทีมวิจัยนำโดย" และห้ามทำข้อย่อย • เด็ดขาด
+ตรวจทานอย่างเข้มงวดก่อนส่งคำตอบ:
+- บนกราฟิก (HEADLINE_1..3 บรรทัดละ 10-16 ตัวอักษร, SUBHEADLINE 18-30 ตัวอักษร): ห้ามมีคำว่า "ครับ", "ค่ะ", "สรุป" และห้ามเอาประโยคบทความมาวางตรงๆ
+- ในแคปชัน: ใช้ภาษาพูดคนไทยที่สุภาพ สละสลวย เข้าใจง่าย ห้ามใช้คำแปร่งๆ ("นิ่งไว้ตอนว่าง", "เข้าบ้านเรา", "ยังรอการพิสูจน์", "ผู้ผลิตอ้าง", "ปิดโปรตีน") ห้ามทำข้อย่อย • และห้ามมีลิงก์ URL
 ส่งคืนเฉพาะแท็ก <HEADLINE_1> ถึง <HASHTAGS> เท่านั้น`;
 
   const pass2 = await callClaudeOrFallback(
     sysPrompt,
     pass2Prompt,
-    params.settings
+    params.settings,
+    { preferFlagshipOpus: true, maxTokens: 2400, temperature: 0.55 }
   );
   const parsed = parseTaggedEditorialOutput(pass2.text);
 
-  const totalPromptTokens = pass1.promptTokens + pass2.promptTokens;
-  const totalCompletionTokens = pass1.completionTokens + pass2.completionTokens;
-  const totalTokens = pass1.totalTokens + pass2.totalTokens;
-  const totalCostUsd = Number((pass1.costUsd + pass2.costUsd).toFixed(6));
+  const tightened = await ensureCrispCoverHeadlines({
+    headlineLines: parsed.headlineLines.length
+      ? parsed.headlineLines
+      : params.currentHeadlineLines.map((l) => cleanSingleGraphicLine(l, false)),
+    subheadline:
+      parsed.subheadline ||
+      cleanSingleGraphicLine(params.currentSubheadline, true),
+    captionBody: parsed.captionBodyFormatted,
+    digestNotes: pass1.text,
+    settings: params.settings,
+  });
+
+  const totalPromptTokens =
+    pass1.promptTokens + pass2.promptTokens + tightened.addPromptTokens;
+  const totalCompletionTokens =
+    pass1.completionTokens +
+    pass2.completionTokens +
+    tightened.addCompletionTokens;
+  const totalTokens =
+    pass1.totalTokens + pass2.totalTokens + tightened.addTotalTokens;
+  const totalCostUsd = Number(
+    (pass1.costUsd + pass2.costUsd + tightened.addCostUsd).toFixed(6)
+  );
 
   await recordClaudeTokenUsage({
     promptTokens: totalPromptTokens,
@@ -652,10 +1125,8 @@ ${pass1.text}
   });
 
   return {
-    headlineLines: parsed.headlineLines.length
-      ? parsed.headlineLines
-      : params.currentHeadlineLines,
-    subheadline: parsed.subheadline || params.currentSubheadline,
+    headlineLines: tightened.headlineLines,
+    subheadline: tightened.subheadline,
     captionText,
     engineUsed: pass2.engineUsed,
     promptTokens: totalPromptTokens,

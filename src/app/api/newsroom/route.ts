@@ -285,6 +285,7 @@ export async function POST(request: Request) {
         pillarOverride: body.pillarOverride || undefined,
         targetPublishDate: body.targetPublishDate || undefined,
         preferredTopicHint: body.preferredTopicHint || undefined,
+        specificArticleUrl: body.specificArticleUrl || undefined,
         sendToTelegram: body.sendToTelegram !== false,
         actor: "Admin Sandbox Manual Run",
       });

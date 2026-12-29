@@ -135,7 +135,7 @@ export default function AiNewsroomSandboxHub() {
   const [settings, setSettings] = useState<any>({
     enabled: false,
     aiEngine: "claude",
-    claudeModel: "anthropic/claude-sonnet-5.6",
+    claudeModel: "anthropic/claude-opus-5.6",
     draftTimeBkk: "10:00",
     publishTimeBkk: "08:30",
     eveningPublishTimeBkk: "20:30",
@@ -144,7 +144,7 @@ export default function AiNewsroomSandboxHub() {
     enableEngagementLearning: true,
     enableSoftStepTieIn: true,
     accentColor: "#FFC509",
-    postSourceInFirstComment: true,
+    postSourceInFirstComment: false,
     publishToFacebook: true,
     publishToInstagram: true,
     telegramChatId: "",
@@ -389,7 +389,7 @@ export default function AiNewsroomSandboxHub() {
         </button>
       </div>
 
-      {/* Real-Time Claude $5/Month Budget & Token Usage Meter */}
+      {/* Real-Time Claude $10/Month Budget & Token Usage Meter */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -398,12 +398,13 @@ export default function AiNewsroomSandboxHub() {
             </div>
             <div>
               <div className="text-xs font-bold text-slate-800">
-                มาตรวัดโควต้า Claude API รายเดือน ($5.00 / เดือน)
+                มาตรวัดโควต้า Claude API รายเดือน ($
+                {(claudeBudget?.limitUsd ?? 10).toFixed(2)} / เดือน)
               </div>
               <div className="text-[11px] text-slate-500">
                 โมเดลปัจจุบัน:{" "}
                 <span className="font-mono font-semibold text-slate-700">
-                  {claudeBudget?.modelActive || "anthropic/claude-sonnet-5.6"}
+                  {claudeBudget?.modelActive || "anthropic/claude-opus-5.6"}
                 </span>
               </div>
             </div>
@@ -429,7 +430,7 @@ export default function AiNewsroomSandboxHub() {
               <strong className="text-slate-900 font-mono">
                 ${(claudeBudget?.spendUsd || 0).toFixed(4)}
               </strong>{" "}
-              / ${(claudeBudget?.limitUsd || 5).toFixed(2)}
+              / ${(claudeBudget?.limitUsd || 10).toFixed(2)}
             </span>
             <span className="font-mono font-bold text-slate-700">
               {budgetPercent}%
@@ -782,11 +783,17 @@ export default function AiNewsroomSandboxHub() {
                   onChange={(e) => setEditPhotoPos(e.target.value)}
                   className="w-full text-xs border border-slate-200 rounded-lg px-3 py-2 bg-white"
                 >
+                  {editPhotoPos?.startsWith("focal:") && (
+                    <option value={editPhotoPos}>
+                      🎯 AI จัดจุดโฟกัสกึ่งกลาง ({editPhotoPos})
+                    </option>
+                  )}
+                  <option value="auto">🎯 AI วิเคราะห์จุดโฟกัสวัตถุกึ่งกลางใหม่</option>
                   <option value="50% 15%">เน้นส่วนบน (ใบหน้าคนยืน)</option>
-                  <option value="50% 20%">ค่ามาตรฐาน (50% 20%)</option>
+                  <option value="50% 35%">กึ่งกลางช่วงบน (50% 35%)</option>
                   <option value="50% 45%">กึ่งกลางภาพ (50% 45%)</option>
-                  <option value="25% 25%">ชิดซ้าย (25% 25%)</option>
-                  <option value="75% 25%">ชิดขวา (75% 25%)</option>
+                  <option value="25% 25%">ดึงวัตถุฝั่งซ้ายเข้ากลาง</option>
+                  <option value="75% 25%">ดึงวัตถุฝั่งขวาเข้ากลาง</option>
                 </select>
               </div>
             </div>

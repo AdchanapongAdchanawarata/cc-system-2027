@@ -758,9 +758,11 @@ async function enrichArticleAndVerifyPhoto(
     let cleanSourceUrl = candidate.link;
     try {
       const parsedUrl = new URL(candidate.link);
-      ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "rss"].forEach((p) =>
-        parsedUrl.searchParams.delete(p)
-      );
+      Array.from(parsedUrl.searchParams.keys()).forEach((k) => {
+        if (/^(?:utm_|amp;utm_|partner$|rss$)/i.test(k)) {
+          parsedUrl.searchParams.delete(k);
+        }
+      });
       cleanSourceUrl = parsedUrl.toString();
     } catch {}
 
@@ -895,4 +897,81 @@ export async function scoutTopGlobalStiStory(options: {
   throw new Error(
     "ไม่พบข่าวต้นน้ำใหม่ที่ไม่ซ้ำและมีภาพถ่ายจริงความละเอียดสูงในรอบนี้ กรุณาลองใหม่อีกครั้ง"
   );
+}
+
+/**
+ * Directly fetches and verifies a specific primary news URL (title, full body excerpt, and real press photograph).
+ */
+export async function scoutSpecificStiArticleByUrl(params: {
+  url: string;
+  slot: NewsroomSlot;
+  pillar: ContentPillarKey;
+}): Promise<ScoutedStiArticle> {
+  const cleanInputUrl = params.url.trim();
+  const host = new URL(cleanInputUrl).hostname.replace(/^www\./i, "");
+  const matchedFeed = VERIFIED_PRIMARY_FEEDS.find((f) => {
+    try {
+      return new URL(f.url).hostname.replace(/^www\./i, "").includes(host);
+    } catch {
+      return false;
+    }
+  });
+
+  const fallbackName = host.includes("fastcompany")
+    ? "Fast Company"
+    : host.includes("ieee.org")
+    ? "IEEE Spectrum"
+    : host.includes("mit.edu")
+    ? "MIT News"
+    : host.includes("sciencedaily")
+    ? "ScienceDaily"
+    : matchedFeed?.creditLabel || host;
+
+  const res = await fetch(cleanInputUrl, {
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
+    },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!res.ok) {
+    throw new Error(`โหลดหน้าเว็บต้นฉบับไม่สำเร็จ (HTTP ${res.status})`);
+  }
+  const html = await res.text();
+  const titleMatch =
+    /<meta[^>]+(?:property|name)=["']og:title["'][^>]+content=["']([^"']+)["']/i.exec(
+      html
+    ) ||
+    /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']og:title["']/i.exec(
+      html
+    ) ||
+    /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  const extractedTitle = titleMatch?.[1]
+    ? decodeHtmlEntities(stripTags(titleMatch[1]))
+    : cleanInputUrl;
+
+  const enriched = await enrichArticleAndVerifyPhoto(
+    {
+      source: matchedFeed || {
+        name: fallbackName,
+        creditLabel: fallbackName,
+        url: cleanInputUrl,
+        priorityBoost: 25,
+        pillars: [params.pillar],
+      },
+      title: extractedTitle,
+      link: cleanInputUrl,
+      description: "",
+      pubDate: new Date().toISOString(),
+      enclosureImg: "",
+      buzzScore: 95,
+    },
+    params.slot,
+    params.pillar
+  );
+
+  if (!enriched) {
+    throw new Error(`ไม่สามารถดึงภาพถ่ายจริงความละเอียดสูงจาก ${cleanInputUrl} ได้`);
+  }
+  return enriched;
 }

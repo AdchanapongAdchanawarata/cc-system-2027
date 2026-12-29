@@ -1,4 +1,5 @@
 import { NewsroomPostRecord, NewsroomSettings } from "./newsroomStore";
+import { sanitizeCaptionRemoveAllLinks } from "./editorialAiService";
 
 const META_GRAPH_VERSION = "v21.0";
 
@@ -308,6 +309,39 @@ export async function schedulePhotoPostToFacebookPlanner(params: {
   }
 }
 
+export async function updateExistingFacebookPostMessage(params: {
+  fbPostId: string;
+  pageAccessToken: string;
+  captionText: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  try {
+    if (!params.fbPostId || !params.pageAccessToken) {
+      return { ok: false, error: "Missing fbPostId or pageAccessToken" };
+    }
+    const res = await fetch(
+      `https://graph.facebook.com/${META_GRAPH_VERSION}/${encodeURIComponent(
+        params.fbPostId
+      )}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: params.captionText,
+          access_token: params.pageAccessToken,
+        }),
+        signal: AbortSignal.timeout(15000),
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (data?.error) {
+      return { ok: false, error: data.error.message };
+    }
+    return { ok: Boolean(res.ok && data?.success !== false) };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "FB update message error" };
+  }
+}
+
 export async function deleteScheduledFacebookPost(params: {
   fbPostId: string;
   pageAccessToken: string;
@@ -531,40 +565,24 @@ export async function publishApprovedPostToMeta(params: {
     };
   }
 
+  const cleanLinkFreeCaption = sanitizeCaptionRemoveAllLinks({
+    captionText: params.post.captionText,
+    sourceName: params.post.sourceName,
+    photoCredit: params.post.photoCredit,
+    sourceUrl: params.post.sourceUrl,
+    isMonthlyHighlights: params.post.slot === "monthly_highlights",
+  });
+
   // 1. Publish to Facebook Page (or finalize already-scheduled / already-posted FB post without EVER double-posting!)
-  const wantFb =
-    params.settings.publishToFacebook !== false &&
-    Boolean(params.settings.metaPageId);
-  const wantIg =
-    params.settings.publishToInstagram !== false &&
-    Boolean(params.settings.metaIgBusinessId);
+  // Every scheduled/approved post MUST publish to BOTH FB and IG whenever connected!
+  const wantFb = Boolean(params.settings.metaPageId);
+  const wantIg = Boolean(params.settings.metaIgBusinessId);
 
   if (wantFb && params.settings.metaPageId) {
     if (params.post.fbPostId) {
       fbPostId = params.post.fbPostId;
       fbPermalink =
         params.post.fbPermalink || `https://www.facebook.com/${fbPostId}`;
-
-      if (
-        params.settings.postSourceInFirstComment &&
-        params.post.sourceUrl &&
-        params.post.slot !== "monthly_highlights"
-      ) {
-        try {
-          await fetch(
-            `https://graph.facebook.com/${META_GRAPH_VERSION}/${fbPostId}/comments`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                message: `อ่านรายละเอียดข่าวและงานวิจัยต้นฉบับเพิ่มเติมได้ที่: ${params.post.sourceUrl}`,
-                access_token: token,
-              }),
-              signal: AbortSignal.timeout(10000),
-            }
-          );
-        } catch {}
-      }
 
       try {
         const pRes = await fetch(
@@ -581,11 +599,9 @@ export async function publishApprovedPostToMeta(params: {
         pageId: params.settings.metaPageId,
         pageAccessToken: token,
         jpegBuffer: params.jpegBuffer,
-        captionText: params.post.captionText,
+        captionText: cleanLinkFreeCaption,
         sourceUrl: params.post.sourceUrl,
-        postSourceInFirstComment:
-          params.settings.postSourceInFirstComment &&
-          params.post.slot !== "monthly_highlights",
+        postSourceInFirstComment: false,
       });
       if (fbRes.ok) {
         fbPostId = fbRes.postId;
@@ -596,16 +612,13 @@ export async function publishApprovedPostToMeta(params: {
     }
   }
 
-  // 2. Always publish to Linked Instagram Business Account (@cmustep) whenever wantIg is active and not yet posted!
+  // 2. ALWAYS publish to Linked Instagram Business Account (@cmustep) on EVERY post!
   if (wantIg && params.settings.metaIgBusinessId) {
     if (params.post.igMediaId) {
       igMediaId = params.post.igMediaId;
       igPermalink = params.post.igPermalink || "https://www.instagram.com/cmustep/";
     } else {
-      let cleanIgCaption = params.post.captionText.replace(
-        /^(ภาพและข้อมูลต้นฉบับ\s*:[^\n]+?)\s*\(https?:\/\/[^\s)]+\)\s*$/m,
-        "$1"
-      );
+      let cleanIgCaption = cleanLinkFreeCaption;
       if (cleanIgCaption.length > 2180) {
         cleanIgCaption = `${cleanIgCaption.slice(0, 2175)}...`;
       }

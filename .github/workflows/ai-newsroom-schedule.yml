@@ -52,8 +52,8 @@ jobs:
             echo "=== Cloud Newsroom Pass $pass at $(date '+%Y-%m-%d %H:%M:%S') BKK ==="
             RESP=$(curl -sS --max-time 65 "${APP_URL%/}/api/newsroom/cron" || true)
             echo "$RESP"
-            if ! echo "$RESP" | grep -q "drafted_"; then
+            if ! echo "$RESP" | grep -Eq "drafted_|published_"; then
               break
             fi
-            sleep 6
+            sleep 5
           done

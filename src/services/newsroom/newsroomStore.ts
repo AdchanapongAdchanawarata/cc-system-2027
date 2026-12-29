@@ -129,7 +129,7 @@ export interface NewsroomSettings {
 export const DEFAULT_NEWSROOM_SETTINGS: NewsroomSettings = {
   enabled: false,
   aiEngine: "claude",
-  claudeModel: "anthropic/claude-sonnet-5.6",
+  claudeModel: "anthropic/claude-opus-5.6",
   draftTimeBkk: "10:00",
   publishTimeBkk: "08:30",
   eveningPublishTimeBkk: "20:30",
@@ -140,7 +140,7 @@ export const DEFAULT_NEWSROOM_SETTINGS: NewsroomSettings = {
   enableEngagementLearning: true,
   enableSoftStepTieIn: true,
   accentColor: "#FFC509",
-  postSourceInFirstComment: true,
+  postSourceInFirstComment: false,
   publishToFacebook: true,
   publishToInstagram: true,
   enableCcKpiIntegration: false,
@@ -629,18 +629,35 @@ export async function saveRenderedArtworkBuffer(
   const b64 = jpegBuffer.toString("base64");
   await writeOkrSettingRaw(`${ARTWORK_PREFIX}${postId}`, b64);
 
-  // Keep latest 24 artwork buffers (supports Friday weekend batch + active week comfortably)
+  // Keep up to 50 artwork buffers and NEVER prune active draft or approved_scheduled posts (protects IG @cmustep publishing 100%)
   const supabase = getNewsroomSupabase();
   if (supabase) {
     try {
+      const activePosts = await loadNewsroomPosts();
+      const protectedDescriptions = new Set(
+        activePosts
+          .filter(
+            (p) =>
+              p.status === "approved_scheduled" ||
+              p.status === "draft_pending_approval"
+          )
+          .map((p) => `${ARTWORK_PREFIX}${p.id}`)
+      );
+      protectedDescriptions.add(`${ARTWORK_PREFIX}${postId}`);
+
       const { data: rows } = await supabase
         .from("okr_settings")
         .select("id, description")
         .like("description", `${ARTWORK_PREFIX}%`)
         .order("id", { ascending: false });
-      if (rows && rows.length > 24) {
-        const oldIds = rows.slice(24).map((r) => r.id);
-        await supabase.from("okr_settings").delete().in("id", oldIds);
+      if (rows && rows.length > 50) {
+        const prunableIds = rows
+          .slice(50)
+          .filter((r) => !protectedDescriptions.has(r.description))
+          .map((r) => r.id);
+        if (prunableIds.length > 0) {
+          await supabase.from("okr_settings").delete().in("id", prunableIds);
+        }
       }
     } catch {}
   }

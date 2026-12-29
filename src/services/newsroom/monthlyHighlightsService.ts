@@ -43,9 +43,10 @@ interface RawCmuStepOrgPost {
 }
 
 const OPENROUTER_CLAUDE_MODELS = [
+  "anthropic/claude-opus-5.6",
   "anthropic/claude-sonnet-5.6",
+  "anthropic/claude-opus-5.5",
   "anthropic/claude-sonnet-5.5",
-  "anthropic/claude-haiku-5.5",
 ];
 
 const MANDATORY_MONTHLY_HASHTAGS = [
@@ -585,6 +586,9 @@ ${c.message.slice(0, 520)}`
       cand.message.split(/\r?\n/).filter(Boolean).slice(0, 2).join(" ")
     )
       .replace(/^\d+[.)]\s*/, "")
+      .replace(/^[\p{Extended_Pictographic}\uFE0F\u200D]+\s*/gu, "")
+      .replace(/\s*-{4,}[\s\S]*$/g, "")
+      .replace(/https?:\/\/\S+/gi, "")
       .trim();
     const subCaptionThai = buildWholeWordSubCaption(
       extractTag(`SUB_${slotIdx + 1}`),
@@ -623,14 +627,15 @@ ${c.message.slice(0, 520)}`
     extractTag("OUTRO") ||
     `ขอบคุณทุกพันธมิตรและผู้ประกอบการที่ร่วมขับเคลื่อนนวัตกรรมไปกับ STeP แล้วมาติดตามก้าวต่อไปของพวกเราในเดือนหน้านะครับ`;
 
-  const numberedItemsWithLinks = items
-    .map(
-      (it, idx) =>
-        `${idx + 1}. ${it.summaryLineThai}\n👉 อ่านข่าวเต็ม: ${it.sourceUrl}`
-    )
+  // ZERO URLs inside caption so Facebook never throttles reach and IG stays clean
+  const numberedItems = items
+    .map((it, idx) => `${idx + 1}. ${it.summaryLineThai}`)
     .join("\n\n");
 
-  const captionBody = `${introText}\n\n${numberedItemsWithLinks}\n\n${outroText}`
+  const creditLine =
+    "ที่มา: เพจอุทยานวิทยาศาสตร์และเทคโนโลยี มหาวิทยาลัยเชียงใหม่ (CMU STeP)";
+
+  const captionBody = `${introText}\n\n${numberedItems}\n\n${outroText}\n\n${creditLine}`
     .replace(/\r\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();

@@ -3,6 +3,7 @@ import path from "path";
 import puppeteer from "puppeteer-core";
 import chromium from "@sparticuz/chromium";
 import { loadMasterStepLogoDataUri } from "./newsroomStore";
+import { cleanSingleGraphicLine } from "./editorialAiService";
 
 export interface RenderStepArtworkParams {
   photoDataUri: string;
@@ -66,11 +67,12 @@ export function buildStepArtworkHtml(
   );
 
   const accentColor = params.accentColor || "#FFC509";
-  const photoPosition = params.photoPosition || "50% 20%";
+  const photoPosition = params.photoPosition || "focal:50,35,50";
   const safeLines = (params.headlineLines || [])
-    .map((l) => l.trim())
+    .map((l) => cleanSingleGraphicLine(l, false))
     .filter(Boolean)
     .slice(0, 3);
+  const safeSubheadline = cleanSingleGraphicLine(params.subheadline || "", true);
 
   const linesHtml = safeLines
     .map((l) => `<span class="line">${escapeHtml(l)}</span>`)
@@ -124,14 +126,15 @@ export function buildStepArtworkHtml(
       background: #000000;
     }
 
-    /* Layer 1: Real Press Photograph */
+    /* Layer 1: Real Press Photograph (Smart Focal Hero Framing via JS + CSS cover fallback) */
     .bg-photo {
       position: absolute;
-      inset: 0;
+      left: 0;
+      top: 0;
       width: 1080px;
       height: 1080px;
       object-fit: cover;
-      object-position: ${escapeHtml(photoPosition)};
+      object-position: 50% 30%;
       z-index: 1;
     }
 
@@ -275,20 +278,78 @@ export function buildStepArtworkHtml(
       <h1 class="headline-main" id="mainHeadline">
         ${linesHtml}
       </h1>
-      <p class="headline-sub" id="subHeadline">${escapeHtml(params.subheadline)}</p>
+      <p class="headline-sub" id="subHeadline">${escapeHtml(safeSubheadline)}</p>
     </section>
   </div>
 
   <script>
+    const RAW_PHOTO_SPEC = ${JSON.stringify(photoPosition)};
+
+    /**
+     * Smart Focal Hero Framing:
+     * Places the detected primary visual subject (e.g., microchip, eclipse sun, device, face)
+     * cleanly into the open Hero Visual Center (x = 540px [50%], y = 390px [36%], safely between
+     * the top STeP header and bottom headline) while preserving exact aspect ratio and zero black bars!
+     */
+    function frameSubjectInHeroWindow() {
+      const img = document.querySelector('.bg-photo');
+      if (!img || !img.naturalWidth || !img.naturalHeight) return;
+
+      const natW = img.naturalWidth;
+      const natH = img.naturalHeight;
+      let fx = 0.50;
+      let fy = 0.35;
+      let span = 0.50;
+
+      const spec = String(RAW_PHOTO_SPEC || '').trim();
+      const focalMatch = /^focal:(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)(?:,(\d+(?:\.\d+)?))?$/i.exec(spec);
+      if (focalMatch) {
+        fx = Math.min(0.92, Math.max(0.08, Number(focalMatch[1]) / 100));
+        fy = Math.min(0.90, Math.max(0.08, Number(focalMatch[2]) / 100));
+        span = focalMatch[3] ? Math.min(0.90, Math.max(0.12, Number(focalMatch[3]) / 100)) : 0.40;
+      } else {
+        const pctMatch = /(\d+(?:\.\d+)?)%\s+(\d+(?:\.\d+)?)%/.exec(spec);
+        if (pctMatch) {
+          const px = Number(pctMatch[1]) / 100;
+          const py = Number(pctMatch[2]) / 100;
+          fx = Math.min(0.90, Math.max(0.10, px));
+          fy = Math.min(0.88, Math.max(0.12, py));
+          span = (Math.abs(px - 0.5) > 0.15 || py < 0.18) ? 0.35 : 0.50;
+        }
+      }
+
+      const targetX = 540; // Dead-center horizontally (50%)
+      const targetY = 390; // Sweet-spot center of upper hero window (36.1%)
+      const baseScale = Math.max(1080 / natW, 1080 / natH);
+
+      const maxZoom = span <= 0.36 ? 1.44 : span <= 0.55 ? 1.24 : 1.08;
+      const reqW = Math.max(targetX / Math.max(0.08, fx), (1080 - targetX) / Math.max(0.08, 1 - fx));
+      const reqH = Math.max(targetY / Math.max(0.08, fy), (1080 - targetY) / Math.max(0.08, 1 - fy));
+      const reqZoom = Math.max(1.0, reqW / (natW * baseScale), reqH / (natH * baseScale));
+      const zoom = Math.min(maxZoom, reqZoom);
+
+      const exactScale = baseScale * zoom;
+      const rw = Math.ceil(natW * exactScale);
+      const rh = Math.ceil(natH * exactScale);
+
+      const left = Math.min(0, Math.max(1080 - rw, Math.round(targetX - fx * rw)));
+      const top = Math.min(0, Math.max(1080 - rh, Math.round(targetY - fy * rh)));
+
+      img.style.objectFit = 'fill';
+      img.style.width = rw + 'px';
+      img.style.height = rh + 'px';
+      img.style.left = left + 'px';
+      img.style.top = top + 'px';
+    }
+
     /**
      * Scales headline & subheadline to fill the 960px horizontal Editorial Grid harmoniously
-     * (target ~84%-95% width, max total block height 430px) so short lines don't huddle in the bottom-left corner
-     * and long lines never overflow the right edge.
+     * with crisp, bold magazine-cover proportions.
      */
     function fitToEditorialGrid() {
       const gridMaxWidth = 956;
-      const gridTargetMinWidth = 815;
-      const maxTotalBlockHeight = 435;
+      const gridTargetMinWidth = 750;
+      const maxTotalBlockHeight = 425;
 
       const blockEl = document.querySelector('.headline-block');
       const mainEl = document.getElementById('mainHeadline');
@@ -298,11 +359,11 @@ export function buildStepArtworkHtml(
       const maxLineWidth = () =>
         lines.reduce((m, l) => Math.max(m, l.getBoundingClientRect().width), 0);
 
-      // Step 1: Scale UP up to 96px if headline lines are short so they span the grid box nicely
-      let mainSize = 84;
+      // Step 1: Scale UP up to 90px if headline lines are short so they command strong visual presence
+      let mainSize = 82;
       mainEl.style.fontSize = mainSize + 'px';
       while (
-        mainSize < 96 &&
+        mainSize < 90 &&
         maxLineWidth() < gridTargetMinWidth &&
         blockEl.getBoundingClientRect().height < maxTotalBlockHeight - 20
       ) {
@@ -318,7 +379,7 @@ export function buildStepArtworkHtml(
         }
       }
 
-      // Step 2: Scale DOWN if any line overflows 956px or total height exceeds 435px
+      // Step 2: Scale DOWN if any line overflows 956px or total height exceeds 425px
       while (
         mainSize > 48 &&
         (maxLineWidth() > gridMaxWidth ||
@@ -328,10 +389,10 @@ export function buildStepArtworkHtml(
         mainEl.style.fontSize = mainSize + 'px';
       }
 
-      // Step 3: Scale subheadline harmoniously (~56% of mainSize, clamped 36..52px, never exceeding 956px)
-      let subSize = Math.min(52, Math.max(38, Math.round(mainSize * 0.56)));
+      // Step 3: Scale subheadline harmoniously (~54% of mainSize, clamped 36..50px, never exceeding 956px)
+      let subSize = Math.min(50, Math.max(36, Math.round(mainSize * 0.54)));
       subEl.style.fontSize = subSize + 'px';
-      while (subSize < 52 && subEl.getBoundingClientRect().width < 760) {
+      while (subSize < 48 && subEl.getBoundingClientRect().width < 720) {
         subSize += 1;
         subEl.style.fontSize = subSize + 'px';
         if (subEl.getBoundingClientRect().width > gridMaxWidth) {
@@ -345,7 +406,21 @@ export function buildStepArtworkHtml(
         subEl.style.fontSize = subSize + 'px';
       }
     }
-    document.fonts.ready.then(fitToEditorialGrid);
+
+    async function initArtworkLayout() {
+      const img = document.querySelector('.bg-photo');
+      if (img && !img.complete) {
+        await new Promise((resolve) => {
+          img.onload = resolve;
+          img.onerror = resolve;
+        });
+      }
+      frameSubjectInHeroWindow();
+      await document.fonts.ready;
+      fitToEditorialGrid();
+      window.__stepArtworkReady = true;
+    }
+    initArtworkLayout();
   </script>
 </body>
 </html>`;
@@ -404,10 +479,12 @@ export async function renderStepArtworkJpegBuffer(
     // @2x Retina Super-Sampling (2160 x 2160 actual output pixels!)
     await page.setViewport({ width: 1080, height: 1080, deviceScaleFactor: 2 });
     await page.setContent(html, { waitUntil: "load" });
-    await page.evaluate(async () => {
-      await document.fonts.ready;
-    });
-    await new Promise((r) => setTimeout(r, 180));
+    await page
+      .waitForFunction(() => (window as any).__stepArtworkReady === true, {
+        timeout: 5000,
+      })
+      .catch(() => {});
+    await new Promise((r) => setTimeout(r, 120));
 
     const uint8 = await page.screenshot({
       type: "jpeg",

@@ -434,6 +434,10 @@ export function buildMonthlyHighlightsArtworkHtml(
     "fonts/lineseed/LINESeedSansTH_He.ttf",
     "font/ttf"
   );
+  const fontBrushUri = readPublicFileAsDataUri(
+    "fonts/lineseed/CaveatBrush-Regular.ttf",
+    "font/ttf"
+  );
 
   const ciYellow = params.accentColor || "#FFC509";
   const items = (params.items || []).slice(0, 5);
@@ -720,6 +724,11 @@ export function buildMonthlyHighlightsArtworkHtml(
       src: url('${fontHeUri}') format('truetype');
       font-weight: 900;
     }
+    @font-face {
+      font-family: 'HandBrushDisplay';
+      src: url('${fontBrushUri}') format('truetype');
+      font-weight: 400;
+    }
 
     * {
       box-sizing: border-box;
@@ -819,20 +828,20 @@ export function buildMonthlyHighlightsArtworkHtml(
     }
 
     .logo-highlights-word {
-      font-family: 'LINE Seed Sans TH', sans-serif;
-      font-weight: 900;
-      font-size: 94px;
-      line-height: 0.98;
-      letter-spacing: 2.5px;
-      color: #141414;
+      font-family: 'HandBrushDisplay', cursive, sans-serif;
+      font-weight: 400;
+      font-size: 124px;
+      line-height: 0.90;
+      letter-spacing: 3px;
+      color: #232220;
       text-transform: uppercase;
       white-space: nowrap;
-      /* Crisp white keyline + bold 3D offset STeP CI Yellow logo shadow */
+      transform: skewX(-4deg) rotate(-0.8deg);
+      /* Warm cream edge halo + subtle STeP CI Yellow accent shadow */
       paint-order: stroke fill;
       -webkit-text-stroke: 6px #FAF8F3;
       filter:
-        drop-shadow(5px 5px 0px ${escapeHtml(ciYellow)})
-        drop-shadow(2px 2px 0px #141414);
+        drop-shadow(4px 5px 0px ${escapeHtml(ciYellow)});
     }
 
     .logo-spark-left {
@@ -1027,16 +1036,17 @@ export function buildMonthlyHighlightsArtworkHtml(
     }
 
     .pol-sub-desc {
-      margin-top: 2px;
-      font-size: 14.5px;
+      margin-top: 3px;
+      font-size: 14px;
       font-weight: 700;
       color: #292524;
-      line-height: 1.34;
-      max-width: 264px;
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
+      line-height: 1.35;
+      max-width: 282px;
+      /* NEVER truncate or hide characters! Always display 100% complete words & meaning */
+      overflow: visible;
+      word-break: normal;
+      overflow-wrap: break-word;
+      text-wrap: balance;
     }
   </style>
 </head>
@@ -1083,6 +1093,16 @@ export function buildMonthlyHighlightsArtworkHtml(
         while (sz > 23 && wrap.getBoundingClientRect().width > maxW) {
           sz -= 1;
           lines.forEach((l) => (l.style.fontSize = sz + 'px'));
+        }
+        // Also gently scale sub-description font down (never truncating!) if longer than 2 lines
+        const subEl = u.querySelector('.pol-sub-desc');
+        if (subEl) {
+          let subSz = 14;
+          subEl.style.fontSize = subSz + 'px';
+          while (subSz > 11.5 && subEl.getBoundingClientRect().height > 44) {
+            subSz -= 0.5;
+            subEl.style.fontSize = subSz + 'px';
+          }
         }
       }
     }

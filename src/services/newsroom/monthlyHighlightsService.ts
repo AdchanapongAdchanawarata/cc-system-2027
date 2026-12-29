@@ -150,6 +150,40 @@ function scoreCmuStepOrganizationalMilestone(params: {
   return score;
 }
 
+/**
+ * Safely returns a 100% complete Thai/English phrase without EVER cutting mid-word!
+ */
+export function buildWholeWordSubCaption(
+  rawSub: string,
+  fallbackFullSummary: string
+): string {
+  const cleanSub = String(rawSub || "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleanSub.length >= 6) {
+    return cleanSub;
+  }
+
+  const cleanFallback = String(fallbackFullSummary || "")
+    .replace(/[\r\n]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleanFallback) return "";
+
+  // Split ONLY along whitespace boundaries so no Thai or English word is ever sliced in half!
+  const tokens = cleanFallback.split(" ").filter(Boolean);
+  let acc = "";
+  for (const token of tokens) {
+    const candidate = acc ? `${acc} ${token}` : token;
+    if (acc.length >= 20 && candidate.length > 56) {
+      break;
+    }
+    acc = candidate;
+    if (acc.length >= 34) break;
+  }
+  return acc || tokens[0] || "";
+}
+
 function formatDayMonthThaiOnly(yyyyMmDd: string): string {
   const full = formatThaiShortDateFromIso(yyyyMmDd); // e.g. "14 ธ.ค. 2569"
   return full.replace(/\s+\d{4}$/, "").trim(); // "14 ธ.ค."
@@ -440,7 +474,7 @@ export async function prepareMonthlyHighlightsBundle(params: {
 3. มาตรฐานภาษา:
    - ใช้ภาษาคนไทยที่สุภาพ อบอุ่น กระชับ อ่านง่าย เป็นธรรมชาติ และสะท้อนความภาคภูมิใจของทีม STeP มช.
    - คำพาดหัวเด่นใต้กรอบโพลารอยด์ (<BADGE_1> ถึง <BADGE_${pickTarget}>): เขียนเป็นคำสั้นคม แบ่ง 2 บรรทัดด้วยเครื่องหมาย "|" โดยแต่ละบรรทัดยาว 6-10 ตัวอักษร (เช่น "จับมือไทยเบฟ | ปั้นเศรษฐกิจ", "ผนึกการบินไทย | ต่อยอดอาหาร", "รู้ทันไซเบอร์ | รับมือยุค AI", "ลุยลำปาง | พลังงานใหม่", "เชื่อมวิจัย | มหาลัยโลก")
-   - คำโปรยสั้นขยายความใต้พาดหัว (<SUB_1> ถึง <SUB_${pickTarget}>): สรุปใจความสั้นๆ 1 บรรทัด (22-36 ตัวอักษร) ให้อ่านเข้าใจทันทีว่าทำอะไร (เช่น "ลงนาม MOU พัฒนาเศรษฐกิจฐานรากยั่งยืน", "ต่อยอดนวัตกรรมอาหารสู่เที่ยวบินพาณิชย์")
+   - คำโปรยสั้นขยายความใต้พาดหัว (<SUB_1> ถึง <SUB_${pickTarget}>): ต้องเป็นวลีหรือประโยคสั้นที่ "จบความสมบูรณ์ในตัวเอง 100% ห้ามตัดคำค้างเด็ดขาด" ความยาวกระชับประมาณ 22-38 ตัวอักษร (เช่น "ลงนามความร่วมมือพัฒนาเศรษฐกิจฐานราก", "ต่อยอดนวัตกรรมอาหารสู่เที่ยวบินพาณิชย์", "เสริมทักษะรู้เท่าทันภัยไซเบอร์ยุค AI")
    - ป้ายหมวดหมู่สั้นมุมภาพ (<CHIP_1> ถึง <CHIP_${pickTarget}>): บอกประเภทภารกิจสั้นๆ 8-14 ตัวอักษร (เช่น "ความร่วมมือองค์กร", "รางวัลองค์กร", "โครงสร้างพื้นฐาน", "ภารกิจภูมิภาค", "งานบริการวิชาการ")
    - แคปชันโพสต์:
      * <INTRO>: ย่อหน้าเปิด 1-2 บรรทัดสั้นคม ชวนย้อนดูไฮไลต์ภารกิจและความก้าวหน้าสำคัญของ CMU STeP ตลอดเดือน${monthYearThai}
@@ -532,21 +566,16 @@ ${c.message.slice(0, 520)}`
     if (!verifiedDataUri) continue;
 
     const firstLineFallback =
-      cand.message
-        .split(/\r?\n/)[0]
-        .replace(/[^\p{L}\p{M}\p{N}\s]/gu, "")
-        .trim()
-        .slice(0, 22) || "ภารกิจเด่น CMU STeP";
+      buildWholeWordSubCaption("", cand.message.split(/\r?\n/)[0]) ||
+      "ภารกิจเด่น CMU STeP";
 
-    const badgeTag = (
-      extractTag(`BADGE_${slotIdx + 1}`) || firstLineFallback
-    )
+    const badgeTag = (extractTag(`BADGE_${slotIdx + 1}`) || firstLineFallback)
       .replace(/^#\d+\s*/, "")
-      .slice(0, 34);
+      .trim();
 
     const chipCategory = (
-      extractTag(`CHIP_${slotIdx + 1}`) || "ภารกิจ STeP"
-    ).slice(0, 18);
+      extractTag(`CHIP_${slotIdx + 1}`) || "ภารกิจองค์กร"
+    ).trim();
 
     const chipLabel = `${cand.thaiShortDate} • ${chipCategory}`;
     const rawSummary = (
@@ -555,11 +584,10 @@ ${c.message.slice(0, 520)}`
     )
       .replace(/^\d+[.)]\s*/, "")
       .trim();
-    const subCaptionThai = (
-      extractTag(`SUB_${slotIdx + 1}`) || rawSummary.slice(0, 40)
-    )
-      .replace(/\s+/g, " ")
-      .slice(0, 46);
+    const subCaptionThai = buildWholeWordSubCaption(
+      extractTag(`SUB_${slotIdx + 1}`),
+      rawSummary
+    );
 
     items.push({
       titleEn: cand.message.split(/\r?\n/)[0].slice(0, 110),

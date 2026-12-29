@@ -102,6 +102,7 @@ interface ClaudeBudgetStatus {
   limitUsd: number;
   spendUsd: number;
   remainingUsd: number;
+  walletCreditsDepleted?: boolean;
   resetsAt?: string;
   monthlyTokensUsed: number;
   monthlyPromptTokens: number;
@@ -448,6 +449,20 @@ export default function AiNewsroomSandboxHub() {
               style={{ width: `${Math.max(2, budgetPercent)}%` }}
             />
           </div>
+          {claudeBudget?.walletCreditsDepleted && (
+            <div className="mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-[11px] text-amber-900 leading-relaxed">
+              ⚠️ <strong>ตั้งเพดานคีย์ ${claudeBudget.limitUsd.toFixed(2)} สำเร็จแล้ว</strong> แต่ยอดเครดิตคงเหลือจริงในกระเป๋าหลัก OpenRouter (
+              <a
+                href="https://openrouter.ai/settings/credits"
+                target="_blank"
+                rel="noreferrer"
+                className="underline font-bold"
+              >
+                openrouter.ai/settings/credits
+              </a>
+              ) หมดลงชั่วคราว — เมื่อเติมเครดิตเข้ากระเป๋าหลักแล้ว ระบบจะสลับกลับมาใช้ <strong>Claude Opus 5.6 / Sonnet 5.6</strong> เต็มประสิทธิภาพทันทีอัตโนมัติครับ
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">

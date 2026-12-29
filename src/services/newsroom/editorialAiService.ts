@@ -23,6 +23,7 @@ export interface OpenRouterBudgetStatus {
   limitUsd: number;
   spendUsd: number;
   remainingUsd: number;
+  walletCreditsDepleted?: boolean;
   resetsAt?: string;
   monthlyTokensUsed: number;
   monthlyPromptTokens: number;
@@ -46,6 +47,7 @@ const OPENROUTER_CLAUDE_DIGEST_MODELS = [
 
 const GEMINI_FALLBACK_MODELS = [
   "gemini-3-flash-preview",
+  "gemini-2.5-flash-lite",
   "gemini-flash-lite-latest",
 ];
 
@@ -129,17 +131,44 @@ export async function fetchOpenRouterBudgetStatus(
       eb.remaining_usd ?? d.limit_remaining ?? Math.max(0, limitUsd - spendUsd)
     );
 
+    // Quick 1-token pre-auth check to detect if Key Limit is $10 but OpenRouter Account Prepaid Wallet (settings/credits) is $0!
+    let walletCreditsDepleted = false;
+    try {
+      const probe = await fetch(
+        "https://openrouter.ai/api/v1/chat/completions",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${orKey}`,
+          },
+          body: JSON.stringify({
+            model: "anthropic/claude-sonnet-5.6",
+            max_tokens: 900,
+            messages: [{ role: "user", content: "ok" }],
+          }),
+          signal: AbortSignal.timeout(4500),
+        }
+      );
+      if (probe.status === 402) {
+        walletCreditsDepleted = true;
+      }
+    } catch {}
+
     return {
       connected: Boolean(res.ok && d),
       limitUsd,
       spendUsd,
       remainingUsd,
+      walletCreditsDepleted,
       resetsAt: eb.resets_at || undefined,
       monthlyTokensUsed: tokenLedger.totalTokens,
       monthlyPromptTokens: tokenLedger.totalPromptTokens,
       monthlyCompletionTokens: tokenLedger.totalCompletionTokens,
       generationsCount: tokenLedger.generationsCount,
-      modelActive,
+      modelActive: walletCreditsDepleted
+        ? `${modelActive} (รอเติมเครดิตกระเป๋า OpenRouter)`
+        : modelActive,
     };
   } catch (err: any) {
     return {
@@ -211,9 +240,59 @@ async function callClaudeOrFallback(
                 { role: "user", content: userPrompt },
               ],
             }),
-            signal: AbortSignal.timeout(34000),
+            signal: AbortSignal.timeout(28000),
           }
         );
+
+        if (res.status === 402) {
+          // Check if OpenRouter tells us exact remaining affordable tokens (e.g. end-of-wallet)
+          const errJson = await res.json().catch(() => ({}));
+          const errMsg = String(errJson?.error?.message || "");
+          const affordMatch = /can only afford\s+(\d+)/i.exec(errMsg);
+          const affordable = affordMatch ? Number(affordMatch[1]) : 0;
+          if (affordable >= 650 && maxTokens > affordable - 20) {
+            const retryRes = await fetch(
+              "https://openrouter.ai/api/v1/chat/completions",
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${orKey}`,
+                  "HTTP-Referer": "https://ccteam.vercel.app",
+                  "X-Title": "CMU STeP AI Newsroom",
+                },
+                body: JSON.stringify({
+                  model,
+                  temperature,
+                  max_tokens: affordable - 20,
+                  messages: [
+                    { role: "system", content: systemInstruction },
+                    { role: "user", content: userPrompt },
+                  ],
+                }),
+                signal: AbortSignal.timeout(25000),
+              }
+            );
+            if (retryRes.ok) {
+              const rData = await retryRes.json();
+              const rTxt = rData?.choices?.[0]?.message?.content || "";
+              if (rTxt.trim()) {
+                const pTok = Number(rData?.usage?.prompt_tokens || 0);
+                const cTok = Number(rData?.usage?.completion_tokens || 0);
+                const tTok = Number(rData?.usage?.total_tokens || pTok + cTok);
+                return {
+                  text: rTxt,
+                  engineUsed: model,
+                  promptTokens: pTok,
+                  completionTokens: cTok,
+                  totalTokens: tTok,
+                  costUsd: Number(rData?.usage?.cost || 0),
+                };
+              }
+            }
+          }
+          continue;
+        }
 
         if (!res.ok) continue;
         const data = await res.json();
@@ -252,6 +331,10 @@ async function callClaudeOrFallback(
 
   for (const model of GEMINI_FALLBACK_MODELS) {
     try {
+      const genConfig: Record<string, any> = { temperature };
+      if (model.startsWith("gemini-3")) {
+        genConfig.thinkingConfig = { thinkingLevel: "LOW" };
+      }
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
         {
@@ -260,9 +343,9 @@ async function callClaudeOrFallback(
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemInstruction }] },
             contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-            generationConfig: { temperature },
+            generationConfig: genConfig,
           }),
-          signal: AbortSignal.timeout(22000),
+          signal: AbortSignal.timeout(18000),
         }
       );
       if (!res.ok) continue;
@@ -853,9 +936,12 @@ No markdown, no explanation.`;
                 ],
               },
             ],
-            generationConfig: { temperature: 0.1 },
+            generationConfig: {
+              temperature: 0.1,
+              thinkingConfig: { thinkingLevel: "LOW" },
+            },
           }),
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(9000),
         }
       );
       if (res.ok) {

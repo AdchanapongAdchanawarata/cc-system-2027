@@ -786,8 +786,11 @@ interface VerifiedSceneChoice {
 }
 
 /**
- * Stage A (Fast Parallel Network + Vision Audit on ~25KB Thumbnails):
- * Picks 7 DISTINCT (zero-duplicate!) Vision-verified visual assets with exact `(cx, cy)` focal coordinates!
+ * Stage A (Ultra-Fast Single-Call Multimodal Vision Director & Focal-Center Locator):
+ * 1) Searches Pixabay Moving Film Videos for all 7 scenes in parallel (~0.9s)
+ * 2) Pre-assigns 2 distinct candidate clips (Option A & Option B) per scene so ZERO clip ID is EVER duplicated across the 7 scenes!
+ * 3) Downloads their tiny ~25KB preview JPEGs in parallel (~0.6s) and sends ALL candidates in **ONE SINGLE Multimodal AI Vision call** (~2.2s, 1 API request instead of 21 — zero 15-RPM throttling!)
+ *    to pick the best topic-matching clip per scene AND locate its exact `(cx, cy)` focal center for centered 9:16 cropping!
  */
 async function selectSevenUniqueVerifiedScenes(params: {
   storyboard: GeneratedVideoStoryboard;
@@ -797,7 +800,6 @@ async function selectSevenUniqueVerifiedScenes(params: {
   const sceneCount = params.storyboard.scenes.length; // 7
   const baseDur = params.totalDurSec / sceneCount;
 
-  // Gather candidate lists for all 7 scenes in parallel (~1.2s)
   const allCandidateLists = await Promise.all(
     params.storyboard.scenes.map((plan) =>
       gatherCandidatesForScenePlan({
@@ -808,9 +810,18 @@ async function selectSevenUniqueVerifiedScenes(params: {
     )
   );
 
-  // Pre-assign distinct candidate queues & run sequentially-claimed / parallel-audited selection so ZERO assetKey is ever used twice!
-  const usedAssetKeys = new Set<string>();
-  const choices: VerifiedSceneChoice[] = [];
+  // Pre-claim up to 2 unique candidates (A & B) per scene so no two scenes can EVER share the same clip!
+  const claimedKeys = new Set<string>();
+  const sceneOptions: Array<{
+    sceneIdx: number;
+    durationSec: number;
+    plan: SceneVisualPlan;
+    options: VisualCandidate[];
+  }> = [];
+
+  const allFlattenedMoving = allCandidateLists
+    .flat()
+    .filter((c) => c.kind === "video");
 
   for (let sIdx = 0; sIdx < sceneCount; sIdx++) {
     const dur =
@@ -818,87 +829,170 @@ async function selectSevenUniqueVerifiedScenes(params: {
         ? Number((params.totalDurSec - baseDur * (sceneCount - 1)).toFixed(3))
         : Number(baseDur.toFixed(3));
     const plan = params.storyboard.scenes[sIdx];
-    const pool = allCandidateLists[sIdx].filter(
-      (c) => !usedAssetKeys.has(c.assetKey)
-    );
+    const avail = allCandidateLists[sIdx]
+      .filter((c) => !claimedKeys.has(c.assetKey))
+      .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "video" ? -1 : 1));
 
-    // Prefer moving videos first (`kind === "video"`)
-    pool.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "video" ? -1 : 1));
-
-    let picked: VerifiedSceneChoice | null = null;
-    // Audit up to 3 top candidates in parallel using their lightweight ~25KB thumbnail!
-    const topBatch = pool.slice(0, 3);
-    if (topBatch.length > 0) {
-      const batchAudits = await Promise.all(
-        topBatch.map(async (cand) => {
-          const thumbUrl = cand.thumbnailUrl || cand.downloadUrl;
-          try {
-            const tr = await fetch(thumbUrl, {
-              headers: { "User-Agent": "Mozilla/5.0 Chrome/131.0" },
-              signal: AbortSignal.timeout(2800),
-            });
-            if (!tr.ok) return null;
-            const tBuf = Buffer.from(await tr.arrayBuffer());
-            if (tBuf.length < 2500) return null;
-            const cType =
-              (tr.headers.get("content-type") || "").split(";")[0].trim() ||
-              "image/jpeg";
-            if (!cType.startsWith("image/")) return null;
-
-            const audit = await auditVisualAndDetectFocalCenter({
-              imageBuffer: tBuf,
-              mimeType: cType,
-              storyTopicEn: params.storyboard.storyTopicSummaryEn,
-              sceneQueryEn: plan.primaryQueryEn,
-              narrationThai: plan.narrationContextThai,
-              isAnimalStory: params.storyboard.isAnimalStory,
-              settings: params.settings,
-            });
-            return { cand, audit };
-          } catch {
-            return null;
-          }
-        })
+    const pickedOpts: VisualCandidate[] = [];
+    for (const c of avail) {
+      if (pickedOpts.length >= 2) break;
+      claimedKeys.add(c.assetKey);
+      pickedOpts.push(c);
+    }
+    if (pickedOpts.length === 0) {
+      const extra = allFlattenedMoving.find(
+        (c) => !claimedKeys.has(c.assetKey)
       );
-
-      const winner = batchAudits.find((x) => x && x.audit.pass);
-      if (winner) {
-        usedAssetKeys.add(winner.cand.assetKey);
-        picked = {
-          sceneIdx: sIdx,
-          durationSec: dur,
-          candidate: winner.cand,
-          cx: winner.audit.cx,
-          cy: winner.audit.cy,
-        };
+      if (extra) {
+        claimedKeys.add(extra.assetKey);
+        pickedOpts.push(extra);
       }
     }
-
-    // If top 3 were all rejected by Vision, pick the next unused moving video from any related scene pool
-    if (!picked) {
-      const crossPool = allCandidateLists
-        .flat()
-        .filter((c) => !usedAssetKeys.has(c.assetKey) && c.kind === "video");
-      const fallbackCand =
-        pool.find((c) => !usedAssetKeys.has(c.assetKey)) || crossPool[0];
-      if (fallbackCand) {
-        usedAssetKeys.add(fallbackCand.assetKey);
-        picked = {
-          sceneIdx: sIdx,
-          durationSec: dur,
-          candidate: fallbackCand,
-          cx: 50,
-          cy: 45,
-        };
-      }
-    }
-
-    if (picked) {
-      choices.push(picked);
+    if (pickedOpts.length > 0) {
+      sceneOptions.push({
+        sceneIdx: sIdx,
+        durationSec: dur,
+        plan,
+        options: pickedOpts,
+      });
     }
   }
 
-  return choices;
+  // Fetch all ~25KB preview thumbnails concurrently (~0.6s)
+  const thumbMap = new Map<string, { b64: string; mime: string }>();
+  await Promise.all(
+    sceneOptions
+      .flatMap((so) => so.options)
+      .map(async (cand) => {
+        const tUrl = cand.thumbnailUrl || cand.downloadUrl;
+        try {
+          const r = await fetch(tUrl, {
+            headers: { "User-Agent": "Mozilla/5.0 Chrome/131.0" },
+            signal: AbortSignal.timeout(2400),
+          });
+          if (!r.ok) return;
+          const cType =
+            (r.headers.get("content-type") || "").split(";")[0].trim() ||
+            "image/jpeg";
+          if (!cType.startsWith("image/")) return;
+          const buf = Buffer.from(await r.arrayBuffer());
+          if (buf.length >= 2000 && buf.length <= 1_500_000) {
+            thumbMap.set(cand.assetKey, {
+              b64: buf.toString("base64"),
+              mime: cType,
+            });
+          }
+        } catch {}
+      })
+  );
+
+  // Build ONE SINGLE Multimodal Vision prompt covering all 7 scenes!
+  const geminiParts: any[] = [];
+  const animalRule = params.storyboard.isAnimalStory
+    ? ""
+    : " NEVER pick any option showing lab rats, mice, rodents, or insects!";
+
+  geminiParts.push({
+    text: `You are the Visual Director for a 9:16 vertical science news video Reel about: "${params.storyboard.storyTopicSummaryEn}".
+For each scene below, choose the better option ("A" or "B") that:
+1) Best matches the spoken Thai narration and expected visual subject,
+2) Has ZERO burned-in text, watermarks, or charts,${animalRule}
+3) And locate the exact center ("cx": 0..100 left-to-right, "cy": 0..100 top-to-bottom) of the main focal object (e.g. the wine/whiskey glass itself, the human face, the brain scan, the pipette/microscope) so our 9:16 vertical crop places that object dead-center without cutting it off!`,
+  });
+
+  for (const so of sceneOptions) {
+    geminiParts.push({
+      text: `\n--- SCENE ${so.sceneIdx + 1} (Narration: "${so.plan.narrationContextThai}" | Subject: "${so.plan.primaryQueryEn}") ---`,
+    });
+    so.options.forEach((opt, oIdx) => {
+      const letter = oIdx === 0 ? "A" : "B";
+      const th = thumbMap.get(opt.assetKey);
+      if (th) {
+        geminiParts.push({ text: `Scene ${so.sceneIdx + 1} Option ${letter}:` });
+        geminiParts.push({
+          inlineData: { mimeType: th.mime, data: th.b64 },
+        });
+      }
+    });
+  }
+
+  geminiParts.push({
+    text: `\nReturn ONLY valid JSON array with one object per scene:
+[{"scene": 1, "pick": "A", "cx": 50, "cy": 45}, ...]`,
+  });
+
+  const decisionMap = new Map<number, { pick: "A" | "B"; cx: number; cy: number }>();
+  const geminiKey =
+    process.env.GEMINI_API_KEY ||
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+    "";
+
+  if (geminiKey) {
+    for (const gModel of [
+      "gemini-2.5-flash-lite",
+      "gemini-flash-lite-latest",
+      "gemini-3-flash-preview",
+    ]) {
+      try {
+        const genConfig: Record<string, any> = { temperature: 0 };
+        if (gModel.startsWith("gemini-3")) {
+          genConfig.thinkingConfig = { thinkingLevel: "LOW" };
+        }
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${gModel}:generateContent?key=${geminiKey}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ role: "user", parts: geminiParts }],
+              generationConfig: genConfig,
+            }),
+            signal: AbortSignal.timeout(8500),
+          }
+        );
+        if (!res.ok) continue;
+        const d = await res.json();
+        const txt =
+          d?.candidates?.[0]?.content?.parts
+            ?.map((p: any) => p.text || "")
+            .join("") || "";
+        const arrMatch = /\[[\s\S]*\]/.exec(txt);
+        if (arrMatch) {
+          const parsed = JSON.parse(arrMatch[0]);
+          if (Array.isArray(parsed)) {
+            for (const row of parsed) {
+              const scNum = Number(row?.scene);
+              if (scNum >= 1 && scNum <= 10) {
+                decisionMap.set(scNum - 1, {
+                  pick: String(row?.pick || "A").toUpperCase() === "B" ? "B" : "A",
+                  cx: Number.isFinite(Number(row?.cx))
+                    ? Math.min(92, Math.max(8, Math.round(Number(row.cx))))
+                    : 50,
+                  cy: Number.isFinite(Number(row?.cy))
+                    ? Math.min(88, Math.max(12, Math.round(Number(row.cy))))
+                    : 45,
+                });
+              }
+            }
+            break;
+          }
+        }
+      } catch {}
+    }
+  }
+
+  return sceneOptions.map((so) => {
+    const dec = decisionMap.get(so.sceneIdx);
+    const chosenCand =
+      dec?.pick === "B" && so.options[1] ? so.options[1] : so.options[0];
+    return {
+      sceneIdx: so.sceneIdx,
+      durationSec: so.durationSec,
+      candidate: chosenCand,
+      cx: dec?.cx ?? 50,
+      cy: dec?.cy ?? 45,
+    };
+  });
 }
 
 /**

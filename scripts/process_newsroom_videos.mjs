@@ -224,26 +224,39 @@ async function generateScriptWithClaudeOrGemini(post, settings, geminiKey) {
   }
 
   if (!rawText.trim() && geminiKey) {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${geminiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: sys }] },
-          contents: [{ role: "user", parts: [{ text: user }] }],
-          generationConfig: {
-            temperature: 0.5,
-            thinkingConfig: { thinkingLevel: "LOW" },
-          },
-        }),
-        signal: AbortSignal.timeout(20000),
-      }
-    );
-    const d = await res.json();
-    rawText =
-      d?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") ||
-      "";
+    for (const gModel of [
+      "gemini-3-flash-preview",
+      "gemini-3.8-flash-preview",
+      "gemini-2.5-flash-lite",
+      "gemini-flash-lite-latest",
+    ]) {
+      try {
+        const genConfig = { temperature: 0.45 };
+        if (gModel.startsWith("gemini-3")) {
+          genConfig.thinkingConfig = { thinkingLevel: "LOW" };
+        }
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${gModel}:generateContent?key=${geminiKey}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: sys }] },
+              contents: [{ role: "user", parts: [{ text: user }] }],
+              generationConfig: genConfig,
+            }),
+            signal: AbortSignal.timeout(22000),
+          }
+        );
+        if (!res.ok) continue;
+        const d = await res.json();
+        rawText =
+          d?.candidates?.[0]?.content?.parts
+            ?.map((p) => p.text || "")
+            .join("") || "";
+        if (rawText.trim()) break;
+      } catch {}
+    }
   }
 
   const extract = (tag) => {

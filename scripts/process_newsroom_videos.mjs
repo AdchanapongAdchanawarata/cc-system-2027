@@ -169,11 +169,12 @@ async function generateScriptWithClaudeOrGemini(post, settings, geminiKey) {
 1. ความยาวรวมทั้ง 8 ช่วงเมื่ออ่านออกเสียงปกติต้องพอดี ~28-32 วินาที
 2. อ่าน CUE_1 ถึง CUE_8 ต่อกันต้องเป็นเรื่องเล่าที่ลื่นไหลเหมือนคนคุยให้เพื่อนฟัง เข้าใจง่าย 100% ห้ามใช้ศัพท์เทคนิคยาก ห้ามมีคำอังกฤษแปลกปลอมคั่นประโยคไทย
 3. แต่ละช่วงแบ่งซับไตเติล 2 บรรทัดด้วยเครื่องหมาย "|" โดย "ห้ามฉีกคำภาษาไทยกลางคำเด็ดขาด!" (บรรทัดละ 14-26 ตัวอักษร)
-4. เลือกหมวดภาพ <BROLL_CAT> จาก: agritech_food, health_biotech, smart_tech
+4. เลือกหมวดภาพ <BROLL_CAT> จาก: agritech_food, health_biotech, smart_tech และระบุคำค้นหาฟุตเทจวิดีโอภาษาอังกฤษ <BROLL_KEYWORDS> 3 คำสั้นๆ ที่ตรงกับเนื้อหาข่าวนี้จริง (เช่น brain neuron, microscope research, laboratory)
 5. เขียน <CAPTION> 3-4 ย่อหน้าสั้นๆ อ่านง่าย ห้ามมีข้อย่อย • และห้ามมีลิงก์ URL ใดๆ พร้อม <HASHTAGS> 3 คำไทย
 
 ส่งคำตอบตามแท็กนี้เท่านั้น:
 <BROLL_CAT>agritech_food</BROLL_CAT>
+<BROLL_KEYWORDS>keyword1, keyword2, keyword3</BROLL_KEYWORDS>
 <CUE_1>บรรทัดบน | บรรทัดล่าง</CUE_1>
 <CUE_2>บรรทัดบน | บรรทัดล่าง</CUE_2>
 <CUE_3>บรรทัดบน | บรรทัดล่าง</CUE_3>
@@ -288,13 +289,21 @@ async function generateScriptWithClaudeOrGemini(post, settings, geminiKey) {
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
+  const brollKeywords = extract("BROLL_KEYWORDS")
+    .split(",")
+    .map((s) => s.replace(/[^a-zA-Z0-9\s]/g, " ").trim())
+    .filter((s) => s.length >= 3)
+    .slice(0, 3);
+
   const extraTags = extract("HASHTAGS")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
     .split(/[\s,]+/)
-    .map((t) => t.trim())
+    .map((t) => t.replace(/^#+/, "").replace(/[^A-Za-z0-9_\u0E00-\u0E7F]/g, "").trim())
     .filter(Boolean)
-    .map((t) => (t.startsWith("#") ? t : `#${t}`))
+    .map((t) => `#${t}`)
     .filter(
       (t) =>
+        t.length > 1 &&
         !["#step", "#cmustep", "#makeinnovationsimple", "#มช", "#cmu"].includes(
           t.toLowerCase()
         )
@@ -311,7 +320,57 @@ async function generateScriptWithClaudeOrGemini(post, settings, geminiKey) {
   ].join(" ");
 
   const captionText = `${capBody}\n\nที่มา: ${webName}\n${hashtags}`;
-  return { cues, brollCategory, captionText };
+  return { cues, brollCategory, brollKeywords, captionText };
+}
+
+async function searchTopicMatchedWikimediaBroll(keywords) {
+  const results = [];
+  const seenUrls = new Set();
+  for (const kw of keywords || []) {
+    try {
+      const u = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+        `${kw} webm`
+      )}&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|size&format=json`;
+      const r = await fetch(u, {
+        headers: {
+          "User-Agent":
+            "CmuStepEduReelBot/1.0 (https://step.cmu.ac.th; contact: info@step.cmu.ac.th)",
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!r.ok) continue;
+      const j = await r.json();
+      for (const p of Object.values(j?.query?.pages || {})) {
+        const titleLower = String(p.title || "").toLowerCase();
+        // Skip interviews, lectures, subtitles, slides, animations with labels, or Apis_on_Adonidia
+        if (
+          /interview|lecture|talk|subtitle|caption|diagram|chart|logo|intro|adonidia|wikipedia|wikimedia|spoken/i.test(
+            titleLower
+          )
+        ) {
+          continue;
+        }
+        const ii = (p.imageinfo || [])[0] || {};
+        const vUrl = String(ii.url || "");
+        if (
+          /\.webm$/i.test(vUrl) &&
+          (ii.width || 0) >= 720 &&
+          (ii.size || 0) > 400_000 &&
+          (ii.size || 0) < 28_000_000 &&
+          !seenUrls.has(vUrl)
+        ) {
+          seenUrls.add(vUrl);
+          results.push({
+            name: `dyn_${results.length + 1}`,
+            url: vUrl,
+            ss: "1.5",
+          });
+          if (results.length >= 4) return results;
+        }
+      }
+    } catch {}
+  }
+  return results;
 }
 
 /**
@@ -374,8 +433,11 @@ async function verifyClipZeroBurnedInText(clipMp4Path, ffmpegBin, geminiKey) {
 
 async function main() {
   const sbUrl = getEnvVar("NEXT_PUBLIC_SUPABASE_URL");
-  const sbKey = getEnvVar("NEXT_PUBLIC_SUPABASE_ANON_KEY");
-  const geminiKey = getEnvVar("GEMINI_API_KEY");
+  const sbKey =
+    getEnvVar("SUPABASE_SERVICE_ROLE_KEY") ||
+    getEnvVar("NEXT_PUBLIC_SUPABASE_ANON_KEY");
+  const geminiKey =
+    getEnvVar("GEMINI_API_KEY") || getEnvVar("GOOGLE_GENERATIVE_AI_API_KEY");
   const appOrigin =
     getEnvVar("NEXT_PUBLIC_APP_URL") || "https://ccteam.vercel.app";
 
@@ -408,7 +470,8 @@ async function main() {
   }
 
   const settings = JSON.parse(sRow.target_value);
-  const posts = JSON.parse(qRow.target_value);
+  const rawQueue = JSON.parse(qRow.target_value);
+  const posts = Array.isArray(rawQueue) ? rawQueue : rawQueue.posts || [];
   const pendingVideos = posts.filter((p) => p.status === "video_rendering");
 
   if (pendingVideos.length === 0) {
@@ -453,7 +516,7 @@ async function main() {
 
     try {
       // 1. Compose 30s Thai script & caption
-      const { cues, brollCategory, captionText } =
+      const { cues, brollCategory, brollKeywords, captionText } =
         await generateScriptWithClaudeOrGemini(post, settings, geminiKey);
 
       // 2. Synthesize 1-pass seamless Thai voiceover with ElevenLabs Mart (2rg92Q2u0RWu8LiUcLQA) + millisecond timestamps!
@@ -615,13 +678,18 @@ async function main() {
       }
       await browser.close();
 
-      // 4. Download & Vision-Audit clean text-free B-roll clips
-      const pool =
+      // 4. Download & Vision-Audit clean text-free B-roll clips (Topic-Matched Dynamic Search -> Verified Raw Fallback)
+      const dynamicCandidates = await searchTopicMatchedWikimediaBroll(
+        brollKeywords
+      );
+      const fallbackPool =
         CLEAN_VERIFIED_BROLL_POOLS[brollCategory] ||
         CLEAN_VERIFIED_BROLL_POOLS.agritech_food;
+      const pool = [...dynamicCandidates, ...fallbackPool];
       const verifiedClipPaths = [];
 
       for (const item of pool) {
+        if (verifiedClipPaths.length >= 4) break;
         const rawDest = path.join(workDir, `${item.name}.webm`);
         for (let att = 1; att <= 3; att++) {
           await new Promise((r) => setTimeout(r, att * 1200));
@@ -895,11 +963,14 @@ async function main() {
         msgSend?.result?.message_id || vidSend.result?.message_id;
       post.updatedAt = new Date().toISOString();
 
+      const nextQueuePayload = Array.isArray(rawQueue)
+        ? JSON.stringify(posts)
+        : JSON.stringify({ ...rawQueue, posts });
       await fetch(`${sbUrl}/rest/v1/okr_settings?id=eq.${qRow.id}`, {
         method: "PATCH",
         headers: sbHeaders,
         body: JSON.stringify({
-          target_value: JSON.stringify(posts),
+          target_value: nextQueuePayload,
           is_active: true,
         }),
       });

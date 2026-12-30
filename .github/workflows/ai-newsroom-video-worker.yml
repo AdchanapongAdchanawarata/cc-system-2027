@@ -2,8 +2,8 @@ name: CMU STeP AI Newsroom Video Reel Renderer Worker
 
 on:
   schedule:
-    # Auto-polls queued video_rendering jobs after topic selection in Telegram (especially Friday approval window & weekdays)
-    - cron: '*/10 3-11 * * 1-5'
+    # Auto-polls queued video_rendering jobs every 10 minutes across 07:00-23:59 BKK (00:00-16:59 UTC) every day
+    - cron: '*/10 0-16 * * *'
   workflow_dispatch:
     inputs:
       post_id:

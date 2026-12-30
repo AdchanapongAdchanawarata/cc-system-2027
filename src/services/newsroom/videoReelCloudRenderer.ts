@@ -64,20 +64,22 @@ function countVisibleBaseChars(text: string): number {
 }
 
 interface VideoSceneCue {
+  beatIdx: number; // 0..6 (locks each spoken cue 1-to-1 to its exact visual beat!)
   line1: string;
   line2: string;
   spoken: string;
 }
 
-interface SceneVisualPlan {
+interface CoupledStoryBeatPlan {
+  beatIdx: number;
   primaryQueryEn: string;
   backupQueryEn: string;
   narrationContextThai: string;
 }
 
 interface GeneratedVideoStoryboard {
-  cues: VideoSceneCue[]; // 11-12 cues (~45 seconds total)
-  scenes: SceneVisualPlan[]; // 7 distinct scenes (~6.4s each = ~45s)
+  cues: VideoSceneCue[]; // ~12-14 cues (~45s total)
+  beats: CoupledStoryBeatPlan[]; // 7 distinct audio-visual beats locked to spoken timestamps
   storyTopicSummaryEn: string;
   isAnimalStory: boolean;
   captionText: string;
@@ -121,13 +123,13 @@ async function callEditorialLlm(
             body: JSON.stringify({
               model,
               temperature: 0.45,
-              max_tokens: 1850,
+              max_tokens: 1950,
               messages: [
                 { role: "system", content: sys },
                 { role: "user", content: user },
               ],
             }),
-            signal: AbortSignal.timeout(14000),
+            signal: AbortSignal.timeout(13000),
           }
         );
         if (res.status === 402) {
@@ -148,69 +150,56 @@ async function callEditorialLlm(
     process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
     "";
   if (geminiKey) {
-    for (const gModel of [
+    const models = [
+      "gemini-3-flash-preview",
       "gemini-2.5-flash-lite",
       "gemini-flash-lite-latest",
-      "gemini-3-flash-preview",
-    ]) {
-      try {
-        const genConfig: Record<string, any> = { temperature: 0.45 };
-        if (gModel.startsWith("gemini-3")) {
-          genConfig.thinkingConfig = { thinkingLevel: "LOW" };
-        }
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${gModel}:generateContent?key=${geminiKey}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: sys }] },
-              contents: [{ role: "user", parts: [{ text: user }] }],
-              generationConfig: genConfig,
-            }),
-            signal: AbortSignal.timeout(13000),
+      "gemini-3.1-flash-lite-preview",
+    ];
+    for (let pass = 0; pass < 2; pass++) {
+      if (pass === 1) await new Promise((r) => setTimeout(r, 2200));
+      for (const gModel of models) {
+        try {
+          const genConfig: Record<string, any> = { temperature: 0.45 };
+          if (gModel.startsWith("gemini-3")) {
+            genConfig.thinkingConfig = { thinkingLevel: "LOW" };
           }
-        );
-        if (!res.ok) continue;
-        const d = await res.json();
-        const txt =
-          d?.candidates?.[0]?.content?.parts
-            ?.map((p: any) => p.text || "")
-            .join("") || "";
-        if (txt.trim()) return txt;
-      } catch {}
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${gModel}:generateContent?key=${geminiKey}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: sys }] },
+                contents: [{ role: "user", parts: [{ text: user }] }],
+                generationConfig: genConfig,
+              }),
+              signal: AbortSignal.timeout(12000),
+            }
+          );
+          if (!res.ok) continue;
+          const d = await res.json();
+          const txt =
+            d?.candidates?.[0]?.content?.parts
+              ?.map((p: any) => p.text || "")
+              .join("") || "";
+          if (txt.trim()) return txt;
+        } catch {}
+      }
     }
   }
 
   throw new Error("AI Storyboard Engine ไม่ตอบสนองในขณะนี้");
 }
 
-async function fetchArticleExcerptAndPressImages(sourceUrl: string): Promise<{
-  excerpt: string;
-  articleImages: string[];
-}> {
-  const articleImages: string[] = [];
-  let excerpt = "";
+async function fetchArticleExcerpt(sourceUrl: string): Promise<string> {
   try {
     const r = await fetch(sourceUrl, {
       headers: { "User-Agent": "Mozilla/5.0 Chrome/131.0" },
-      signal: AbortSignal.timeout(6500),
+      signal: AbortSignal.timeout(6000),
     });
-    if (!r.ok) return { excerpt, articleImages };
+    if (!r.ok) return "";
     const html = await r.text();
-
-    for (const metaRe of [
-      /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i,
-      /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i,
-    ]) {
-      const mm = metaRe.exec(html);
-      if (mm?.[1]) {
-        try {
-          articleImages.push(new URL(mm[1], sourceUrl).href);
-        } catch {}
-      }
-    }
-
     const scope =
       /<article\b[^>]*>([\s\S]*?)<\/article>/i.exec(html)?.[1] || html;
     const ps: string[] = [];
@@ -220,75 +209,78 @@ async function fetchArticleExcerptAndPressImages(sourceUrl: string): Promise<{
       const t = m[1].replace(/<[^>]+>/g, "").trim();
       if (t.length >= 60) ps.push(t);
     }
-    excerpt = ps.join("\n").slice(0, 3400);
-  } catch {}
-  return { excerpt, articleImages };
+    return ps.join("\n").slice(0, 3400);
+  } catch {
+    return "";
+  }
 }
 
-async function generate45SecVideoStoryboard(
+/**
+ * Generates 7 Coupled Audio-Visual Story Beats (~45 seconds total):
+ * Every Beat pairs its exact 2 spoken Thai subtitle cues (`B1_CUE1`, `B1_CUE2`)
+ * WITH the exact concrete 2-word cinema visual noun (`B1_VIS`) showing on screen while those exact words are spoken!
+ */
+async function generate45SecCoupledStoryboard(
   post: NewsroomPostRecord,
   settings: NewsroomSettings
-): Promise<{ storyboard: GeneratedVideoStoryboard; articleImages: string[] }> {
+): Promise<GeneratedVideoStoryboard> {
   const webName = formatCleanWebsiteSourceName(
     post.sourceName,
     post.photoCredit,
     post.sourceUrl
   );
-  const { excerpt, articleImages } = await fetchArticleExcerptAndPressImages(
-    post.sourceUrl
-  );
-  if (post.sourceImageUrl && !articleImages.includes(post.sourceImageUrl)) {
-    articleImages.unshift(post.sourceImageUrl);
-  }
+  const excerpt = await fetchArticleExcerpt(post.sourceUrl);
 
-  const sys = `คุณคือนักเขียนบทและผู้กำกับภาพวิดีโอสั้นความยาว 45 วินาที (Reels 45s) มืออาชีพของ CMU STeP
-หน้าที่ของคุณคือเขียนบทพากย์ภาษาไทย 12 ช่วงซับไตเติล (CUE_1 ถึง CUE_12) ที่เล่าเรื่องอย่างครบถ้วน สมบูรณ์ ลึกซึ้งแต่เข้าใจง่ายมากเหมือนเพื่อนเล่าให้ฟังในเทคเดียว (~43-47 วินาที) พร้อมออกแบบ "ฟุตเทจวิดีโอเคลื่อนไหว 7 ฉากที่ไม่ซ้ำกันเลย (SCENE_1 ถึง SCENE_7)" ให้ตรงกับเนื้อหาที่กำลังพูดในแต่ละช่วง 100%
+  const sys = `คุณคือนักเขียนบทและผู้กำกับภาพสารคดีสั้นความยาว 45 วินาที (Reels 45s) มืออาชีพของ CMU STeP
+หน้าที่ของคุณคือวางโครงเรื่องเป็น "7 ช่วงจังหวะ (7 Story Beats)" โดยในแต่ละ Beat จะผูก "ภาพฟุตเทจวิดีโอที่เห็นบนจอ" เข้ากับ "ประโยคเสียงพากย์ที่ได้ยินในวินาทีนั้น" แบบ 1 ต่อ 1 เพื่อให้ภาพตรงกับคำพูดทุกวินาที 100%!
 
-กฎเหล็กบทพากย์ 45 วินาที (12 ช่วงซับไตเติล):
-1. ความยาวรวมทั้ง 12 ช่วงเมื่อผู้บรรยายอ่านออกเสียงปกติ ต้องพอดี ~43-47 วินาที (แต่ละ CUE เป็น 1 ประโยคที่สมบูรณ์ มีเนื้อหาสาระชัดเจน ยาวประมาณ 28-44 ตัวอักษร แบ่งเป็น 2 บรรทัดด้วย "|")
-2. โครงสร้างการเล่าเรื่อง 12 ช่วงให้สมบูรณ์ครบถ้วน:
-   - CUE 1-2: เปิดประเด็นชวนสงสัยที่เชื่อมกับชีวิตจริงของคนฟังทันที
-   - CUE 3-4: อธิบายปัญหาเดิมที่คนส่วนใหญ่เผชิญหรือเข้าใจผิดมาตลอด
-   - CUE 5-7: เจาะลึกสิ่งที่ทีมวิจัยค้นพบใหม่ (ที่ไหน ค้นพบกลไกอะไร อธิบายด้วยภาษามนุษย์ 100% ไม่ใช้ศัพท์เทคนิคยาก)
-   - CUE 8-10: อธิบายว่ากลไกนี้ส่งผลอย่างไร ทำไมถึงเปลี่ยนความเข้าใจเดิม และมีหลักฐาน/ผลลัพธ์ชัดเจนอย่างไร
-   - CUE 11-12: สรุปประโยชน์ต่อผู้คน การแพทย์ เกษตรกร หรืออนาคตการรักษา/ประยุกต์ใช้จริงอย่างอบอุ่นน่าติดตาม
-3. ในแต่ละ CUE แบ่งซับไตเติล 2 บรรทัดด้วย "|" โดย "ห้ามฉีกคำภาษาไทยกลางคำเด็ดขาด!" (บรรทัดละ 14-24 ตัวอักษร) และห้ามมีคำอังกฤษแปลกปลอมคั่นประโยคไทย
+กฎเหล็กของบทพากย์ 45 วินาที (7 Beats × Beat ละ 2 ประโยคสั้น = 14 ช่วงซับไตเติล):
+1. เมื่ออ่าน B1_CUE1 ถึง B7_CUE2 ต่อเนื่องกัน ต้องเป็นเรื่องเล่าภาษาพูดคนไทยที่ลื่นไหล เป็นธรรมชาติ สุภาพ เข้าใจง่ายรวดเดียวจบ ความยาวเสียงพากย์รวม ~42-47 วินาที:
+   - Beat 1 (เปิดเรื่องใกล้ตัว): ชวนตั้งคำถามที่คนทั่วไปเห็นภาพทันที
+   - Beat 2 (ปัญหาที่เคยเจอ): ทำไมเรื่องนี้ถึงแก้ยากหรือคนมักเข้าใจผิด
+   - Beat 3 (จุดเริ่มต้นการค้นพบ): ทีมวิจัยจากที่ไหนเข้าไปศึกษาเรื่องอะไร
+   - Beat 4 (สิ่งที่ค้นพบจริง): เจอกลไกหรือตัวแปรสำคัญอะไร (อธิบายด้วยคำคนทั่วไป 100% ไม่ใช้ศัพท์เทคนิคยาก)
+   - Beat 5 (หลักการทำงาน): กลไกนั้นทำงานหรือส่งผลอย่างไรให้เห็นภาพชัด
+   - Beat 6 (ผลลัพธ์และหลักฐาน): ผลการศึกษานี้ชี้ชัดอะไร เปลี่ยนความเข้าใจเดิมอย่างไร
+   - Beat 7 (ประโยชน์ต่อผู้คน): ต่อยอดสู่การรักษา สุขภาพ เกษตร หรือชีวิตจริงในอนาคตอย่างไร
+2. ในแต่ละ CUE แบ่งซับไตเติล 2 บรรทัดด้วย "|" โดย "ห้ามฉีกคำภาษาไทยกลางคำเด็ดขาด!" (บรรทัดละ 13-22 ตัวอักษร กระชับอ่านง่าย) และห้ามมีคำอังกฤษแปลกปลอมคั่นประโยคไทย
 
-กฎเหล็กการกำกับฟุตเทจวิดีโอ 7 ฉาก (SCENE_1..SCENE_7 — ห้ามซ้ำกันเด็ดขาด!):
-1. แต่ละฉากให้ระบุคำค้นหาคลิปวิดีโอสต็อกภาษาอังกฤษ 2 ชุดคั่นด้วย "|" คือ: "คำค้นหลัก 2-3 คำ | คำค้นสำรอง 2 คำ"
-2. คำค้นต้องเป็นภาพคนจริง/สถานที่จริง/อุปกรณ์จริงในคลัง Stock Video ระดับมืออาชีพที่สื่อความหมายตรงกับประโยคที่พูดในฉากนั้น เช่น:
-   - "pouring wine glass | whiskey glass bar"
-   - "man stressed headache | person thinking night"
-   - "brain mri scan | neurology brain"
-   - "scientist laboratory pipette | researcher test tube"
-   - "microscope laboratory | biology cell microscope"
-   - "medical technology screen | dna research lab"
-   - "doctor talking patient | happy healthy person"
-3. ห้ามค้นหาหรือใช้ภาพ "หนูทดลอง (rat/mouse)", แมลง, หรือสัตว์ทดลองในข่าวสุขภาพ/สมองของมนุษย์เด็ดขาด! (ยกเว้นข่าวนั้นเป็นข่าวสัตว์โดยตรงเท่านั้น) และทั้ง 7 ฉากต้องเป็นมุมภาพที่แตกต่างกันทั้งหมด ห้ามซ้ำคำค้นเดียวกัน!
-4. เขียน <CAPTION> 4 ย่อหน้าสั้นๆ อ่านง่าย ได้ใจความครบถ้วน ห้ามมีข้อย่อย • ห้ามมีลิงก์ URL และ <HASHTAGS> คำไทย 3 คำ
+กฎเหล็กของการเลือกคำค้นฟุตเทจวิดีโอ <B1_VIS> ถึง <B7_VIS> (สำคัญที่สุด!):
+1. ในแต่ละ Beat ให้เขียนคำค้น Stock Video ภาษาอังกฤษแบบ "คำนามรูปธรรม 2 คำที่เห็นเป็นภาพชัดเจน" จำนวน 2 ทางเลือกคั่นด้วย "|" ("คำค้นหลัก 2 คำ | คำค้นสำรอง 2 คำ") ที่ **แสดงภาพตรงกับประโยคที่กำลังพูดใน Beat นั้นทันที!**
+   ตัวอย่างข่าวสมองกับการดื่มแอลกอฮอล์:
+   - พูดเรื่องดื่มสุรา/เลิกเหล้า -> "pouring wine | whiskey glass" (ห้ามใช้คำนามธรรมอย่าง addiction หรือ habit เพราะจะได้คลิปคนยืนข้างประตูบ้านที่ไม่เกี่ยว!)
+   - พูดเรื่องอาการโหยหา/ความเครียด -> "stressed man | headache man"
+   - พูดเรื่องสมองคนดื่มสุรา -> "brain scan | mri hospital"
+   - พูดเรื่องทีมนักวิจัยศึกษาโปรตีน -> "scientist pipette | medical researcher"
+   - พูดเรื่องจุดเชื่อมต่อเซลล์ประสาท -> "neurons brain | microscope lab"
+   - พูดเรื่องการวิเคราะห์ระดับโมเลกุล -> "dna research | laboratory microscope"
+   - พูดเรื่องแนวทางบำบัดรักษาผู้ป่วย -> "doctor patient | medical consultation"
+2. ทั้ง 7 Beats ต้องใช้คำค้นที่แตกต่างกันทั้งหมด ห้ามซ้ำภาพเดิม และห้ามใช้ภาพ "หนูทดลอง (rat/mouse)" หรือสัตว์ไม่เกี่ยวข้องในข่าวสุขภาพมนุษย์เด็ดขาด!
 
 ส่งคำตอบตามแท็กนี้เท่านั้น:
-<TOPIC_EN>1-sentence English summary of the human-centric story topic</TOPIC_EN>
+<TOPIC_EN>1-sentence concrete English summary of the human-centric story</TOPIC_EN>
 <IS_ANIMAL_STORY>NO</IS_ANIMAL_STORY>
-<SCENE_1>primary 2-3 English words | backup 2 English words</SCENE_1>
-<SCENE_2>primary 2-3 English words | backup 2 English words</SCENE_2>
-<SCENE_3>primary 2-3 English words | backup 2 English words</SCENE_3>
-<SCENE_4>primary 2-3 English words | backup 2 English words</SCENE_4>
-<SCENE_5>primary 2-3 English words | backup 2 English words</SCENE_5>
-<SCENE_6>primary 2-3 English words | backup 2 English words</SCENE_6>
-<SCENE_7>primary 2-3 English words | backup 2 English words</SCENE_7>
-<CUE_1>บรรทัดบน | บรรทัดล่าง</CUE_1>
-<CUE_2>บรรทัดบน | บรรทัดล่าง</CUE_2>
-<CUE_3>บรรทัดบน | บรรทัดล่าง</CUE_3>
-<CUE_4>บรรทัดบน | บรรทัดล่าง</CUE_4>
-<CUE_5>บรรทัดบน | บรรทัดล่าง</CUE_5>
-<CUE_6>บรรทัดบน | บรรทัดล่าง</CUE_6>
-<CUE_7>บรรทัดบน | บรรทัดล่าง</CUE_7>
-<CUE_8>บรรทัดบน | บรรทัดล่าง</CUE_8>
-<CUE_9>บรรทัดบน | บรรทัดล่าง</CUE_9>
-<CUE_10>บรรทัดบน | บรรทัดล่าง</CUE_10>
-<CUE_11>บรรทัดบน | บรรทัดล่าง</CUE_11>
-<CUE_12>บรรทัดบน | บรรทัดล่าง</CUE_12>
+<B1_VIS>concrete 2 words | backup 2 words</B1_VIS>
+<B1_CUE1>บรรทัดบน | บรรทัดล่าง</B1_CUE1>
+<B1_CUE2>บรรทัดบน | บรรทัดล่าง</B1_CUE2>
+<B2_VIS>concrete 2 words | backup 2 words</B2_VIS>
+<B2_CUE1>บรรทัดบน | บรรทัดล่าง</B2_CUE1>
+<B2_CUE2>บรรทัดบน | บรรทัดล่าง</B2_CUE2>
+<B3_VIS>concrete 2 words | backup 2 words</B3_VIS>
+<B3_CUE1>บรรทัดบน | บรรทัดล่าง</B3_CUE1>
+<B3_CUE2>บรรทัดบน | บรรทัดล่าง</B3_CUE2>
+<B4_VIS>concrete 2 words | backup 2 words</B4_VIS>
+<B4_CUE1>บรรทัดบน | บรรทัดล่าง</B4_CUE1>
+<B4_CUE2>บรรทัดบน | บรรทัดล่าง</B4_CUE2>
+<B5_VIS>concrete 2 words | backup 2 words</B5_VIS>
+<B5_CUE1>บรรทัดบน | บรรทัดล่าง</B5_CUE1>
+<B5_CUE2>บรรทัดบน | บรรทัดล่าง</B5_CUE2>
+<B6_VIS>concrete 2 words | backup 2 words</B6_VIS>
+<B6_CUE1>บรรทัดบน | บรรทัดล่าง</B6_CUE1>
+<B6_CUE2>บรรทัดบน | บรรทัดล่าง</B6_CUE2>
+<B7_VIS>concrete 2 words | backup 2 words</B7_VIS>
+<B7_CUE1>บรรทัดบน | บรรทัดล่าง</B7_CUE1>
+<B7_CUE2>บรรทัดบน | บรรทัดล่าง</B7_CUE2>
 <CAPTION>...</CAPTION>
 <HASHTAGS>#แท็ก1 #แท็ก2 #แท็ก3</HASHTAGS>`;
 
@@ -304,56 +296,57 @@ ${excerpt || post.sourceSummary}`;
     return (m?.[1] || "").trim();
   };
 
-  const cues: VideoSceneCue[] = [];
-  for (let i = 1; i <= 12; i++) {
-    const raw = extract(`CUE_${i}`).replace(/[\r\n]+/g, " ").trim();
-    if (!raw) continue;
-    const parts = raw
-      .split("|")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const line1 = parts[0] || raw;
-    const line2 = parts[1] || "";
-    const spoken = [line1, line2]
-      .filter(Boolean)
-      .join(" ")
-      .replace(/([\u0E00-\u0E7F])\s+and\s+([\u0E00-\u0E7F])/gi, "$1 และ $2")
-      .replace(/\s{2,}/g, " ")
-      .trim();
-    cues.push({ line1, line2, spoken });
-  }
-
-  if (cues.length < 8) {
-    throw new Error("สร้างบทพากย์วิดีโอ 45 วินาทีไม่ครบถ้วน");
-  }
-
   const isAnimalStory =
     extract("IS_ANIMAL_STORY").toUpperCase() === "YES" ||
     /\b(bee|bees|dog|cat|wildlife|bird|whale|fish|elephant|animal|livestock|cattle)\b/i.test(
       post.sourceTitle
     );
 
-  const scenes: SceneVisualPlan[] = [];
-  for (let s = 1; s <= 7; s++) {
-    const rawScene = extract(`SCENE_${s}`);
-    const [pRaw, bRaw] = rawScene.split("|").map((x) =>
+  const cues: VideoSceneCue[] = [];
+  const beats: CoupledStoryBeatPlan[] = [];
+
+  for (let b = 1; b <= 7; b++) {
+    const beatIdx = b - 1;
+    const rawVis = extract(`B${b}_VIS`);
+    const [pRaw, bRaw] = rawVis.split("|").map((x) =>
       String(x || "")
         .replace(/[^a-zA-Z0-9\s]/g, " ")
         .replace(/\s{2,}/g, " ")
         .trim()
     );
-    const cueStartIdx = Math.min(
-      cues.length - 1,
-      Math.floor(((s - 1) * cues.length) / 7)
-    );
-    scenes.push({
+
+    const beatSpokenParts: string[] = [];
+    for (const sub of [1, 2]) {
+      const rawCue = extract(`B${b}_CUE${sub}`)
+        .replace(/[\r\n]+/g, " ")
+        .trim();
+      if (!rawCue) continue;
+      const parts = rawCue
+        .split("|")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const line1 = parts[0] || rawCue;
+      const line2 = parts[1] || "";
+      const spoken = [line1, line2]
+        .filter(Boolean)
+        .join(" ")
+        .replace(/([\u0E00-\u0E7F])\s+and\s+([\u0E00-\u0E7F])/gi, "$1 และ $2")
+        .replace(/\s{2,}/g, " ")
+        .trim();
+      cues.push({ beatIdx, line1, line2, spoken });
+      beatSpokenParts.push(spoken);
+    }
+
+    beats.push({
+      beatIdx,
       primaryQueryEn: pRaw || "scientist laboratory",
       backupQueryEn: bRaw || "medical research",
-      narrationContextThai: cues
-        .slice(cueStartIdx, cueStartIdx + 2)
-        .map((c) => c.spoken)
-        .join(" "),
+      narrationContextThai: beatSpokenParts.join(" "),
     });
+  }
+
+  if (cues.length < 8) {
+    throw new Error("สร้างบทพากย์วิดีโอ 45 วินาทีไม่ครบถ้วน");
   }
 
   const capBody = extract("CAPTION")
@@ -394,190 +387,22 @@ ${excerpt || post.sourceSummary}`;
   ].join(" ");
 
   return {
-    storyboard: {
-      cues,
-      scenes,
-      storyTopicSummaryEn: extract("TOPIC_EN") || post.sourceTitle,
-      isAnimalStory,
-      captionText: `${capBody}\n\nที่มา: ${webName}\n${hashtags}`,
-    },
-    articleImages,
+    cues,
+    beats,
+    storyTopicSummaryEn: extract("TOPIC_EN") || post.sourceTitle,
+    isAnimalStory,
+    captionText: `${capBody}\n\nที่มา: ${webName}\n${hashtags}`,
   };
 }
 
 interface VisualCandidate {
-  assetKey: string; // Unique dedup key (e.g. "pixabay_vid:257265" or URL)
+  assetKey: string;
   kind: "video" | "photo";
   downloadUrl: string;
-  thumbnailUrl?: string; // Fast ~25KB preview JPEG for instant AI Vision audit + focal crop BEFORE downloading .mp4!
+  thumbnailUrl?: string;
   tags?: string;
+  popularityScore: number;
   label: string;
-}
-
-interface VisionAuditAndFocalResult {
-  pass: boolean;
-  cx: number; // 0..100 horizontal center of main subject so 9:16 crop centers the glass/face/device perfectly!
-  cy: number; // 0..100 vertical center of main subject
-}
-
-/**
- * Combined AI Multimodal Vision Relevance Judge + Smart Focal-Center Locator:
- * 1) Rejects burned-in text/subtitles/watermarks/charts
- * 2) Rejects lab rats/mice/animals on human stories & rejects visually unrelated clips
- * 3) Returns exact `(cx, cy)` (0-100) center of the primary visual subject (e.g. wine/whiskey glass, face, brain, microscope)
- *    so `16:9 -> 9:16` cropping NEVER slices the subject off on the left or right edge!
- */
-async function auditVisualAndDetectFocalCenter(params: {
-  imageBuffer: Buffer;
-  mimeType: string;
-  storyTopicEn: string;
-  sceneQueryEn: string;
-  narrationThai: string;
-  isAnimalStory: boolean;
-  settings: NewsroomSettings;
-}): Promise<VisionAuditAndFocalResult> {
-  const b64 = params.imageBuffer.toString("base64");
-  const animalBanRule = params.isAnimalStory
-    ? ""
-    : "\n- IMMEDIATELY REJECT (pass: false) if the image shows lab rats, mice, rodents, insects, or animals!";
-
-  const prompt = `Audit this candidate visual frame for a 9:16 vertical news video Reel and locate its main focal subject.
-Story topic: "${params.storyTopicEn}"
-Current spoken narration: "${params.narrationThai}"
-Expected visual subject: "${params.sceneQueryEn}"
-
-Reject rules (set "pass": false if ANY apply):
-- Has overlaid words, subtitles, title cards, watermarks, charts/graphs with text labels, or website UI.
-- Visually unrelated to the story or spoken narration (e.g. cartoons, 3D abstract sci-fi slop, random unrelated plants/food, maps, book covers).${animalBanRule}
-- Main object is so blurry or cut off that it makes a poor visual.
-
-If valid ("pass": true), locate the exact center of the SINGLE most important focal object (e.g. the glass/drink itself, the brain scan, the scientist/microscope, the person's face) as percentages 0..100 ("cx": 0=left..100=right, "cy": 0=top..100=bottom).
-Return ONLY valid JSON:
-{"pass": true, "cx": 50, "cy": 45}`;
-
-  const parseAuditJson = (raw: string): VisionAuditAndFocalResult | null => {
-    const m = /\{[\s\S]*?\}/.exec(raw || "");
-    if (!m) return null;
-    try {
-      const obj = JSON.parse(m[0]);
-      const pass = Boolean(obj.pass);
-      const cx = Number.isFinite(Number(obj.cx))
-        ? Math.min(92, Math.max(8, Math.round(Number(obj.cx))))
-        : 50;
-      const cy = Number.isFinite(Number(obj.cy))
-        ? Math.min(88, Math.max(12, Math.round(Number(obj.cy))))
-        : 45;
-      return { pass, cx, cy };
-    } catch {
-      return null;
-    }
-  };
-
-  const orKey = (params.settings.openRouterApiKey || "").trim();
-  if (isOpenRouterAvailable(orKey)) {
-    for (const vModel of [
-      "anthropic/claude-haiku-5.5",
-      "anthropic/claude-sonnet-5.6",
-    ]) {
-      try {
-        const res = await fetch(
-          "https://openrouter.ai/api/v1/chat/completions",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${orKey}`,
-            },
-            body: JSON.stringify({
-              model: vModel,
-              temperature: 0,
-              max_tokens: 60,
-              messages: [
-                {
-                  role: "user",
-                  content: [
-                    { type: "text", text: prompt },
-                    {
-                      type: "image_url",
-                      image_url: {
-                        url: `data:${params.mimeType};base64,${b64}`,
-                      },
-                    },
-                  ],
-                },
-              ],
-            }),
-            signal: AbortSignal.timeout(4500),
-          }
-        );
-        if (res.status === 402) {
-          openRouter402CircuitTrippedAt = Date.now();
-          break;
-        }
-        if (res.ok) {
-          const d = await res.json();
-          const parsed = parseAuditJson(
-            String(d?.choices?.[0]?.message?.content || "")
-          );
-          if (parsed) return parsed;
-        }
-      } catch {}
-    }
-  }
-
-  const geminiKey =
-    process.env.GEMINI_API_KEY ||
-    process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
-    "";
-  if (geminiKey) {
-    for (const gModel of [
-      "gemini-2.5-flash-lite",
-      "gemini-flash-lite-latest",
-      "gemini-3-flash-preview",
-    ]) {
-      try {
-        const genConfig: Record<string, any> = { temperature: 0 };
-        if (gModel.startsWith("gemini-3")) {
-          genConfig.thinkingConfig = { thinkingLevel: "LOW" };
-        }
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${gModel}:generateContent?key=${geminiKey}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [
-                {
-                  role: "user",
-                  parts: [
-                    { text: prompt },
-                    {
-                      inlineData: {
-                        mimeType: params.mimeType,
-                        data: b64,
-                      },
-                    },
-                  ],
-                },
-              ],
-              generationConfig: genConfig,
-            }),
-            signal: AbortSignal.timeout(5000),
-          }
-        );
-        if (!res.ok) continue;
-        const d = await res.json();
-        const txt =
-          d?.candidates?.[0]?.content?.parts
-            ?.map((p: any) => p.text || "")
-            .join("") || "";
-        const parsed = parseAuditJson(txt);
-        if (parsed) return parsed;
-      } catch {}
-    }
-  }
-
-  return { pass: true, cx: 50, cy: 45 };
 }
 
 async function searchPixabayMovingVideos(
@@ -593,23 +418,35 @@ async function searchPixabayMovingVideos(
         pixabayKey
       )}&q=${encodeURIComponent(
         queryEn
-      )}&video_type=film&safesearch=true&per_page=7`,
+      )}&video_type=film&safesearch=true&per_page=10`,
       { signal: AbortSignal.timeout(4000) }
     );
     if (!r.ok) return [];
     const j = await r.json();
+    const queryWords = queryEn
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length >= 3);
+
     for (const hit of j?.hits || []) {
-      const tags = String(hit?.tags || "");
+      const tags = String(hit?.tags || "").toLowerCase();
+      // Reject amateur low-view home clips & unrelated animals/costumes/horror
+      if ((hit?.views || 0) < 400 && (hit?.downloads || 0) < 50) continue;
       if (
         !isAnimalStory &&
-        /\b(rat|rats|mouse|mice|rodent|hamster|guinea pig|insect|spider|worm)\b/i.test(
+        /\b(rat|rats|mouse|mice|rodent|hamster|guinea pig|insect|spider|worm|cat|dog|monkey|halloween|horror|costume)\b/i.test(
           tags
         )
       ) {
         continue;
       }
+
+      // Boost clips whose tags explicitly contain our concrete query nouns!
+      const tagMatches = queryWords.filter((w) => tags.includes(w)).length;
+      const popularityScore =
+        tagMatches * 10000 + Math.min(9000, Number(hit?.downloads || 0));
+
       const vids = hit?.videos || {};
-      // Pick the sweet-spot HD stream (960x540 .. 1280x720, typically 1-4MB) so 7 moving clips download & decode in ~3s!
       const chosenStream =
         [vids.tiny, vids.small, vids.medium].find(
           (s) => s?.url && (s.width || 0) >= 960 && (s.width || 0) <= 1366
@@ -620,7 +457,7 @@ async function searchPixabayMovingVideos(
       const thumb =
         chosenStream?.thumbnail ||
         vids.small?.thumbnail ||
-        vids.medium?.thumbnail;
+        vids.tiny?.thumbnail;
       if (chosenStream?.url) {
         list.push({
           assetKey: `pixabay_vid:${hit.id}`,
@@ -628,16 +465,17 @@ async function searchPixabayMovingVideos(
           downloadUrl: chosenStream.url,
           thumbnailUrl: thumb,
           tags,
+          popularityScore,
           label: `pixabay_video:${hit.id}:${queryEn}`,
         });
       }
     }
   } catch {}
-  return list;
+  return list.sort((a, b) => b.popularityScore - a.popularityScore);
 }
 
-async function gatherCandidatesForScenePlan(params: {
-  plan: SceneVisualPlan;
+async function gatherCandidatesForBeat(params: {
+  beat: CoupledStoryBeatPlan;
   isAnimalStory: boolean;
   settings: NewsroomSettings;
 }): Promise<VisualCandidate[]> {
@@ -647,23 +485,17 @@ async function gatherCandidatesForScenePlan(params: {
     process.env.PIXABAY_API_KEY ||
     ""
   ).trim();
-  const pexelsKey = (
-    params.settings.pexelsApiKey ||
-    process.env.PEXELS_API_KEY ||
-    ""
-  ).trim();
 
-  // 1. Primary & Backup Moving Cinema Videos from Pixabay Film API (Real Camera Footage!)
   const [pxPrimary, pxBackup] = await Promise.all([
     searchPixabayMovingVideos(
-      params.plan.primaryQueryEn,
+      params.beat.primaryQueryEn,
       pixabayKey,
       params.isAnimalStory
     ),
-    params.plan.backupQueryEn &&
-    params.plan.backupQueryEn !== params.plan.primaryQueryEn
+    params.beat.backupQueryEn &&
+    params.beat.backupQueryEn !== params.beat.primaryQueryEn
       ? searchPixabayMovingVideos(
-          params.plan.backupQueryEn,
+          params.beat.backupQueryEn,
           pixabayKey,
           params.isAnimalStory
         )
@@ -671,199 +503,77 @@ async function gatherCandidatesForScenePlan(params: {
   ]);
   candidates.push(...pxPrimary, ...pxBackup);
 
-  // If primary 3-word query was too narrow on Pixabay, also try the last 2 core words so moving video coverage is ~100%!
-  if (candidates.length < 3 && pixabayKey) {
-    const words = params.plan.primaryQueryEn.split(/\s+/).filter(Boolean);
-    if (words.length >= 2) {
-      const broader = await searchPixabayMovingVideos(
-        words.slice(-2).join(" "),
-        pixabayKey,
-        params.isAnimalStory
-      );
-      candidates.push(...broader);
-    }
-  }
-
-  // 2. Optional Pexels Moving Video API (if key ever present)
-  if (pexelsKey) {
-    try {
-      const r = await fetch(
-        `https://api.pexels.com/videos/search?query=${encodeURIComponent(
-          params.plan.primaryQueryEn
-        )}&orientation=portrait&size=medium&per_page=4`,
-        {
-          headers: { Authorization: pexelsKey },
-          signal: AbortSignal.timeout(4000),
-        }
-      );
-      if (r.ok) {
-        const j = await r.json();
-        for (const v of j?.videos || []) {
-          const files: any[] = Array.isArray(v?.video_files)
-            ? v.video_files
-            : [];
-          const best =
-            files.find(
-              (f) =>
-                f.file_type === "video/mp4" &&
-                (f.height || 0) >= 720 &&
-                (f.height || 0) <= 1920
-            ) || files.find((f) => f.file_type === "video/mp4");
-          if (best?.link) {
-            candidates.push({
-              assetKey: `pexels_vid:${v.id}`,
-              kind: "video",
-              downloadUrl: best.link,
-              thumbnailUrl: v.image,
-              label: `pexels_video:${v.id}`,
-            });
-          }
-        }
-      }
-    } catch {}
-  }
-
-  // 3. Wikimedia Commons HD Videos & High-Res Photography Fallback (only if moving stock videos didn't match)
-  const coreWords = params.plan.primaryQueryEn
-    .split(/\s+/)
-    .filter((w) => w.length >= 3)
-    .slice(0, 2)
-    .join(" ");
-  if (candidates.length < 3 && coreWords) {
-    try {
-      const pu = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-        `filetype:bitmap ${coreWords}`
-      )}&gsrnamespace=6&gsrlimit=5&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&format=json`;
-      const pr = await fetch(pu, {
-        headers: {
-          "User-Agent":
-            "CmuStepEduReelBot/1.0 (https://step.cmu.ac.th; contact: info@step.cmu.ac.th)",
-        },
-        signal: AbortSignal.timeout(3000),
-      });
-      if (pr.ok) {
-        const pj = await pr.json();
-        for (const p of Object.values<any>(pj?.query?.pages || {})) {
-          const title = String(p?.title || "");
-          if (
-            !params.isAnimalStory &&
-            /\b(rat|rats|mouse|mice|rodent)\b/i.test(title)
-          ) {
-            continue;
-          }
-          const ii = (p?.imageinfo || [])[0] || {};
-          const fastUrl = String(ii.thumburl || ii.url || "");
-          if (
-            fastUrl &&
-            /^image\/(jpeg|png|webp)$/i.test(ii.mime || "") &&
-            (ii.width || 0) >= 850 &&
-            (ii.height || 0) >= 550 &&
-            !/diagram|chart|graph|map|logo|icon|page|text|table|poster|document/i.test(
-              title
-            )
-          ) {
-            candidates.push({
-              assetKey: `wiki_img:${title}`,
-              kind: "photo",
-              downloadUrl: fastUrl,
-              thumbnailUrl: fastUrl,
-              label: `wikimedia_photo:${title.slice(0, 40)}`,
-            });
-          }
-        }
-      }
-    } catch {}
-  }
-
-  return candidates;
+  // Deduplicate within this beat's pool
+  const seen = new Set<string>();
+  return candidates.filter((c) => {
+    if (seen.has(c.assetKey)) return false;
+    seen.add(c.assetKey);
+    return true;
+  });
 }
 
-interface VerifiedSceneChoice {
-  sceneIdx: number;
-  durationSec: number;
+interface VerifiedBeatVisualChoice {
+  beatIdx: number;
   candidate: VisualCandidate;
   cx: number;
   cy: number;
 }
 
 /**
- * Stage A (Ultra-Fast Single-Call Multimodal Vision Director & Focal-Center Locator):
- * 1) Searches Pixabay Moving Film Videos for all 7 scenes in parallel (~0.9s)
- * 2) Pre-assigns 2 distinct candidate clips (Option A & Option B) per scene so ZERO clip ID is EVER duplicated across the 7 scenes!
- * 3) Downloads their tiny ~25KB preview JPEGs in parallel (~0.6s) and sends ALL candidates in **ONE SINGLE Multimodal AI Vision call** (~2.2s, 1 API request instead of 21 — zero 15-RPM throttling!)
- *    to pick the best topic-matching clip per scene AND locate its exact `(cx, cy)` focal center for centered 9:16 cropping!
+ * Single-Call Multimodal AI Vision Visual Director:
+ * Evaluates 3 distinct high-grade moving video options (A, B, C) for each of the 7 Spoken Beats
+ * so every single beat gets a clip that genuinely matches the spoken Thai words AND gets exact `(cx, cy)` focal cropping!
  */
-async function selectSevenUniqueVerifiedScenes(params: {
+async function selectSevenBeatSyncedMovingClips(params: {
   storyboard: GeneratedVideoStoryboard;
-  totalDurSec: number;
   settings: NewsroomSettings;
-}): Promise<VerifiedSceneChoice[]> {
-  const sceneCount = params.storyboard.scenes.length; // 7
-  const baseDur = params.totalDurSec / sceneCount;
-
-  const allCandidateLists = await Promise.all(
-    params.storyboard.scenes.map((plan) =>
-      gatherCandidatesForScenePlan({
-        plan,
+}): Promise<VerifiedBeatVisualChoice[]> {
+  const allBeatPools = await Promise.all(
+    params.storyboard.beats.map((beat) =>
+      gatherCandidatesForBeat({
+        beat,
         isAnimalStory: params.storyboard.isAnimalStory,
         settings: params.settings,
       })
     )
   );
 
-  // Pre-claim up to 2 unique candidates (A & B) per scene so no two scenes can EVER share the same clip!
   const claimedKeys = new Set<string>();
-  const sceneOptions: Array<{
-    sceneIdx: number;
-    durationSec: number;
-    plan: SceneVisualPlan;
+  const beatOptionGroups: Array<{
+    beat: CoupledStoryBeatPlan;
     options: VisualCandidate[];
   }> = [];
 
-  const allFlattenedMoving = allCandidateLists
-    .flat()
-    .filter((c) => c.kind === "video");
+  const allFallbackMoving = allBeatPools.flat();
 
-  for (let sIdx = 0; sIdx < sceneCount; sIdx++) {
-    const dur =
-      sIdx === sceneCount - 1
-        ? Number((params.totalDurSec - baseDur * (sceneCount - 1)).toFixed(3))
-        : Number(baseDur.toFixed(3));
-    const plan = params.storyboard.scenes[sIdx];
-    const avail = allCandidateLists[sIdx]
-      .filter((c) => !claimedKeys.has(c.assetKey))
-      .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "video" ? -1 : 1));
-
-    const pickedOpts: VisualCandidate[] = [];
+  for (let bIdx = 0; bIdx < params.storyboard.beats.length; bIdx++) {
+    const beat = params.storyboard.beats[bIdx];
+    const avail = allBeatPools[bIdx].filter(
+      (c) => !claimedKeys.has(c.assetKey)
+    );
+    const opts: VisualCandidate[] = [];
     for (const c of avail) {
-      if (pickedOpts.length >= 2) break;
+      if (opts.length >= 3) break;
       claimedKeys.add(c.assetKey);
-      pickedOpts.push(c);
+      opts.push(c);
     }
-    if (pickedOpts.length === 0) {
-      const extra = allFlattenedMoving.find(
-        (c) => !claimedKeys.has(c.assetKey)
-      );
+    if (opts.length === 0) {
+      const extra = allFallbackMoving.find((c) => !claimedKeys.has(c.assetKey));
       if (extra) {
         claimedKeys.add(extra.assetKey);
-        pickedOpts.push(extra);
+        opts.push(extra);
       }
     }
-    if (pickedOpts.length > 0) {
-      sceneOptions.push({
-        sceneIdx: sIdx,
-        durationSec: dur,
-        plan,
-        options: pickedOpts,
-      });
+    if (opts.length > 0) {
+      beatOptionGroups.push({ beat, options: opts });
     }
   }
 
-  // Fetch all ~25KB preview thumbnails concurrently (~0.6s)
+  // Download tiny ~20KB preview JPEGs concurrently (~0.6s)
   const thumbMap = new Map<string, { b64: string; mime: string }>();
   await Promise.all(
-    sceneOptions
-      .flatMap((so) => so.options)
+    beatOptionGroups
+      .flatMap((g) => g.options)
       .map(async (cand) => {
         const tUrl = cand.thumbnailUrl || cand.downloadUrl;
         try {
@@ -877,7 +587,7 @@ async function selectSevenUniqueVerifiedScenes(params: {
             "image/jpeg";
           if (!cType.startsWith("image/")) return;
           const buf = Buffer.from(await r.arrayBuffer());
-          if (buf.length >= 2000 && buf.length <= 1_500_000) {
+          if (buf.length >= 2000 && buf.length <= 1_200_000) {
             thumbMap.set(cand.assetKey, {
               b64: buf.toString("base64"),
               mime: cType,
@@ -887,29 +597,28 @@ async function selectSevenUniqueVerifiedScenes(params: {
       })
   );
 
-  // Build ONE SINGLE Multimodal Vision prompt covering all 7 scenes!
   const geminiParts: any[] = [];
-  const animalRule = params.storyboard.isAnimalStory
-    ? ""
-    : " NEVER pick any option showing lab rats, mice, rodents, or insects!";
-
   geminiParts.push({
-    text: `You are the Visual Director for a 9:16 vertical science news video Reel about: "${params.storyboard.storyTopicSummaryEn}".
-For each scene below, choose the better option ("A" or "B") that:
-1) Best matches the spoken Thai narration and expected visual subject,
-2) Has ZERO burned-in text, watermarks, or charts,${animalRule}
-3) And locate the exact center ("cx": 0..100 left-to-right, "cy": 0..100 top-to-bottom) of the main focal object (e.g. the wine/whiskey glass itself, the human face, the brain scan, the pipette/microscope) so our 9:16 vertical crop places that object dead-center without cutting it off!`,
+    text: `You are the TV Documentary Visual Director for a 9:16 vertical news Reel about: "${params.storyboard.storyTopicSummaryEn}".
+For each Beat 1..7 below, examine Options A, B, C and pick the ONE option that:
+1) Visually matches the exact spoken Thai sentence for that beat (reject amateur home/bedroom clips, clothing brand logos, off-topic stock models, or animals/rats),
+2) Has clean professional cinema framing with zero burned-in text,
+3) And return the exact center ("cx": 0..100 left-to-right, "cy": 0..100 top-to-bottom) of the main focal object (e.g. the wine/whiskey glass itself, the brain scan, the microscope/pipette, the doctor/patient) so our 9:16 vertical crop places that object dead-center!`,
   });
 
-  for (const so of sceneOptions) {
+  const letters = ["A", "B", "C"] as const;
+  for (const grp of beatOptionGroups) {
     geminiParts.push({
-      text: `\n--- SCENE ${so.sceneIdx + 1} (Narration: "${so.plan.narrationContextThai}" | Subject: "${so.plan.primaryQueryEn}") ---`,
+      text: `\n=== BEAT ${grp.beat.beatIdx + 1} | Spoken Thai: "${grp.beat.narrationContextThai}" | Target visual: "${grp.beat.primaryQueryEn}" ===`,
     });
-    so.options.forEach((opt, oIdx) => {
-      const letter = oIdx === 0 ? "A" : "B";
+    grp.options.forEach((opt, idx) => {
       const th = thumbMap.get(opt.assetKey);
       if (th) {
-        geminiParts.push({ text: `Scene ${so.sceneIdx + 1} Option ${letter}:` });
+        geminiParts.push({
+          text: `Beat ${grp.beat.beatIdx + 1} Option ${letters[idx]} (tags: ${
+            opt.tags || ""
+          }):`,
+        });
         geminiParts.push({
           inlineData: { mimeType: th.mime, data: th.b64 },
         });
@@ -918,11 +627,14 @@ For each scene below, choose the better option ("A" or "B") that:
   }
 
   geminiParts.push({
-    text: `\nReturn ONLY valid JSON array with one object per scene:
-[{"scene": 1, "pick": "A", "cx": 50, "cy": 45}, ...]`,
+    text: `\nReturn ONLY valid JSON array:
+[{"beat": 1, "pick": "A", "cx": 50, "cy": 45}, ...]`,
   });
 
-  const decisionMap = new Map<number, { pick: "A" | "B"; cx: number; cy: number }>();
+  const decisionMap = new Map<
+    number,
+    { pick: "A" | "B" | "C"; cx: number; cy: number }
+  >();
   const geminiKey =
     process.env.GEMINI_API_KEY ||
     process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
@@ -930,9 +642,9 @@ For each scene below, choose the better option ("A" or "B") that:
 
   if (geminiKey) {
     for (const gModel of [
+      "gemini-3-flash-preview",
       "gemini-2.5-flash-lite",
       "gemini-flash-lite-latest",
-      "gemini-3-flash-preview",
     ]) {
       try {
         const genConfig: Record<string, any> = { temperature: 0 };
@@ -948,7 +660,7 @@ For each scene below, choose the better option ("A" or "B") that:
               contents: [{ role: "user", parts: geminiParts }],
               generationConfig: genConfig,
             }),
-            signal: AbortSignal.timeout(8500),
+            signal: AbortSignal.timeout(9000),
           }
         );
         if (!res.ok) continue;
@@ -962,10 +674,13 @@ For each scene below, choose the better option ("A" or "B") that:
           const parsed = JSON.parse(arrMatch[0]);
           if (Array.isArray(parsed)) {
             for (const row of parsed) {
-              const scNum = Number(row?.scene);
-              if (scNum >= 1 && scNum <= 10) {
-                decisionMap.set(scNum - 1, {
-                  pick: String(row?.pick || "A").toUpperCase() === "B" ? "B" : "A",
+              const bNum = Number(row?.beat);
+              const rawPick = String(row?.pick || "A").toUpperCase();
+              const pick: "A" | "B" | "C" =
+                rawPick === "C" ? "C" : rawPick === "B" ? "B" : "A";
+              if (bNum >= 1 && bNum <= 10) {
+                decisionMap.set(bNum - 1, {
+                  pick,
                   cx: Number.isFinite(Number(row?.cx))
                     ? Math.min(92, Math.max(8, Math.round(Number(row.cx))))
                     : 50,
@@ -982,13 +697,12 @@ For each scene below, choose the better option ("A" or "B") that:
     }
   }
 
-  return sceneOptions.map((so) => {
-    const dec = decisionMap.get(so.sceneIdx);
-    const chosenCand =
-      dec?.pick === "B" && so.options[1] ? so.options[1] : so.options[0];
+  return beatOptionGroups.map((grp) => {
+    const dec = decisionMap.get(grp.beat.beatIdx);
+    const pickIdx = dec?.pick === "C" ? 2 : dec?.pick === "B" ? 1 : 0;
+    const chosenCand = grp.options[pickIdx] || grp.options[0];
     return {
-      sceneIdx: so.sceneIdx,
-      durationSec: so.durationSec,
+      beatIdx: grp.beat.beatIdx,
       candidate: chosenCand,
       cx: dec?.cx ?? 50,
       cy: dec?.cy ?? 45,
@@ -997,119 +711,47 @@ For each scene below, choose the better option ("A" or "B") that:
 }
 
 /**
- * Stage B: Downloads the winning asset and encodes a 720x1280 (9:16 HD) segment
- * using AI Vision's exact `(cx, cy)` focal-center crop so objects (wine glasses, faces, brain scans, microscopes)
- * are ALWAYS centered inside the vertical frame!
+ * Builds the Seamless Feathered Master Frame PNG (720x1280 RGBA) from `vdo_template/16_9_frame.png`:
+ * - Keeps the exact top yellow bar & exact bottom STeP CMU black logo from `vdo_template/16_9_frame.png`
+ * - Replaces Illustrator's milky-white linear gradient edge with a pure `#FFD300` 16-stop cubic ease-in feather (`t^2.6`)
+ *   so there is ZERO harsh border line on dark or bright footage!
  */
-async function downloadAndEncodeFocalCroppedScene(params: {
-  choice: VerifiedSceneChoice;
-  workDir: string;
-  ffmpegBin: string;
-}): Promise<string> {
-  const { choice, workDir, ffmpegBin } = params;
-  const outMp4 = path.join(workDir, `scene_${choice.sceneIdx + 1}.mp4`);
-
-  const res = await fetch(choice.candidate.downloadUrl, {
-    headers: { "User-Agent": "Mozilla/5.0 Chrome/131.0" },
-    signal: AbortSignal.timeout(7000),
-  });
-  if (!res.ok) {
-    throw new Error(`Download failed for ${choice.candidate.label}`);
-  }
-  const buf = Buffer.from(await res.arrayBuffer());
-
-  const cxFrac = (choice.cx / 100).toFixed(3);
-  const cyFrac = (choice.cy / 100).toFixed(3);
-  // Focal-centered 9:16 crop: scales to cover 720x1280, then centers crop window directly on `(iw*cxFrac, ih*cyFrac)` clamped safely in bounds!
-  const focalCropFilter = `scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280:'min(max(iw*${cxFrac}-360,0),iw-720)':'min(max(ih*${cyFrac}-640,0),ih-1280)',fps=24,setsar=1,format=yuv420p`;
-
-  if (choice.candidate.kind === "video") {
-    const ext = choice.candidate.downloadUrl.toLowerCase().includes(".webm")
-      ? "webm"
-      : "mp4";
-    const rawVid = path.join(workDir, `raw_v_${choice.sceneIdx + 1}.${ext}`);
-    fs.writeFileSync(rawVid, buf);
-
-    execFileSync(
-      ffmpegBin,
-      [
-        "-y",
-        "-stream_loop",
-        "-1",
-        "-i",
-        rawVid,
-        "-t",
-        choice.durationSec.toFixed(3),
-        "-vf",
-        focalCropFilter,
-        "-an",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "ultrafast",
-        "-crf",
-        "20",
-        outMp4,
-      ],
-      { stdio: "ignore" }
+function renderSeamlessFeatheredMasterFramePng(templatePath: string): Buffer {
+  const rawTplB64 = fs.readFileSync(templatePath).toString("base64");
+  const stops: string[] = [];
+  for (let i = 0; i <= 16; i++) {
+    const t = i / 16;
+    const alpha = i === 16 ? 1 : Math.pow(t, 2.6);
+    stops.push(
+      `<stop offset="${(t * 100).toFixed(
+        1
+      )}%" stop-color="#FFD300" stop-opacity="${alpha.toFixed(4)}" />`
     );
-    return outMp4;
   }
 
-  // Photo fallback with focal-centered crop + smooth documentary camera zoom
-  const rawImg = path.join(workDir, `raw_i_${choice.sceneIdx + 1}.jpg`);
-  const croppedImg = path.join(workDir, `crop_i_${choice.sceneIdx + 1}.jpg`);
-  fs.writeFileSync(rawImg, buf);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280" viewBox="0 0 720 1280">
+  <defs>
+    <clipPath id="keepTopAndBottomLogo">
+      <rect x="0" y="0" width="720" height="36" />
+      <rect x="0" y="1140" width="720" height="140" />
+    </clipPath>
+    <linearGradient id="seamlessYellowFeather" x1="0" y1="670" x2="0" y2="1140" gradientUnits="userSpaceOnUse">
+      ${stops.join("")}
+    </linearGradient>
+  </defs>
+  <rect x="0" y="670" width="720" height="472" fill="url(#seamlessYellowFeather)" />
+  <rect x="0" y="1138" width="720" height="142" fill="#FFD300" />
+  <image href="data:image/png;base64,${rawTplB64}" x="0" y="0" width="720" height="1280" preserveAspectRatio="none" clip-path="url(#keepTopAndBottomLogo)" />
+</svg>`;
 
-  execFileSync(
-    ffmpegBin,
-    [
-      "-y",
-      "-i",
-      rawImg,
-      "-vf",
-      `scale=820:1458:force_original_aspect_ratio=increase,crop=820:1458:'min(max(iw*${cxFrac}-410,0),iw-820)':'min(max(ih*${cyFrac}-729,0),ih-1458)',setsar=1`,
-      "-q:v",
-      "2",
-      croppedImg,
-    ],
-    { stdio: "ignore" }
-  );
-
-  const frames = Math.max(24, Math.ceil(choice.durationSec * 24) + 4);
-  const zoomExpr =
-    choice.sceneIdx % 2 === 0
-      ? `z='min(zoom+0.0007,1.11)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
-      : `z='if(eq(on,1),1.11,max(zoom-0.0007,1.00))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`;
-
-  execFileSync(
-    ffmpegBin,
-    [
-      "-y",
-      "-loop",
-      "1",
-      "-i",
-      croppedImg,
-      "-t",
-      choice.durationSec.toFixed(3),
-      "-vf",
-      `zoompan=${zoomExpr}:d=${frames}:s=720x1280:fps=24,setsar=1,format=yuv420p`,
-      "-an",
-      "-c:v",
-      "libx264",
-      "-preset",
-      "ultrafast",
-      "-crf",
-      "20",
-      outMp4,
-    ],
-    { stdio: "ignore" }
-  );
-  return outMp4;
+  return new Resvg(svg).render().asPng();
 }
 
-function renderCueOverlayPngWithVdoTemplate(params: {
-  preScaledTemplateDataUri: string;
+/**
+ * Renders a compact 720x140 RGBA transparent subtitle strip (placed at `y = 985`, right above the STeP CMU logo)
+ * overlaid with lossless `format=rgb` so subtitles stay razor-sharp from 0:00 right to the final second 0:45+!
+ */
+function renderSubtitleStripPng(params: {
   fontPath: string;
   line1: string;
   line2: string;
@@ -1129,8 +771,8 @@ function renderCueOverlayPngWithVdoTemplate(params: {
   const strokeW = Math.max(6, Math.round(fontSize * 0.22));
 
   const hasTwoLines = Boolean(params.line2 && params.line2.trim());
-  const y1 = hasTwoLines ? 1041 : 1070;
-  const y2 = 1088;
+  const y1 = hasTwoLines ? 56 : 84;
+  const y2 = 104;
 
   const textElements = hasTwoLines
     ? `<text x="360" y="${y1}" stroke="#0F172A" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke fill" fill="#FFFFFF">${escapeXml(
@@ -1143,26 +785,26 @@ function renderCueOverlayPngWithVdoTemplate(params: {
         params.line1
       )}</text>`;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280" viewBox="0 0 720 1280">
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="140" viewBox="0 0 720 140">
   <defs>
     <filter id="subShadow" x="-15%" y="-15%" width="130%" height="130%">
-      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#000000" flood-opacity="0.50" />
+      <feDropShadow dx="0" dy="3" stdDeviation="3.5" flood-color="#000000" flood-opacity="0.48" />
     </filter>
   </defs>
-  <image href="${params.preScaledTemplateDataUri}" x="0" y="0" width="720" height="1280" preserveAspectRatio="none" />
   <g filter="url(#subShadow)" font-family="LINE Seed Sans TH" font-weight="800" font-size="${fontSize}" text-anchor="middle">
     ${textElements}
   </g>
 </svg>`;
 
-  const resvg = new Resvg(svg, {
+  return new Resvg(svg, {
     font: {
       fontFiles: [params.fontPath],
       loadSystemFonts: false,
       defaultFontFamily: "LINE Seed Sans TH",
     },
-  });
-  return resvg.render().asPng();
+  })
+    .render()
+    .asPng();
 }
 
 export async function renderAndDeliverQueuedVideoReel(params: {
@@ -1218,23 +860,17 @@ export async function renderAndDeliverQueuedVideoReel(params: {
 
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "step_cloud_reel45_"));
   try {
-    // 1. Pre-scale vdo_template/16_9_frame.png (2688x4778 RGBA) once to exact 720x1280 HD 9:16 RGBA PNG
-    const rawTplB64 = fs.readFileSync(templatePath).toString("base64");
-    const preScaledPng = new Resvg(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280" viewBox="0 0 720 1280">
-        <image href="data:image/png;base64,${rawTplB64}" x="0" y="0" width="720" height="1280" preserveAspectRatio="none" />
-      </svg>`
-    )
-      .render()
-      .asPng();
-    const preScaledTemplateDataUri = `data:image/png;base64,${preScaledPng.toString(
-      "base64"
-    )}`;
+    // 1. Render Seamless Feathered Master Frame PNG once (0.25s)
+    const masterFramePath = path.join(workDir, "master_frame.png");
+    fs.writeFileSync(
+      masterFramePath,
+      renderSeamlessFeatheredMasterFramePng(templatePath)
+    );
 
-    // 2. Compose 12-cue (~45s) Thai narration + 7 distinct topic-matched moving scene plans
-    const { storyboard } = await generate45SecVideoStoryboard(post, settings);
+    // 2. Compose 7 Coupled Audio-Visual Story Beats (~45s)
+    const storyboard = await generate45SecCoupledStoryboard(post, settings);
 
-    // 3. Run ElevenLabs Mart (~45s) TTS AND 7-Scene Pixabay Moving Video Search + AI Vision Focal-Center Audit IN PARALLEL!
+    // 3. Run ElevenLabs Mart TTS AND 7-Beat Pixabay Moving Video Selection + Focal-Center Detection IN PARALLEL!
     let fullSpoken = "";
     const cueRanges: Array<
       VideoSceneCue & { idx: number; startChar: number }
@@ -1281,12 +917,10 @@ export async function renderAndDeliverQueuedVideoReel(params: {
       return null;
     })();
 
-    // Start 7-scene search + Vision focal audit concurrently with TTS (using nominal 45s; exact per-scene duration adjusted right after TTS returns!)
-    const [ttsJson, verifiedChoicesNominal] = await Promise.all([
+    const [ttsJson, verifiedBeats] = await Promise.all([
       synthesizeTtsPromise,
-      selectSevenUniqueVerifiedScenes({
+      selectSevenBeatSyncedMovingClips({
         storyboard,
-        totalDurSec: 45,
         settings,
       }),
     ]);
@@ -1294,7 +928,7 @@ export async function renderAndDeliverQueuedVideoReel(params: {
     if (!ttsJson?.audio_base64) {
       throw new Error("สังเคราะห์เสียงพากย์ ElevenLabs 45 วินาทีไม่สำเร็จ");
     }
-    if (verifiedChoicesNominal.length === 0) {
+    if (verifiedBeats.length === 0) {
       throw new Error("ไม่พบฟุตเทจวิดีโอที่ตรงกับเนื้อหาข่าวนี้");
     }
 
@@ -1313,22 +947,7 @@ export async function renderAndDeliverQueuedVideoReel(params: {
     const voiceDurSec = dm
       ? Number(dm[1]) * 3600 + Number(dm[2]) * 60 + Number(dm[3])
       : 45;
-    const totalDurSec = Number((voiceDurSec + 0.5).toFixed(3));
-
-    // Re-scale each verified scene's exact duration to match `totalDurSec` seamlessly!
-    const actualBaseSceneDur = totalDurSec / verifiedChoicesNominal.length;
-    const verifiedChoices = verifiedChoicesNominal.map((ch, idx) => ({
-      ...ch,
-      durationSec:
-        idx === verifiedChoicesNominal.length - 1
-          ? Number(
-              (
-                totalDurSec -
-                actualBaseSceneDur * (verifiedChoicesNominal.length - 1)
-              ).toFixed(3)
-            )
-          : Number(actualBaseSceneDur.toFixed(3)),
-    }));
+    const totalDurSec = Number((voiceDurSec + 0.55).toFixed(3));
 
     const rStarts: number[] =
       ttsJson?.alignment?.character_start_times_seconds || [];
@@ -1356,25 +975,40 @@ export async function renderAndDeliverQueuedVideoReel(params: {
       );
     }
 
-    // 4. Render all 12 Cue Overlay PNGs using ONLY vdo_template/16_9_frame.png
-    const cuePngPaths: string[] = [];
+    // 4. Compute EXACT spoken timestamp duration for each of the 7 Visual Beats so every video clip cuts on the exact spoken sentence boundary!
+    const beatDurations = new Map<number, number>();
+    for (const vb of verifiedBeats) {
+      const beatCues = alignedCues.filter((c) => c.beatIdx === vb.beatIdx);
+      if (beatCues.length > 0) {
+        const bStart = beatCues[0].startSec;
+        const bEnd = beatCues[beatCues.length - 1].endSec;
+        beatDurations.set(vb.beatIdx, Math.max(1.5, Number((bEnd - bStart).toFixed(3))));
+      } else {
+        beatDurations.set(
+          vb.beatIdx,
+          Number((totalDurSec / verifiedBeats.length).toFixed(3))
+        );
+      }
+    }
+
+    // 5. Render all compact 720x140 RGBA Subtitle Strips (0.2s total)
+    const subStripPaths: string[] = [];
     for (let i = 0; i < alignedCues.length; i++) {
-      const pngBuf = renderCueOverlayPngWithVdoTemplate({
-        preScaledTemplateDataUri,
+      const pngBuf = renderSubtitleStripPng({
         fontPath,
         line1: alignedCues[i].line1,
         line2: alignedCues[i].line2,
       });
-      const pPath = path.join(workDir, `cue_${i + 1}.png`);
+      const pPath = path.join(workDir, `sub_${i + 1}.png`);
       fs.writeFileSync(pPath, pngBuf);
-      cuePngPaths.push(pPath);
+      subStripPaths.push(pPath);
     }
 
-    // 5. Download all 7 winning clips in parallel (~1.8s), then composite EVERYTHING in ONE SINGLE FFmpeg pass (~4.5s on 1 vCPU — zero double encoding!)
+    // 6. Download all 7 winning moving clips concurrently (~1.8s)
     const fetchedBuffers = await Promise.all(
-      verifiedChoices.map(async (ch) => {
+      verifiedBeats.map(async (vb) => {
         try {
-          const r = await fetch(ch.candidate.downloadUrl, {
+          const r = await fetch(vb.candidate.downloadUrl, {
             headers: { "User-Agent": "Mozilla/5.0 Chrome/131.0" },
             signal: AbortSignal.timeout(6500),
           });
@@ -1388,140 +1022,129 @@ export async function renderAndDeliverQueuedVideoReel(params: {
 
     const validInputs: Array<{
       rawPath: string;
-      kind: "video" | "photo";
       durationSec: number;
       cx: number;
       cy: number;
     }> = [];
 
     let movingVideoScenesCount = 0;
-    for (let i = 0; i < verifiedChoices.length; i++) {
-      const ch = verifiedChoices[i];
+    for (let i = 0; i < verifiedBeats.length; i++) {
+      const vb = verifiedBeats[i];
       const buf = fetchedBuffers[i];
       if (!buf || buf.length < 12_000) continue;
 
-      if (ch.candidate.kind === "video") {
-        const ext = ch.candidate.downloadUrl.toLowerCase().includes(".webm")
-          ? "webm"
-          : "mp4";
-        const rawVid = path.join(workDir, `raw_v_${i + 1}.${ext}`);
-        fs.writeFileSync(rawVid, buf);
-        movingVideoScenesCount++;
-        validInputs.push({
-          rawPath: rawVid,
-          kind: "video",
-          durationSec: ch.durationSec,
-          cx: ch.cx,
-          cy: ch.cy,
-        });
-      } else {
-        const rawImg = path.join(workDir, `raw_i_${i + 1}.jpg`);
-        fs.writeFileSync(rawImg, buf);
-        validInputs.push({
-          rawPath: rawImg,
-          kind: "photo",
-          durationSec: ch.durationSec,
-          cx: ch.cx,
-          cy: ch.cy,
-        });
-      }
+      const ext = vb.candidate.downloadUrl.toLowerCase().includes(".webm")
+        ? "webm"
+        : "mp4";
+      const rawVid = path.join(workDir, `raw_v_${i + 1}.${ext}`);
+      fs.writeFileSync(rawVid, buf);
+      movingVideoScenesCount++;
+      validInputs.push({
+        rawPath: rawVid,
+        durationSec:
+          beatDurations.get(vb.beatIdx) ||
+          Number((totalDurSec / verifiedBeats.length).toFixed(3)),
+        cx: vb.cx,
+        cy: vb.cy,
+      });
     }
 
     if (validInputs.length === 0) {
-      throw new Error("ไม่พบไฟล์ฟุตเทจที่ดาวน์โหลดสำเร็จ");
+      throw new Error("ดาวน์โหลดไฟล์ฟุตเทจวิดีโอไม่สำเร็จ");
     }
 
-    // Re-normalize durations across validInputs so total video length matches totalDurSec seamlessly
-    const perValidDur = totalDurSec / validInputs.length;
-    for (let i = 0; i < validInputs.length; i++) {
-      validInputs[i].durationSec =
-        i === validInputs.length - 1
-          ? Number((totalDurSec - perValidDur * (validInputs.length - 1)).toFixed(3))
-          : Number(perValidDur.toFixed(3));
-    }
-
-    const cuesConcatLines: string[] = [];
-    for (let i = 0; i < alignedCues.length; i++) {
-      const p = cuePngPaths[i].replace(/\\/g, "/");
-      cuesConcatLines.push(`file '${p}'`);
-      cuesConcatLines.push(`duration ${alignedCues[i].durationSec.toFixed(3)}`);
-    }
-    cuesConcatLines.push(
-      `file '${cuePngPaths[alignedCues.length - 1].replace(/\\/g, "/")}'`
+    // Ensure sum of validInputs durations equals totalDurSec down to the millisecond so last seconds never freeze or drop!
+    const sumBeforeLast = validInputs
+      .slice(0, -1)
+      .reduce((acc, x) => acc + x.durationSec, 0);
+    validInputs[validInputs.length - 1].durationSec = Math.max(
+      1.5,
+      Number((totalDurSec - sumBeforeLast + 0.3).toFixed(3))
     );
-    const cuesListPath = path.join(workDir, "cues_track.txt");
-    fs.writeFileSync(cuesListPath, cuesConcatLines.join("\n"));
 
-    // 6. ONE SINGLE FFmpeg Invocation: Focal-Crop all 7 raw clips + Concat + Single Timed RGBA Cue Overlay + Mart Voice + Innovation & Tech BGM!
+    // 7. Single-Pass Indestructible FFmpeg Composite:
+    // - Beat-synced Focal-Cropped Moving Footage [base]
+    // - Permanent Feathered Master Frame (`-loop 1 -framerate 24 -t totalDurSec`) locked from 0:00 to 0:45+ (NEVER disappears!)
+    // - All 14 Timed `720x140` Subtitle Strips (`overlay=0:985:eof_action=repeat:format=rgb:enable='between(t,S,E)'`) active from 0:00 to 0:45+!
+    // - Seamless Mart Voiceover + Innovation & Tech BGM
     const finalMp4 = path.join(workDir, "final_step_reel45.mp4");
     const fadeOutStart = Math.max(1, totalDurSec - 1.5).toFixed(2);
 
     const ffArgs: string[] = ["-y"];
-    const sceneFilterParts: string[] = [];
+    const filterParts: string[] = [];
     const concatLabels: string[] = [];
 
     for (let i = 0; i < validInputs.length; i++) {
       const inp = validInputs[i];
-      if (inp.kind === "video") {
-        ffArgs.push(
-          "-stream_loop",
-          "-1",
-          "-t",
-          inp.durationSec.toFixed(3),
-          "-i",
-          inp.rawPath
-        );
-      } else {
-        ffArgs.push(
-          "-loop",
-          "1",
-          "-framerate",
-          "24",
-          "-t",
-          inp.durationSec.toFixed(3),
-          "-i",
-          inp.rawPath
-        );
-      }
+      ffArgs.push(
+        "-stream_loop",
+        "-1",
+        "-t",
+        inp.durationSec.toFixed(3),
+        "-i",
+        inp.rawPath
+      );
       const cxFrac = (inp.cx / 100).toFixed(3);
       const cyFrac = (inp.cy / 100).toFixed(3);
-      sceneFilterParts.push(
+      filterParts.push(
         `[${i}:v]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280:'min(max(iw*${cxFrac}-360,0),iw-720)':'min(max(ih*${cyFrac}-640,0),ih-1280)',fps=24,setsar=1,format=yuv420p[s${i}]`
       );
       concatLabels.push(`[s${i}]`);
     }
 
-    const cueIdx = validInputs.length;
-    const voiceIdx = validInputs.length + 1;
-    const bgmIdx = validInputs.length + 2;
-
+    const frameInputIdx = validInputs.length;
     ffArgs.push(
-      "-f",
-      "concat",
-      "-safe",
-      "0",
+      "-loop",
+      "1",
+      "-framerate",
+      "24",
+      "-t",
+      (totalDurSec + 0.5).toFixed(2),
       "-i",
-      cuesListPath,
-      "-i",
-      voiceMp3Path,
-      "-stream_loop",
-      "-1",
-      "-i",
-      bgmMp3Path
+      masterFramePath
     );
 
-    const fullFilterComplex = [
-      ...sceneFilterParts,
+    const voiceInputIdx = frameInputIdx + 1;
+    ffArgs.push("-i", voiceMp3Path);
+
+    const bgmInputIdx = voiceInputIdx + 1;
+    ffArgs.push("-stream_loop", "-1", "-i", bgmMp3Path);
+
+    const firstSubInputIdx = bgmInputIdx + 1;
+    for (const sp of subStripPaths) {
+      ffArgs.push("-i", sp);
+    }
+
+    filterParts.push(
       `${concatLabels.join("")}concat=n=${validInputs.length}:v=1:a=0[base]`,
-      `[base][${cueIdx}:v]overlay=0:0:format=auto,fps=24,setsar=1,format=yuv420p[vout]`,
-      `[${voiceIdx}:a]aresample=44100,volume=1.06,apad=pad_dur=0.5[va]`,
-      `[${bgmIdx}:a]aresample=44100,volume=0.17,afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=1.4[bgm]`,
-      `[va][bgm]amix=inputs=2:duration=first:dropout_transition=0[aout]`,
-    ].join(";");
+      `[base][${frameInputIdx}:v]overlay=0:0:format=rgb[vf0]`
+    );
+
+    let prevVidLbl = "vf0";
+    for (let i = 0; i < alignedCues.length; i++) {
+      const c = alignedCues[i];
+      const subIdx = firstSubInputIdx + i;
+      const nextLbl = `vf${i + 1}`;
+      const enableExpr =
+        i === alignedCues.length - 1
+          ? `gte(t,${c.startSec.toFixed(3)})`
+          : `between(t,${c.startSec.toFixed(3)},${c.endSec.toFixed(3)})`;
+      filterParts.push(
+        `[${prevVidLbl}][${subIdx}:v]overlay=0:985:eof_action=repeat:format=rgb:enable='${enableExpr}'[${nextLbl}]`
+      );
+      prevVidLbl = nextLbl;
+    }
+
+    filterParts.push(
+      `[${prevVidLbl}]fps=24,setsar=1,format=yuv420p[vout]`,
+      `[${voiceInputIdx}:a]aresample=44100,volume=1.06,apad=pad_dur=0.5[va]`,
+      `[${bgmInputIdx}:a]aresample=44100,volume=0.17,afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=1.4[bgm]`,
+      `[va][bgm]amix=inputs=2:duration=first:dropout_transition=0[aout]`
+    );
 
     ffArgs.push(
       "-filter_complex",
-      fullFilterComplex,
+      filterParts.join(";"),
       "-map",
       "[vout]",
       "-map",
@@ -1531,11 +1154,11 @@ export async function renderAndDeliverQueuedVideoReel(params: {
       "-preset",
       "ultrafast",
       "-crf",
-      "21",
+      "20",
       "-maxrate",
-      "2800k",
+      "3000k",
       "-bufsize",
-      "5600k",
+      "6000k",
       "-pix_fmt",
       "yuv420p",
       "-c:a",
@@ -1659,8 +1282,8 @@ export async function renderAndDeliverQueuedVideoReel(params: {
         totalDurSec
       )} วินาที — กำหนดโพสต์ ${thaiDate} (${slotTime} น.)</b>\n` +
       `📲 <b>ช่องทางโพสต์อัตโนมัติ:</b> 📘 Facebook Reels/Video + 📸 Instagram Reels (@cmustep)\n` +
-      `🎞️ <b>ฟุตเทจ:</b> วิดีโอเคลื่อนไหว ${movingVideoScenesCount}/${validInputs.length} ฉากไม่ซ้ำ + AI Vision จัดกึ่งกลางภาพอัตโนมัติ\n` +
-      `🎙️ <b>เสียงพากย์:</b> คุณ Mart (ElevenLabs) + ดนตรี Innovation &amp; Tech + Template <code>vdo_template/16_9_frame.png</code>\n` +
+      `🎞️ <b>ฟุตเทจ:</b> วิดีโอเคลื่อนไหว ${movingVideoScenesCount}/${validInputs.length} ฉากซิงค์ตรงจังหวะบทพูด 1:1 + กรอบเกลี่ยไร้รอยต่อครบจนจบคลิป\n` +
+      `🎙️ <b>เสียงพากย์:</b> คุณ Mart (ElevenLabs) + ดนตรี Innovation &amp; Tech\n` +
       (typeof remChars === "number"
         ? `💳 <b>โควต้า ElevenLabs คงเหลือ:</b> <code>${remChars.toLocaleString()} ตัวอักษร</code>\n`
         : "") +

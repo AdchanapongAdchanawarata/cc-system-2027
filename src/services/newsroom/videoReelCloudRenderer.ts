@@ -534,8 +534,42 @@ async function gatherCandidatesForSceneQuery(
     process.env.PEXELS_API_KEY ||
     ""
   ).trim();
+  const pixabayKey = (
+    settings.pixabayApiKey ||
+    process.env.PIXABAY_API_KEY ||
+    ""
+  ).trim();
 
-  // 1. Optional Pexels HD 9:16 Vertical Cinema Video API (if key configured)
+  // 1A. Pixabay Free HD/4K Cinema Camera Video API (instant key issuance at pixabay.com/api/docs/ — video_type=film excludes cartoons!)
+  if (pixabayKey) {
+    try {
+      const r = await fetch(
+        `https://pixabay.com/api/videos/?key=${encodeURIComponent(
+          pixabayKey
+        )}&q=${encodeURIComponent(
+          queryEn
+        )}&video_type=film&safesearch=true&per_page=4`,
+        { signal: AbortSignal.timeout(4500) }
+      );
+      if (r.ok) {
+        const j = await r.json();
+        for (const hit of j?.hits || []) {
+          const vids = hit?.videos || {};
+          const best = vids.medium?.url || vids.large?.url || vids.small?.url;
+          if (best) {
+            candidates.push({
+              kind: "video",
+              url: best,
+              previewImageUrl: vids.medium?.thumbnail || vids.small?.thumbnail,
+              label: `pixabay_video:${queryEn}`,
+            });
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // 1B. Optional Pexels HD 9:16 Vertical Cinema Video API (if key configured)
   if (pexelsKey) {
     try {
       const r = await fetch(

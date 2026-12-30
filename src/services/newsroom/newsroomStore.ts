@@ -160,6 +160,7 @@ export interface NewsroomSettings {
   elevenLabsVoiceName?: string;
   elevenLabsModelId?: string;
   pexelsApiKey?: string;
+  pixabayApiKey?: string;
 }
 
 export const DEFAULT_NEWSROOM_SETTINGS: NewsroomSettings = {
@@ -505,6 +506,8 @@ export async function loadNewsroomSettings(): Promise<NewsroomSettings> {
       stored.metaPageAccessToken || process.env.META_PAGE_ACCESS_TOKEN || "",
     elevenLabsApiKey:
       stored.elevenLabsApiKey || process.env.ELEVENLABS_API_KEY || "",
+    pexelsApiKey: stored.pexelsApiKey || process.env.PEXELS_API_KEY || "",
+    pixabayApiKey: stored.pixabayApiKey || process.env.PIXABAY_API_KEY || "",
   };
 }
 

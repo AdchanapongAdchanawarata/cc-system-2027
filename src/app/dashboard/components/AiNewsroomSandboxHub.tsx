@@ -171,6 +171,7 @@ export default function AiNewsroomSandboxHub() {
 
   const [openRouterKeyInput, setOpenRouterKeyInput] = useState("");
   const [elevenLabsKeyInput, setElevenLabsKeyInput] = useState("");
+  const [pixabayKeyInput, setPixabayKeyInput] = useState("");
   const [tgTokenInput, setTgTokenInput] = useState("");
   const [metaAppSecretInput, setMetaAppSecretInput] = useState("");
   const [metaRawTokenInput, setMetaRawTokenInput] = useState("");
@@ -1500,6 +1501,22 @@ export default function AiNewsroomSandboxHub() {
               </select>
             </div>
 
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">
+                Pixabay Video API Key (ฟุตเทจวิดีโอ HD ฟรี • แทน Pexels)
+              </label>
+              <input
+                type="password"
+                value={pixabayKeyInput}
+                onChange={(e) => setPixabayKeyInput(e.target.value)}
+                placeholder={
+                  settings.pixabayApiKeyMasked ||
+                  "วาง Pixabay API Key จาก pixabay.com/api/docs/"
+                }
+                className="w-full border border-slate-200 rounded-lg px-3 py-1.5 font-mono text-xs"
+              />
+            </div>
+
             <div className="p-2.5 rounded-xl bg-slate-900 flex items-center justify-between gap-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -1674,6 +1691,9 @@ export default function AiNewsroomSandboxHub() {
                 if (elevenLabsKeyInput.trim()) {
                   patch.elevenLabsApiKey = elevenLabsKeyInput.trim();
                 }
+                if (pixabayKeyInput.trim()) {
+                  patch.pixabayApiKey = pixabayKeyInput.trim();
+                }
                 if (settings.elevenLabsVoiceId) {
                   patch.elevenLabsVoiceId = settings.elevenLabsVoiceId;
                   patch.elevenLabsVoiceName = settings.elevenLabsVoiceName;
@@ -1684,6 +1704,7 @@ export default function AiNewsroomSandboxHub() {
                 });
                 setOpenRouterKeyInput("");
                 setElevenLabsKeyInput("");
+                setPixabayKeyInput("");
               }}
               className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs cursor-pointer"
             >

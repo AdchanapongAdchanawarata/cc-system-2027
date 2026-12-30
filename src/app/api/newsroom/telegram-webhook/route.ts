@@ -170,7 +170,7 @@ export async function POST(request: Request) {
             htmlText:
               `🎬 <b>รับทราบหัวข้อวิดีโอที่ ${pickIdx + 1} ครับ!</b>\n` +
               `📌 หัวข้อ: <b>${escapeTelegramHtml(chosenTitle)}</b>\n` +
-              `⏳ ระบบ Cloud กำลังเขียนบท 30 วินาที + คัดภาพตรงเนื้อหาด้วย AI Vision + พากย์เสียงคุณ <b>Mart (ElevenLabs)</b> + ใส่ดนตรีคลอ <b>Innovation &amp; Tech</b> และซ้อนกรอบ <code>vdo_template/16_9_frame.png</code> (~30–45 วินาที) ส่งกลับมาให้กด OK อัตโนมัติครับ...`,
+              `⏳ ระบบ Cloud กำลังเขียนบท 45 วินาที + คัดฟุตเทจวิดีโอเคลื่อนไหว 7 ฉากไม่ซ้ำ + AI Vision จัดกึ่งกลางภาพ + พากย์เสียงคุณ <b>Mart (ElevenLabs)</b> + ใส่ดนตรีคลอ <b>Innovation &amp; Tech</b> และซ้อนกรอบ <code>vdo_template/16_9_frame.png</code> (~40–50 วินาที) ส่งกลับมาให้กด OK อัตโนมัติครับ...`,
           });
 
           // Trigger 100% autonomous Vercel Cloud Serverless Video Renderer in a dedicated 60s Lambda!

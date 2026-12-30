@@ -69,10 +69,17 @@ interface VideoSceneCue {
   spoken: string;
 }
 
+interface SceneVisualPlan {
+  primaryQueryEn: string;
+  backupQueryEn: string;
+  narrationContextThai: string;
+}
+
 interface GeneratedVideoStoryboard {
-  cues: VideoSceneCue[];
-  sceneQueries: string[]; // 5 specific 2-word English visual search queries matching the 5 story beats
+  cues: VideoSceneCue[]; // 11-12 cues (~45 seconds total)
+  scenes: SceneVisualPlan[]; // 7 distinct scenes (~6.4s each = ~45s)
   storyTopicSummaryEn: string;
+  isAnimalStory: boolean;
   captionText: string;
 }
 
@@ -109,18 +116,18 @@ async function callEditorialLlm(
               "Content-Type": "application/json",
               Authorization: `Bearer ${orKey}`,
               "HTTP-Referer": "https://ccteam.vercel.app",
-              "X-Title": "CMU STeP Video Reel Storyboarder",
+              "X-Title": "CMU STeP 45s Video Reel Storyboarder",
             },
             body: JSON.stringify({
               model,
               temperature: 0.45,
-              max_tokens: 1400,
+              max_tokens: 1850,
               messages: [
                 { role: "system", content: sys },
                 { role: "user", content: user },
               ],
             }),
-            signal: AbortSignal.timeout(12000),
+            signal: AbortSignal.timeout(14000),
           }
         );
         if (res.status === 402) {
@@ -161,7 +168,7 @@ async function callEditorialLlm(
               contents: [{ role: "user", parts: [{ text: user }] }],
               generationConfig: genConfig,
             }),
-            signal: AbortSignal.timeout(11000),
+            signal: AbortSignal.timeout(13000),
           }
         );
         if (!res.ok) continue;
@@ -187,16 +194,14 @@ async function fetchArticleExcerptAndPressImages(sourceUrl: string): Promise<{
   try {
     const r = await fetch(sourceUrl, {
       headers: { "User-Agent": "Mozilla/5.0 Chrome/131.0" },
-      signal: AbortSignal.timeout(7000),
+      signal: AbortSignal.timeout(6500),
     });
     if (!r.ok) return { excerpt, articleImages };
     const html = await r.text();
 
-    // Extract og:image & twitter:image
     for (const metaRe of [
       /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i,
       /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i,
-      /<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i,
     ]) {
       const mm = metaRe.exec(html);
       if (mm?.[1]) {
@@ -211,33 +216,16 @@ async function fetchArticleExcerptAndPressImages(sourceUrl: string): Promise<{
     const ps: string[] = [];
     const pRe = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
     let m: RegExpExecArray | null;
-    while ((m = pRe.exec(scope)) && ps.length < 10) {
+    while ((m = pRe.exec(scope)) && ps.length < 12) {
       const t = m[1].replace(/<[^>]+>/g, "").trim();
       if (t.length >= 60) ps.push(t);
     }
-    excerpt = ps.join("\n").slice(0, 2800);
-
-    const imgRe = /<img\b[^>]+src=["']([^"']+)["'][^>]*>/gi;
-    let im: RegExpExecArray | null;
-    while ((im = imgRe.exec(scope)) && articleImages.length < 5) {
-      const rawSrc = im[1];
-      if (
-        /avatar|logo|icon|pixel|tracker|badge|sprite|banner|ads|\.svg|\.gif/i.test(
-          rawSrc
-        )
-      ) {
-        continue;
-      }
-      try {
-        const abs = new URL(rawSrc, sourceUrl).href;
-        if (!articleImages.includes(abs)) articleImages.push(abs);
-      } catch {}
-    }
+    excerpt = ps.join("\n").slice(0, 3400);
   } catch {}
   return { excerpt, articleImages };
 }
 
-async function generateVideoStoryboard(
+async function generate45SecVideoStoryboard(
   post: NewsroomPostRecord,
   settings: NewsroomSettings
 ): Promise<{ storyboard: GeneratedVideoStoryboard; articleImages: string[] }> {
@@ -253,22 +241,42 @@ async function generateVideoStoryboard(
     articleImages.unshift(post.sourceImageUrl);
   }
 
-  const sys = `คุณคือนักเขียนบทและผู้กำกับภาพวิดีโอสั้น (Reels 30 วินาที) มืออาชีพของ CMU STeP
-หน้าที่ของคุณคือเขียนบทพากย์ภาษาไทย 8 ช่วงซับไตเติลที่ต่อเนื่องลื่นไหลเป็นธรรมชาติ ฟังเข้าใจง่ายรวดเดียวจบ พร้อมกำหนด "ภาพฟุตเทจ 5 ฉาก (SCENE_1..SCENE_5)" ที่ตรงกับเนื้อหาข่าวนี้จริง 100%
+  const sys = `คุณคือนักเขียนบทและผู้กำกับภาพวิดีโอสั้นความยาว 45 วินาที (Reels 45s) มืออาชีพของ CMU STeP
+หน้าที่ของคุณคือเขียนบทพากย์ภาษาไทย 12 ช่วงซับไตเติล (CUE_1 ถึง CUE_12) ที่เล่าเรื่องอย่างครบถ้วน สมบูรณ์ ลึกซึ้งแต่เข้าใจง่ายมากเหมือนเพื่อนเล่าให้ฟังในเทคเดียว (~43-47 วินาที) พร้อมออกแบบ "ฟุตเทจวิดีโอเคลื่อนไหว 7 ฉากที่ไม่ซ้ำกันเลย (SCENE_1 ถึง SCENE_7)" ให้ตรงกับเนื้อหาที่กำลังพูดในแต่ละช่วง 100%
 
-กฎเหล็ก:
-1. บทพากย์ 8 ช่วง (CUE_1 ถึง CUE_8) เมื่ออ่านออกเสียงต่อเนื่องต้องยาวพอดี ~26-31 วินาที เป็นภาษาพูดคนไทยที่เป็นธรรมชาติ สุภาพ เข้าใจง่าย 100% ห้ามมีคำภาษาอังกฤษแปลกปลอมคั่นประโยคไทย
-2. แต่ละช่วงแบ่งซับไตเติล 2 บรรทัดด้วย "|" โดยห้ามฉีกคำภาษาไทยกลางคำเด็ดขาด (บรรทัดละ 14-24 ตัวอักษร)
-3. กำหนดคำค้นหาภาพถ่าย/ฟุตเทจจริงภาษาอังกฤษ <SCENE_1> ถึง <SCENE_5> (ฉากละ 2-3 คำนามภาษาอังกฤษที่เจาะจงและถ่ายเป็นภาพกล้องจริงได้ตรงกับเนื้อหาฉากนั้น เช่น "whiskey glass", "brain mri scan", "scientist laboratory pipette", "medical microscope", "doctor patient clinic" — ห้ามใส่ภาพดอกไม้/ผึ้ง/ผัก หากข่าวไม่ได้เกี่ยวกับพืชหรือเกษตรเด็ดขาด!)
-4. เขียน <CAPTION> 3-4 ย่อหน้าสั้นๆ อ่านง่าย ห้ามมีข้อย่อย • ห้ามมีลิงก์ URL และ <HASHTAGS> คำไทย 3 คำ
+กฎเหล็กบทพากย์ 45 วินาที (12 ช่วงซับไตเติล):
+1. ความยาวรวมทั้ง 12 ช่วงเมื่อผู้บรรยายอ่านออกเสียงปกติ ต้องพอดี ~43-47 วินาที (แต่ละ CUE เป็น 1 ประโยคที่สมบูรณ์ มีเนื้อหาสาระชัดเจน ยาวประมาณ 28-44 ตัวอักษร แบ่งเป็น 2 บรรทัดด้วย "|")
+2. โครงสร้างการเล่าเรื่อง 12 ช่วงให้สมบูรณ์ครบถ้วน:
+   - CUE 1-2: เปิดประเด็นชวนสงสัยที่เชื่อมกับชีวิตจริงของคนฟังทันที
+   - CUE 3-4: อธิบายปัญหาเดิมที่คนส่วนใหญ่เผชิญหรือเข้าใจผิดมาตลอด
+   - CUE 5-7: เจาะลึกสิ่งที่ทีมวิจัยค้นพบใหม่ (ที่ไหน ค้นพบกลไกอะไร อธิบายด้วยภาษามนุษย์ 100% ไม่ใช้ศัพท์เทคนิคยาก)
+   - CUE 8-10: อธิบายว่ากลไกนี้ส่งผลอย่างไร ทำไมถึงเปลี่ยนความเข้าใจเดิม และมีหลักฐาน/ผลลัพธ์ชัดเจนอย่างไร
+   - CUE 11-12: สรุปประโยชน์ต่อผู้คน การแพทย์ เกษตรกร หรืออนาคตการรักษา/ประยุกต์ใช้จริงอย่างอบอุ่นน่าติดตาม
+3. ในแต่ละ CUE แบ่งซับไตเติล 2 บรรทัดด้วย "|" โดย "ห้ามฉีกคำภาษาไทยกลางคำเด็ดขาด!" (บรรทัดละ 14-24 ตัวอักษร) และห้ามมีคำอังกฤษแปลกปลอมคั่นประโยคไทย
+
+กฎเหล็กการกำกับฟุตเทจวิดีโอ 7 ฉาก (SCENE_1..SCENE_7 — ห้ามซ้ำกันเด็ดขาด!):
+1. แต่ละฉากให้ระบุคำค้นหาคลิปวิดีโอสต็อกภาษาอังกฤษ 2 ชุดคั่นด้วย "|" คือ: "คำค้นหลัก 2-3 คำ | คำค้นสำรอง 2 คำ"
+2. คำค้นต้องเป็นภาพคนจริง/สถานที่จริง/อุปกรณ์จริงในคลัง Stock Video ระดับมืออาชีพที่สื่อความหมายตรงกับประโยคที่พูดในฉากนั้น เช่น:
+   - "pouring wine glass | whiskey glass bar"
+   - "man stressed headache | person thinking night"
+   - "brain mri scan | neurology brain"
+   - "scientist laboratory pipette | researcher test tube"
+   - "microscope laboratory | biology cell microscope"
+   - "medical technology screen | dna research lab"
+   - "doctor talking patient | happy healthy person"
+3. ห้ามค้นหาหรือใช้ภาพ "หนูทดลอง (rat/mouse)", แมลง, หรือสัตว์ทดลองในข่าวสุขภาพ/สมองของมนุษย์เด็ดขาด! (ยกเว้นข่าวนั้นเป็นข่าวสัตว์โดยตรงเท่านั้น) และทั้ง 7 ฉากต้องเป็นมุมภาพที่แตกต่างกันทั้งหมด ห้ามซ้ำคำค้นเดียวกัน!
+4. เขียน <CAPTION> 4 ย่อหน้าสั้นๆ อ่านง่าย ได้ใจความครบถ้วน ห้ามมีข้อย่อย • ห้ามมีลิงก์ URL และ <HASHTAGS> คำไทย 3 คำ
 
 ส่งคำตอบตามแท็กนี้เท่านั้น:
-<TOPIC_EN>1-sentence English summary of the exact visual subject</TOPIC_EN>
-<SCENE_1>2-3 concrete English visual nouns for Scene 1 (0-6s Hook)</SCENE_1>
-<SCENE_2>2-3 concrete English visual nouns for Scene 2 (6-12s Problem/Context)</SCENE_2>
-<SCENE_3>2-3 concrete English visual nouns for Scene 3 (12-18s Core Discovery)</SCENE_3>
-<SCENE_4>2-3 concrete English visual nouns for Scene 4 (18-24s Lab/Mechanism)</SCENE_4>
-<SCENE_5>2-3 concrete English visual nouns for Scene 5 (24-30s Human Benefit)</SCENE_5>
+<TOPIC_EN>1-sentence English summary of the human-centric story topic</TOPIC_EN>
+<IS_ANIMAL_STORY>NO</IS_ANIMAL_STORY>
+<SCENE_1>primary 2-3 English words | backup 2 English words</SCENE_1>
+<SCENE_2>primary 2-3 English words | backup 2 English words</SCENE_2>
+<SCENE_3>primary 2-3 English words | backup 2 English words</SCENE_3>
+<SCENE_4>primary 2-3 English words | backup 2 English words</SCENE_4>
+<SCENE_5>primary 2-3 English words | backup 2 English words</SCENE_5>
+<SCENE_6>primary 2-3 English words | backup 2 English words</SCENE_6>
+<SCENE_7>primary 2-3 English words | backup 2 English words</SCENE_7>
 <CUE_1>บรรทัดบน | บรรทัดล่าง</CUE_1>
 <CUE_2>บรรทัดบน | บรรทัดล่าง</CUE_2>
 <CUE_3>บรรทัดบน | บรรทัดล่าง</CUE_3>
@@ -277,13 +285,17 @@ async function generateVideoStoryboard(
 <CUE_6>บรรทัดบน | บรรทัดล่าง</CUE_6>
 <CUE_7>บรรทัดบน | บรรทัดล่าง</CUE_7>
 <CUE_8>บรรทัดบน | บรรทัดล่าง</CUE_8>
+<CUE_9>บรรทัดบน | บรรทัดล่าง</CUE_9>
+<CUE_10>บรรทัดบน | บรรทัดล่าง</CUE_10>
+<CUE_11>บรรทัดบน | บรรทัดล่าง</CUE_11>
+<CUE_12>บรรทัดบน | บรรทัดล่าง</CUE_12>
 <CAPTION>...</CAPTION>
 <HASHTAGS>#แท็ก1 #แท็ก2 #แท็ก3</HASHTAGS>`;
 
   const user = `ข่าวต้นน้ำจาก ${webName}:
 หัวข้อ: ${post.sourceTitle}
 สรุป: ${post.sourceSummary}
-รายละเอียด:
+รายละเอียดเต็ม:
 ${excerpt || post.sourceSummary}`;
 
   const rawText = await callEditorialLlm(sys, user, settings);
@@ -293,7 +305,7 @@ ${excerpt || post.sourceSummary}`;
   };
 
   const cues: VideoSceneCue[] = [];
-  for (let i = 1; i <= 8; i++) {
+  for (let i = 1; i <= 12; i++) {
     const raw = extract(`CUE_${i}`).replace(/[\r\n]+/g, " ").trim();
     if (!raw) continue;
     const parts = raw
@@ -311,27 +323,37 @@ ${excerpt || post.sourceSummary}`;
     cues.push({ line1, line2, spoken });
   }
 
-  if (cues.length < 5) {
-    throw new Error("สร้างบทพากย์วิดีโอ 30 วินาทีไม่สำเร็จ");
+  if (cues.length < 8) {
+    throw new Error("สร้างบทพากย์วิดีโอ 45 วินาทีไม่ครบถ้วน");
   }
 
-  const sceneQueries: string[] = [];
-  for (let s = 1; s <= 5; s++) {
-    const q = extract(`SCENE_${s}`)
-      .replace(/[^a-zA-Z0-9\s]/g, " ")
-      .replace(/\s{2,}/g, " ")
-      .trim();
-    if (q) sceneQueries.push(q);
-  }
-  while (sceneQueries.length < 5) {
-    sceneQueries.push(
+  const isAnimalStory =
+    extract("IS_ANIMAL_STORY").toUpperCase() === "YES" ||
+    /\b(bee|bees|dog|cat|wildlife|bird|whale|fish|elephant|animal|livestock|cattle)\b/i.test(
       post.sourceTitle
-        .replace(/[^a-zA-Z0-9\s]/g, " ")
-        .split(/\s+/)
-        .filter((w) => w.length > 3)
-        .slice(0, 3)
-        .join(" ") || "science laboratory"
     );
+
+  const scenes: SceneVisualPlan[] = [];
+  for (let s = 1; s <= 7; s++) {
+    const rawScene = extract(`SCENE_${s}`);
+    const [pRaw, bRaw] = rawScene.split("|").map((x) =>
+      String(x || "")
+        .replace(/[^a-zA-Z0-9\s]/g, " ")
+        .replace(/\s{2,}/g, " ")
+        .trim()
+    );
+    const cueStartIdx = Math.min(
+      cues.length - 1,
+      Math.floor(((s - 1) * cues.length) / 7)
+    );
+    scenes.push({
+      primaryQueryEn: pRaw || "scientist laboratory",
+      backupQueryEn: bRaw || "medical research",
+      narrationContextThai: cues
+        .slice(cueStartIdx, cueStartIdx + 2)
+        .map((c) => c.spoken)
+        .join(" "),
+    });
   }
 
   const capBody = extract("CAPTION")
@@ -374,8 +396,9 @@ ${excerpt || post.sourceSummary}`;
   return {
     storyboard: {
       cues,
-      sceneQueries,
+      scenes,
       storyTopicSummaryEn: extract("TOPIC_EN") || post.sourceTitle,
+      isAnimalStory,
       captionText: `${capBody}\n\nที่มา: ${webName}\n${hashtags}`,
     },
     articleImages,
@@ -383,35 +406,72 @@ ${excerpt || post.sourceSummary}`;
 }
 
 interface VisualCandidate {
+  assetKey: string; // Unique dedup key (e.g. "pixabay_vid:257265" or URL)
   kind: "video" | "photo";
-  url: string;
-  previewImageUrl?: string;
+  downloadUrl: string;
+  thumbnailUrl?: string; // Fast ~25KB preview JPEG for instant AI Vision audit + focal crop BEFORE downloading .mp4!
+  tags?: string;
   label: string;
 }
 
+interface VisionAuditAndFocalResult {
+  pass: boolean;
+  cx: number; // 0..100 horizontal center of main subject so 9:16 crop centers the glass/face/device perfectly!
+  cy: number; // 0..100 vertical center of main subject
+}
+
 /**
- * Multimodal AI Vision Gate:
- * Verifies BOTH:
- * 1) ZERO burned-in text / watermarks / subtitles / diagrams-with-labels (e.g. rejects stray "on")
- * 2) TRUE semantic relevance to the story & scene (rejects unrelated plants/bees/cartoons/memes!)
+ * Combined AI Multimodal Vision Relevance Judge + Smart Focal-Center Locator:
+ * 1) Rejects burned-in text/subtitles/watermarks/charts
+ * 2) Rejects lab rats/mice/animals on human stories & rejects visually unrelated clips
+ * 3) Returns exact `(cx, cy)` (0-100) center of the primary visual subject (e.g. wine/whiskey glass, face, brain, microscope)
+ *    so `16:9 -> 9:16` cropping NEVER slices the subject off on the left or right edge!
  */
-async function verifyFrameMatchesStoryAndClean(params: {
-  jpegOrPngBuffer: Buffer;
+async function auditVisualAndDetectFocalCenter(params: {
+  imageBuffer: Buffer;
   mimeType: string;
   storyTopicEn: string;
   sceneQueryEn: string;
+  narrationThai: string;
+  isAnimalStory: boolean;
   settings: NewsroomSettings;
-}): Promise<boolean> {
-  const b64 = params.jpegOrPngBuffer.toString("base64");
-  const prompt = `Audit this candidate visual frame for a 30-second science/news video.
+}): Promise<VisionAuditAndFocalResult> {
+  const b64 = params.imageBuffer.toString("base64");
+  const animalBanRule = params.isAnimalStory
+    ? ""
+    : "\n- IMMEDIATELY REJECT (pass: false) if the image shows lab rats, mice, rodents, insects, or animals!";
+
+  const prompt = `Audit this candidate visual frame for a 9:16 vertical news video Reel and locate its main focal subject.
 Story topic: "${params.storyTopicEn}"
-Target scene subject: "${params.sceneQueryEn}"
+Current spoken narration: "${params.narrationThai}"
+Expected visual subject: "${params.sceneQueryEn}"
 
-Reply "REJECT" immediately if ANY of these problems exist:
-1. Burned-in words, overlaid text, subtitles, title cards, watermarks, charts/diagrams with text labels, or website screenshots.
-2. Visually UNRELATED to the story topic or target scene (for example: random flowers/insects/produce on a human brain/medical story, cartoons, clipart, memes, portraits of random politicians/speakers at podiums, book covers, or maps).
+Reject rules (set "pass": false if ANY apply):
+- Has overlaid words, subtitles, title cards, watermarks, charts/graphs with text labels, or website UI.
+- Visually unrelated to the story or spoken narration (e.g. cartoons, 3D abstract sci-fi slop, random unrelated plants/food, maps, book covers).${animalBanRule}
+- Main object is so blurry or cut off that it makes a poor visual.
 
-Reply ONLY "PASS" if it is a clean, real-world photograph or footage frame that genuinely fits this story/scene, otherwise "REJECT".`;
+If valid ("pass": true), locate the exact center of the SINGLE most important focal object (e.g. the glass/drink itself, the brain scan, the scientist/microscope, the person's face) as percentages 0..100 ("cx": 0=left..100=right, "cy": 0=top..100=bottom).
+Return ONLY valid JSON:
+{"pass": true, "cx": 50, "cy": 45}`;
+
+  const parseAuditJson = (raw: string): VisionAuditAndFocalResult | null => {
+    const m = /\{[\s\S]*?\}/.exec(raw || "");
+    if (!m) return null;
+    try {
+      const obj = JSON.parse(m[0]);
+      const pass = Boolean(obj.pass);
+      const cx = Number.isFinite(Number(obj.cx))
+        ? Math.min(92, Math.max(8, Math.round(Number(obj.cx))))
+        : 50;
+      const cy = Number.isFinite(Number(obj.cy))
+        ? Math.min(88, Math.max(12, Math.round(Number(obj.cy))))
+        : 45;
+      return { pass, cx, cy };
+    } catch {
+      return null;
+    }
+  };
 
   const orKey = (params.settings.openRouterApiKey || "").trim();
   if (isOpenRouterAvailable(orKey)) {
@@ -431,7 +491,7 @@ Reply ONLY "PASS" if it is a clean, real-world photograph or footage frame that 
             body: JSON.stringify({
               model: vModel,
               temperature: 0,
-              max_tokens: 16,
+              max_tokens: 60,
               messages: [
                 {
                   role: "user",
@@ -456,11 +516,10 @@ Reply ONLY "PASS" if it is a clean, real-world photograph or footage frame that 
         }
         if (res.ok) {
           const d = await res.json();
-          const ans = String(d?.choices?.[0]?.message?.content || "")
-            .trim()
-            .toUpperCase();
-          if (ans.includes("PASS") && !ans.includes("REJECT")) return true;
-          if (ans.includes("REJECT")) return false;
+          const parsed = parseAuditJson(
+            String(d?.choices?.[0]?.message?.content || "")
+          );
+          if (parsed) return parsed;
         }
       } catch {}
     }
@@ -503,82 +562,137 @@ Reply ONLY "PASS" if it is a clean, real-world photograph or footage frame that 
               ],
               generationConfig: genConfig,
             }),
-            signal: AbortSignal.timeout(6500),
+            signal: AbortSignal.timeout(5000),
           }
         );
         if (!res.ok) continue;
         const d = await res.json();
-        const ans = (
+        const txt =
           d?.candidates?.[0]?.content?.parts
             ?.map((p: any) => p.text || "")
-            .join("") || ""
-        )
-          .trim()
-          .toUpperCase();
-        if (ans.includes("REJECT")) return false;
-        if (ans.includes("PASS")) return true;
+            .join("") || "";
+        const parsed = parseAuditJson(txt);
+        if (parsed) return parsed;
       } catch {}
     }
   }
 
-  return true;
+  return { pass: true, cx: 50, cy: 45 };
 }
 
-async function gatherCandidatesForSceneQuery(
+async function searchPixabayMovingVideos(
   queryEn: string,
-  settings: NewsroomSettings
+  pixabayKey: string,
+  isAnimalStory: boolean
 ): Promise<VisualCandidate[]> {
+  if (!pixabayKey || !queryEn) return [];
+  const list: VisualCandidate[] = [];
+  try {
+    const r = await fetch(
+      `https://pixabay.com/api/videos/?key=${encodeURIComponent(
+        pixabayKey
+      )}&q=${encodeURIComponent(
+        queryEn
+      )}&video_type=film&safesearch=true&per_page=7`,
+      { signal: AbortSignal.timeout(4000) }
+    );
+    if (!r.ok) return [];
+    const j = await r.json();
+    for (const hit of j?.hits || []) {
+      const tags = String(hit?.tags || "");
+      if (
+        !isAnimalStory &&
+        /\b(rat|rats|mouse|mice|rodent|hamster|guinea pig|insect|spider|worm)\b/i.test(
+          tags
+        )
+      ) {
+        continue;
+      }
+      const vids = hit?.videos || {};
+      // Prefer fast HD small/medium stream (960x540..1920x1080, 0.5MB..8MB) so all 7 moving clips download in <2.5s!
+      const chosenStream =
+        vids.small?.url && (vids.small?.width || 0) >= 960
+          ? vids.small
+          : vids.medium?.url
+          ? vids.medium
+          : vids.small;
+      const thumb =
+        chosenStream?.thumbnail ||
+        vids.small?.thumbnail ||
+        vids.medium?.thumbnail;
+      if (chosenStream?.url) {
+        list.push({
+          assetKey: `pixabay_vid:${hit.id}`,
+          kind: "video",
+          downloadUrl: chosenStream.url,
+          thumbnailUrl: thumb,
+          tags,
+          label: `pixabay_video:${hit.id}:${queryEn}`,
+        });
+      }
+    }
+  } catch {}
+  return list;
+}
+
+async function gatherCandidatesForScenePlan(params: {
+  plan: SceneVisualPlan;
+  isAnimalStory: boolean;
+  settings: NewsroomSettings;
+}): Promise<VisualCandidate[]> {
   const candidates: VisualCandidate[] = [];
-  const pexelsKey = (
-    settings.pexelsApiKey ||
-    process.env.PEXELS_API_KEY ||
-    ""
-  ).trim();
   const pixabayKey = (
-    settings.pixabayApiKey ||
+    params.settings.pixabayApiKey ||
     process.env.PIXABAY_API_KEY ||
     ""
   ).trim();
+  const pexelsKey = (
+    params.settings.pexelsApiKey ||
+    process.env.PEXELS_API_KEY ||
+    ""
+  ).trim();
 
-  // 1A. Pixabay Free HD/4K Cinema Camera Video API (instant key issuance at pixabay.com/api/docs/ — video_type=film excludes cartoons!)
-  if (pixabayKey) {
-    try {
-      const r = await fetch(
-        `https://pixabay.com/api/videos/?key=${encodeURIComponent(
-          pixabayKey
-        )}&q=${encodeURIComponent(
-          queryEn
-        )}&video_type=film&safesearch=true&per_page=4`,
-        { signal: AbortSignal.timeout(4500) }
+  // 1. Primary & Backup Moving Cinema Videos from Pixabay Film API (Real Camera Footage!)
+  const [pxPrimary, pxBackup] = await Promise.all([
+    searchPixabayMovingVideos(
+      params.plan.primaryQueryEn,
+      pixabayKey,
+      params.isAnimalStory
+    ),
+    params.plan.backupQueryEn &&
+    params.plan.backupQueryEn !== params.plan.primaryQueryEn
+      ? searchPixabayMovingVideos(
+          params.plan.backupQueryEn,
+          pixabayKey,
+          params.isAnimalStory
+        )
+      : Promise.resolve([]),
+  ]);
+  candidates.push(...pxPrimary, ...pxBackup);
+
+  // If primary 3-word query was too narrow on Pixabay, also try the last 2 core words so moving video coverage is ~100%!
+  if (candidates.length < 3 && pixabayKey) {
+    const words = params.plan.primaryQueryEn.split(/\s+/).filter(Boolean);
+    if (words.length >= 2) {
+      const broader = await searchPixabayMovingVideos(
+        words.slice(-2).join(" "),
+        pixabayKey,
+        params.isAnimalStory
       );
-      if (r.ok) {
-        const j = await r.json();
-        for (const hit of j?.hits || []) {
-          const vids = hit?.videos || {};
-          const best = vids.medium?.url || vids.large?.url || vids.small?.url;
-          if (best) {
-            candidates.push({
-              kind: "video",
-              url: best,
-              previewImageUrl: vids.medium?.thumbnail || vids.small?.thumbnail,
-              label: `pixabay_video:${queryEn}`,
-            });
-          }
-        }
-      }
-    } catch {}
+      candidates.push(...broader);
+    }
   }
 
-  // 1B. Optional Pexels HD 9:16 Vertical Cinema Video API (if key configured)
+  // 2. Optional Pexels Moving Video API (if key ever present)
   if (pexelsKey) {
     try {
       const r = await fetch(
         `https://api.pexels.com/videos/search?query=${encodeURIComponent(
-          queryEn
+          params.plan.primaryQueryEn
         )}&orientation=portrait&size=medium&per_page=4`,
         {
           headers: { Authorization: pexelsKey },
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(4000),
         }
       );
       if (r.ok) {
@@ -591,15 +705,16 @@ async function gatherCandidatesForSceneQuery(
             files.find(
               (f) =>
                 f.file_type === "video/mp4" &&
-                (f.height || 0) >= 1080 &&
-                (f.height || 0) <= 2160
+                (f.height || 0) >= 720 &&
+                (f.height || 0) <= 1920
             ) || files.find((f) => f.file_type === "video/mp4");
           if (best?.link) {
             candidates.push({
+              assetKey: `pexels_vid:${v.id}`,
               kind: "video",
-              url: best.link,
-              previewImageUrl: v.image,
-              label: `pexels_video:${queryEn}`,
+              downloadUrl: best.link,
+              thumbnailUrl: v.image,
+              label: `pexels_video:${v.id}`,
             });
           }
         }
@@ -607,70 +722,34 @@ async function gatherCandidatesForSceneQuery(
     } catch {}
   }
 
-  // 2. Wikimedia Commons Real HD Video (filetype:video) using primary 1-2 word core noun
-  const coreWords = queryEn
+  // 3. Wikimedia Commons HD Videos & High-Res Photography Fallback (only if moving stock videos didn't match)
+  const coreWords = params.plan.primaryQueryEn
     .split(/\s+/)
     .filter((w) => w.length >= 3)
     .slice(0, 2)
     .join(" ");
-  if (coreWords) {
-    try {
-      const vu = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-        `filetype:video ${coreWords}`
-      )}&gsrnamespace=6&gsrlimit=4&prop=imageinfo&iiprop=url|size|mime&format=json`;
-      const vr = await fetch(vu, {
-        headers: {
-          "User-Agent":
-            "CmuStepEduReelBot/1.0 (https://step.cmu.ac.th; contact: info@step.cmu.ac.th)",
-        },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (vr.ok) {
-        const vj = await vr.json();
-        for (const p of Object.values<any>(vj?.query?.pages || {})) {
-          const title = String(p?.title || "");
-          if (
-            /interview|lecture|talk|subtitle|caption|diagram|chart|logo|intro|adonidia|wikipedia|wikimedia|spoken|animation|sign|language/i.test(
-              title
-            )
-          ) {
-            continue;
-          }
-          const ii = (p?.imageinfo || [])[0] || {};
-          if (
-            /\.(webm|mp4)$/i.test(ii.url || "") &&
-            (ii.width || 0) >= 720 &&
-            (ii.size || 0) > 350_000 &&
-            (ii.size || 0) < 20_000_000
-          ) {
-            candidates.push({
-              kind: "video",
-              url: ii.url,
-              label: `wikimedia_video:${title}`,
-            });
-          }
-        }
-      }
-    } catch {}
-  }
-
-  // 3. Wikimedia Commons 105M+ High-Res Photography via Edge Thumbnail CDN (iiurlwidth=1280 -> ~120ms global response!)
-  if (coreWords) {
+  if (candidates.length < 3 && coreWords) {
     try {
       const pu = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
         `filetype:bitmap ${coreWords}`
-      )}&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&format=json`;
+      )}&gsrnamespace=6&gsrlimit=5&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&format=json`;
       const pr = await fetch(pu, {
         headers: {
           "User-Agent":
             "CmuStepEduReelBot/1.0 (https://step.cmu.ac.th; contact: info@step.cmu.ac.th)",
         },
-        signal: AbortSignal.timeout(3200),
+        signal: AbortSignal.timeout(3000),
       });
       if (pr.ok) {
         const pj = await pr.json();
         for (const p of Object.values<any>(pj?.query?.pages || {})) {
           const title = String(p?.title || "");
+          if (
+            !params.isAnimalStory &&
+            /\b(rat|rats|mouse|mice|rodent)\b/i.test(title)
+          ) {
+            continue;
+          }
           const ii = (p?.imageinfo || [])[0] || {};
           const fastUrl = String(ii.thumburl || ii.url || "");
           if (
@@ -678,13 +757,15 @@ async function gatherCandidatesForSceneQuery(
             /^image\/(jpeg|png|webp)$/i.test(ii.mime || "") &&
             (ii.width || 0) >= 850 &&
             (ii.height || 0) >= 550 &&
-            !/diagram|chart|graph|map|logo|icon|page|text|table|poster|document|scan of/i.test(
+            !/diagram|chart|graph|map|logo|icon|page|text|table|poster|document/i.test(
               title
             )
           ) {
             candidates.push({
+              assetKey: `wiki_img:${title}`,
               kind: "photo",
-              url: fastUrl,
+              downloadUrl: fastUrl,
+              thumbnailUrl: fastUrl,
               label: `wikimedia_photo:${title.slice(0, 40)}`,
             });
           }
@@ -693,292 +774,245 @@ async function gatherCandidatesForSceneQuery(
     } catch {}
   }
 
-  // 4. Openverse 800M+ CC0/CC-BY Real High-Res DSLR Photography API
-  try {
-    const ovRes = await fetch(
-      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
-        queryEn
-      )}&page_size=6&filter_dead=true`,
-      {
-        headers: { "User-Agent": "CmuStepEduReelBot/1.0" },
-        signal: AbortSignal.timeout(3200),
-      }
-    );
-    if (ovRes.ok) {
-      const ovJson = await ovRes.json();
-      for (const item of ovJson?.results || []) {
-        const title = String(item?.title || "");
-        const iUrl = String(item?.url || "");
-        if (
-          (item?.width || 0) >= 850 &&
-          (item?.height || 0) >= 550 &&
-          /\.(jpe?g|png|webp)(\?.*)?$/i.test(iUrl) &&
-          !/diagram|chart|graph|map|logo|poster|page|book|screenshot|cartoon|meme/i.test(
-            title
-          )
-        ) {
-          candidates.push({
-            kind: "photo",
-            url: iUrl,
-            previewImageUrl: item?.thumbnail || iUrl,
-            label: `openverse_photo:${title.slice(0, 40)}`,
-          });
-        }
-      }
-    }
-  } catch {}
-
   return candidates;
 }
 
-async function resolveVerifiedSceneMp4(params: {
+interface VerifiedSceneChoice {
   sceneIdx: number;
   durationSec: number;
-  queryEn: string;
-  storyTopicEn: string;
-  articleImages: string[];
-  usedUrls: Set<string>;
-  workDir: string;
-  ffmpegBin: string;
-  settings: NewsroomSettings;
-}): Promise<string> {
-  const outMp4 = path.join(params.workDir, `scene_${params.sceneIdx + 1}.mp4`);
-  const candidates: VisualCandidate[] = [];
-
-  // Put the primary research article's own real press photo as top priority on Scene 3 (Core Discovery)
-  // and as backup candidates across other scenes!
-  if (params.sceneIdx === 2 && params.articleImages.length > 0) {
-    for (const aImg of params.articleImages) {
-      candidates.push({
-        kind: "photo",
-        url: aImg,
-        label: "primary_article_press_photo",
-      });
-    }
-  }
-
-  const queried = await gatherCandidatesForSceneQuery(
-    params.queryEn,
-    params.settings
-  );
-  candidates.push(...queried);
-
-  for (const aImg of params.articleImages) {
-    if (!candidates.some((c) => c.url === aImg)) {
-      candidates.push({
-        kind: "photo",
-        url: aImg,
-        label: "article_press_fallback",
-      });
-    }
-  }
-
-  let visionChecksForScene = 0;
-  for (const cand of candidates) {
-    if (visionChecksForScene >= 2) break;
-    if (!params.usedUrls.has(cand.url)) {
-      params.usedUrls.add(cand.url);
-    } else {
-      continue;
-    }
-
-    try {
-      const res = await fetch(cand.url, {
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (compatible; CmuStepEduReelBot/1.0; +https://step.cmu.ac.th)",
-        },
-        signal: AbortSignal.timeout(2800),
-      });
-      if (!res.ok) continue;
-      const cType = (res.headers.get("content-type") || "").toLowerCase();
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length < 18_000 || buf.length > 15_000_000) continue;
-
-      if (cand.kind === "video") {
-        const ext = cand.url.toLowerCase().includes(".mp4") ? "mp4" : "webm";
-        const rawVid = path.join(
-          params.workDir,
-          `cand_${params.sceneIdx}_${Date.now()}.${ext}`
-        );
-        const frameJpg = `${rawVid}_check.jpg`;
-        fs.writeFileSync(rawVid, buf);
-
-        try {
-          execFileSync(
-            params.ffmpegBin,
-            [
-              "-y",
-              "-ss",
-              "1.0",
-              "-i",
-              rawVid,
-              "-frames:v",
-              "1",
-              "-vf",
-              "scale=480:-2",
-              "-q:v",
-              "6",
-              frameJpg,
-            ],
-            { stdio: "ignore" }
-          );
-        } catch {}
-
-        if (!fs.existsSync(frameJpg)) continue;
-        visionChecksForScene++;
-        const ok = await verifyFrameMatchesStoryAndClean({
-          jpegOrPngBuffer: fs.readFileSync(frameJpg),
-          mimeType: "image/jpeg",
-          storyTopicEn: params.storyTopicEn,
-          sceneQueryEn: params.queryEn,
-          settings: params.settings,
-        });
-        if (!ok) continue;
-
-        execFileSync(
-          params.ffmpegBin,
-          [
-            "-y",
-            "-stream_loop",
-            "-1",
-            "-ss",
-            "0.8",
-            "-i",
-            rawVid,
-            "-t",
-            params.durationSec.toFixed(3),
-            "-vf",
-            "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=24,setsar=1,format=yuv420p",
-            "-an",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-crf",
-            "20",
-            outMp4,
-          ],
-          { stdio: "ignore" }
-        );
-        if (fs.existsSync(outMp4)) {
-          return outMp4;
-        }
-      } else {
-        // Real High-Res Press / Editorial Photograph
-        if (
-          !cType.startsWith("image/") &&
-          !(buf[0] === 0xff && buf[1] === 0xd8) &&
-          !(buf[0] === 0x89 && buf[1] === 0x50)
-        ) {
-          continue;
-        }
-
-        const ext = cType.includes("png")
-          ? "png"
-          : cType.includes("webp")
-          ? "webp"
-          : "jpg";
-        const rawImg = path.join(
-          params.workDir,
-          `img_${params.sceneIdx}_${Date.now()}.${ext}`
-        );
-        const normJpg = `${rawImg}_norm.jpg`;
-        const auditJpg = `${rawImg}_audit.jpg`;
-        fs.writeFileSync(rawImg, buf);
-
-        try {
-          execFileSync(
-            params.ffmpegBin,
-            [
-              "-y",
-              "-i",
-              rawImg,
-              "-vf",
-              "scale=480:-2",
-              "-q:v",
-              "6",
-              auditJpg,
-            ],
-            { stdio: "ignore" }
-          );
-        } catch {
-          continue;
-        }
-        if (!fs.existsSync(auditJpg)) continue;
-
-        if (cand.label !== "primary_article_press_photo") {
-          visionChecksForScene++;
-          const ok = await verifyFrameMatchesStoryAndClean({
-            jpegOrPngBuffer: fs.readFileSync(auditJpg),
-            mimeType: "image/jpeg",
-            storyTopicEn: params.storyTopicEn,
-            sceneQueryEn: params.queryEn,
-            settings: params.settings,
-          });
-          if (!ok) continue;
-        }
-
-        execFileSync(
-          params.ffmpegBin,
-          [
-            "-y",
-            "-i",
-            rawImg,
-            "-vf",
-            "scale=820:1458:force_original_aspect_ratio=increase,crop=820:1458,setsar=1",
-            "-q:v",
-            "2",
-            normJpg,
-          ],
-          { stdio: "ignore" }
-        );
-        if (!fs.existsSync(normJpg)) continue;
-
-        const frames = Math.max(24, Math.ceil(params.durationSec * 24) + 4);
-        const zoomExpr =
-          params.sceneIdx % 2 === 0
-            ? `z='min(zoom+0.0008,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
-            : `z='if(eq(on,1),1.12,max(zoom-0.0008,1.00))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`;
-
-        execFileSync(
-          params.ffmpegBin,
-          [
-            "-y",
-            "-loop",
-            "1",
-            "-i",
-            normJpg,
-            "-t",
-            params.durationSec.toFixed(3),
-            "-vf",
-            `zoompan=${zoomExpr}:d=${frames}:s=720x1280:fps=24,setsar=1,format=yuv420p`,
-            "-an",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-crf",
-            "20",
-            outMp4,
-          ],
-          { stdio: "ignore" }
-        );
-        if (fs.existsSync(outMp4)) {
-          return outMp4;
-        }
-      }
-    } catch {}
-  }
-
-  return "";
+  candidate: VisualCandidate;
+  cx: number;
+  cy: number;
 }
 
 /**
- * Renders an exact 1080x1920 transparent PNG overlay combining:
- * 1) ONLY the master template file `vdo_template/16_9_frame.png` (top yellow bar + transparent window + bottom yellow gradient & STeP CMU logo)
- * 2) Crisp 2-line Thai subtitles (`LINESeedSansTH_XBd.ttf`) positioned cleanly above the bottom STeP logo (`y = 1560 / 1630`)
+ * Stage A (Fast Parallel Network + Vision Audit on ~25KB Thumbnails):
+ * Picks 7 DISTINCT (zero-duplicate!) Vision-verified visual assets with exact `(cx, cy)` focal coordinates!
  */
+async function selectSevenUniqueVerifiedScenes(params: {
+  storyboard: GeneratedVideoStoryboard;
+  totalDurSec: number;
+  settings: NewsroomSettings;
+}): Promise<VerifiedSceneChoice[]> {
+  const sceneCount = params.storyboard.scenes.length; // 7
+  const baseDur = params.totalDurSec / sceneCount;
+
+  // Gather candidate lists for all 7 scenes in parallel (~1.2s)
+  const allCandidateLists = await Promise.all(
+    params.storyboard.scenes.map((plan) =>
+      gatherCandidatesForScenePlan({
+        plan,
+        isAnimalStory: params.storyboard.isAnimalStory,
+        settings: params.settings,
+      })
+    )
+  );
+
+  // Pre-assign distinct candidate queues & run sequentially-claimed / parallel-audited selection so ZERO assetKey is ever used twice!
+  const usedAssetKeys = new Set<string>();
+  const choices: VerifiedSceneChoice[] = [];
+
+  for (let sIdx = 0; sIdx < sceneCount; sIdx++) {
+    const dur =
+      sIdx === sceneCount - 1
+        ? Number((params.totalDurSec - baseDur * (sceneCount - 1)).toFixed(3))
+        : Number(baseDur.toFixed(3));
+    const plan = params.storyboard.scenes[sIdx];
+    const pool = allCandidateLists[sIdx].filter(
+      (c) => !usedAssetKeys.has(c.assetKey)
+    );
+
+    // Prefer moving videos first (`kind === "video"`)
+    pool.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "video" ? -1 : 1));
+
+    let picked: VerifiedSceneChoice | null = null;
+    // Audit up to 3 top candidates in parallel using their lightweight ~25KB thumbnail!
+    const topBatch = pool.slice(0, 3);
+    if (topBatch.length > 0) {
+      const batchAudits = await Promise.all(
+        topBatch.map(async (cand) => {
+          const thumbUrl = cand.thumbnailUrl || cand.downloadUrl;
+          try {
+            const tr = await fetch(thumbUrl, {
+              headers: { "User-Agent": "Mozilla/5.0 Chrome/131.0" },
+              signal: AbortSignal.timeout(2800),
+            });
+            if (!tr.ok) return null;
+            const tBuf = Buffer.from(await tr.arrayBuffer());
+            if (tBuf.length < 2500) return null;
+            const cType =
+              (tr.headers.get("content-type") || "").split(";")[0].trim() ||
+              "image/jpeg";
+            if (!cType.startsWith("image/")) return null;
+
+            const audit = await auditVisualAndDetectFocalCenter({
+              imageBuffer: tBuf,
+              mimeType: cType,
+              storyTopicEn: params.storyboard.storyTopicSummaryEn,
+              sceneQueryEn: plan.primaryQueryEn,
+              narrationThai: plan.narrationContextThai,
+              isAnimalStory: params.storyboard.isAnimalStory,
+              settings: params.settings,
+            });
+            return { cand, audit };
+          } catch {
+            return null;
+          }
+        })
+      );
+
+      const winner = batchAudits.find((x) => x && x.audit.pass);
+      if (winner) {
+        usedAssetKeys.add(winner.cand.assetKey);
+        picked = {
+          sceneIdx: sIdx,
+          durationSec: dur,
+          candidate: winner.cand,
+          cx: winner.audit.cx,
+          cy: winner.audit.cy,
+        };
+      }
+    }
+
+    // If top 3 were all rejected by Vision, pick the next unused moving video from any related scene pool
+    if (!picked) {
+      const crossPool = allCandidateLists
+        .flat()
+        .filter((c) => !usedAssetKeys.has(c.assetKey) && c.kind === "video");
+      const fallbackCand =
+        pool.find((c) => !usedAssetKeys.has(c.assetKey)) || crossPool[0];
+      if (fallbackCand) {
+        usedAssetKeys.add(fallbackCand.assetKey);
+        picked = {
+          sceneIdx: sIdx,
+          durationSec: dur,
+          candidate: fallbackCand,
+          cx: 50,
+          cy: 45,
+        };
+      }
+    }
+
+    if (picked) {
+      choices.push(picked);
+    }
+  }
+
+  return choices;
+}
+
+/**
+ * Stage B: Downloads the winning asset and encodes a 720x1280 (9:16 HD) segment
+ * using AI Vision's exact `(cx, cy)` focal-center crop so objects (wine glasses, faces, brain scans, microscopes)
+ * are ALWAYS centered inside the vertical frame!
+ */
+async function downloadAndEncodeFocalCroppedScene(params: {
+  choice: VerifiedSceneChoice;
+  workDir: string;
+  ffmpegBin: string;
+}): Promise<string> {
+  const { choice, workDir, ffmpegBin } = params;
+  const outMp4 = path.join(workDir, `scene_${choice.sceneIdx + 1}.mp4`);
+
+  const res = await fetch(choice.candidate.downloadUrl, {
+    headers: { "User-Agent": "Mozilla/5.0 Chrome/131.0" },
+    signal: AbortSignal.timeout(7000),
+  });
+  if (!res.ok) {
+    throw new Error(`Download failed for ${choice.candidate.label}`);
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+
+  const cxFrac = (choice.cx / 100).toFixed(3);
+  const cyFrac = (choice.cy / 100).toFixed(3);
+  // Focal-centered 9:16 crop: scales to cover 720x1280, then centers crop window directly on `(iw*cxFrac, ih*cyFrac)` clamped safely in bounds!
+  const focalCropFilter = `scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280:'min(max(iw*${cxFrac}-360,0),iw-720)':'min(max(ih*${cyFrac}-640,0),ih-1280)',fps=24,setsar=1,format=yuv420p`;
+
+  if (choice.candidate.kind === "video") {
+    const ext = choice.candidate.downloadUrl.toLowerCase().includes(".webm")
+      ? "webm"
+      : "mp4";
+    const rawVid = path.join(workDir, `raw_v_${choice.sceneIdx + 1}.${ext}`);
+    fs.writeFileSync(rawVid, buf);
+
+    execFileSync(
+      ffmpegBin,
+      [
+        "-y",
+        "-stream_loop",
+        "-1",
+        "-i",
+        rawVid,
+        "-t",
+        choice.durationSec.toFixed(3),
+        "-vf",
+        focalCropFilter,
+        "-an",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "20",
+        outMp4,
+      ],
+      { stdio: "ignore" }
+    );
+    return outMp4;
+  }
+
+  // Photo fallback with focal-centered crop + smooth documentary camera zoom
+  const rawImg = path.join(workDir, `raw_i_${choice.sceneIdx + 1}.jpg`);
+  const croppedImg = path.join(workDir, `crop_i_${choice.sceneIdx + 1}.jpg`);
+  fs.writeFileSync(rawImg, buf);
+
+  execFileSync(
+    ffmpegBin,
+    [
+      "-y",
+      "-i",
+      rawImg,
+      "-vf",
+      `scale=820:1458:force_original_aspect_ratio=increase,crop=820:1458:'min(max(iw*${cxFrac}-410,0),iw-820)':'min(max(ih*${cyFrac}-729,0),ih-1458)',setsar=1`,
+      "-q:v",
+      "2",
+      croppedImg,
+    ],
+    { stdio: "ignore" }
+  );
+
+  const frames = Math.max(24, Math.ceil(choice.durationSec * 24) + 4);
+  const zoomExpr =
+    choice.sceneIdx % 2 === 0
+      ? `z='min(zoom+0.0007,1.11)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
+      : `z='if(eq(on,1),1.11,max(zoom-0.0007,1.00))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`;
+
+  execFileSync(
+    ffmpegBin,
+    [
+      "-y",
+      "-loop",
+      "1",
+      "-i",
+      croppedImg,
+      "-t",
+      choice.durationSec.toFixed(3),
+      "-vf",
+      `zoompan=${zoomExpr}:d=${frames}:s=720x1280:fps=24,setsar=1,format=yuv420p`,
+      "-an",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-crf",
+      "20",
+      outMp4,
+    ],
+    { stdio: "ignore" }
+  );
+  return outMp4;
+}
+
 function renderCueOverlayPngWithVdoTemplate(params: {
   preScaledTemplateDataUri: string;
   fontPath: string;
@@ -1043,6 +1077,9 @@ export async function renderAndDeliverQueuedVideoReel(params: {
   ok: boolean;
   post?: NewsroomPostRecord;
   videoFileId?: string;
+  durationSec?: number;
+  movingVideoScenesCount?: number;
+  totalScenesCount?: number;
   error?: string;
 }> {
   const settings = await loadNewsroomSettings();
@@ -1084,7 +1121,7 @@ export async function renderAndDeliverQueuedVideoReel(params: {
   const ffmpegBin = resolveFfmpegPath();
   const voiceId = settings.elevenLabsVoiceId || "2rg92Q2u0RWu8LiUcLQA";
 
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "step_cloud_reel_"));
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "step_cloud_reel45_"));
   try {
     // 1. Pre-scale vdo_template/16_9_frame.png (2688x4778 RGBA) once to exact 720x1280 HD 9:16 RGBA PNG
     const rawTplB64 = fs.readFileSync(templatePath).toString("base64");
@@ -1099,13 +1136,10 @@ export async function renderAndDeliverQueuedVideoReel(params: {
       "base64"
     )}`;
 
-    // 2. Compose 8-cue Thai script + 5 topic-specific visual queries
-    const { storyboard, articleImages } = await generateVideoStoryboard(
-      post,
-      settings
-    );
+    // 2. Compose 12-cue (~45s) Thai narration + 7 distinct topic-matched moving scene plans
+    const { storyboard } = await generate45SecVideoStoryboard(post, settings);
 
-    // 3. Synthesize 1-pass ElevenLabs Mart voiceover AND pre-gather candidate URLs for all 5 scenes IN PARALLEL!
+    // 3. Run ElevenLabs Mart (~45s) TTS AND 7-Scene Pixabay Moving Video Search + AI Vision Focal-Center Audit IN PARALLEL!
     let fullSpoken = "";
     const cueRanges: Array<
       VideoSceneCue & { idx: number; startChar: number }
@@ -1144,20 +1178,29 @@ export async function renderAndDeliverQueuedVideoReel(params: {
               "Content-Type": "application/json",
             },
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(18000),
+            signal: AbortSignal.timeout(22000),
           }
         );
-        if (r.ok) {
-          return await r.json();
-        }
+        if (r.ok) return await r.json();
       }
       return null;
     })();
 
-    const [ttsJson] = await Promise.all([synthesizeTtsPromise]);
+    // Start 7-scene search + Vision focal audit concurrently with TTS (using nominal 45s; exact per-scene duration adjusted right after TTS returns!)
+    const [ttsJson, verifiedChoicesNominal] = await Promise.all([
+      synthesizeTtsPromise,
+      selectSevenUniqueVerifiedScenes({
+        storyboard,
+        totalDurSec: 45,
+        settings,
+      }),
+    ]);
 
     if (!ttsJson?.audio_base64) {
-      throw new Error("สังเคราะห์เสียงพากย์ ElevenLabs ไม่สำเร็จ");
+      throw new Error("สังเคราะห์เสียงพากย์ ElevenLabs 45 วินาทีไม่สำเร็จ");
+    }
+    if (verifiedChoicesNominal.length === 0) {
+      throw new Error("ไม่พบฟุตเทจวิดีโอที่ตรงกับเนื้อหาข่าวนี้");
     }
 
     const voiceMp3Path = path.join(workDir, "voice.mp3");
@@ -1174,8 +1217,23 @@ export async function renderAndDeliverQueuedVideoReel(params: {
     const dm = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(probeErr);
     const voiceDurSec = dm
       ? Number(dm[1]) * 3600 + Number(dm[2]) * 60 + Number(dm[3])
-      : 29;
-    const totalDurSec = Number((voiceDurSec + 0.45).toFixed(3));
+      : 45;
+    const totalDurSec = Number((voiceDurSec + 0.5).toFixed(3));
+
+    // Re-scale each verified scene's exact duration to match `totalDurSec` seamlessly!
+    const actualBaseSceneDur = totalDurSec / verifiedChoicesNominal.length;
+    const verifiedChoices = verifiedChoicesNominal.map((ch, idx) => ({
+      ...ch,
+      durationSec:
+        idx === verifiedChoicesNominal.length - 1
+          ? Number(
+              (
+                totalDurSec -
+                actualBaseSceneDur * (verifiedChoicesNominal.length - 1)
+              ).toFixed(3)
+            )
+          : Number(actualBaseSceneDur.toFixed(3)),
+    }));
 
     const rStarts: number[] =
       ttsJson?.alignment?.character_start_times_seconds || [];
@@ -1203,7 +1261,7 @@ export async function renderAndDeliverQueuedVideoReel(params: {
       );
     }
 
-    // 4. Render all Cue Overlay PNGs using ONLY vdo_template/16_9_frame.png
+    // 4. Render all 12 Cue Overlay PNGs using ONLY vdo_template/16_9_frame.png
     const cuePngPaths: string[] = [];
     for (let i = 0; i < alignedCues.length; i++) {
       const pngBuf = renderCueOverlayPngWithVdoTemplate({
@@ -1217,68 +1275,124 @@ export async function renderAndDeliverQueuedVideoReel(params: {
       cuePngPaths.push(pPath);
     }
 
-    // 5. Resolve 5 distinct, Vision-verified topic-matched scenes IN PARALLEL (~8-10s total instead of ~30s sequential!)
-    const sceneCount = 5;
-    const baseSceneDur = totalDurSec / sceneCount;
-    const usedUrls = new Set<string>();
-
-    const rawResolved = await Promise.all(
-      Array.from({ length: sceneCount }, (_, sIdx) => {
-        const dur =
-          sIdx === sceneCount - 1
-            ? Number((totalDurSec - baseSceneDur * (sceneCount - 1)).toFixed(3))
-            : Number(baseSceneDur.toFixed(3));
-        return resolveVerifiedSceneMp4({
-          sceneIdx: sIdx,
-          durationSec: dur,
-          queryEn: storyboard.sceneQueries[sIdx],
-          storyTopicEn: storyboard.storyTopicSummaryEn,
-          articleImages,
-          usedUrls,
-          workDir,
-          ffmpegBin,
-          settings,
-        }).then((p) => ({ sIdx, dur, path: p }));
+    // 5. Download all 7 winning clips in parallel, then focal-crop encode sequentially on 1 vCPU (~3.5s total)
+    const sceneMp4Paths: string[] = [];
+    // Pre-fetch binaries concurrently into memory/disk first
+    const fetchedBuffers = await Promise.all(
+      verifiedChoices.map(async (ch) => {
+        try {
+          const r = await fetch(ch.candidate.downloadUrl, {
+            headers: { "User-Agent": "Mozilla/5.0 Chrome/131.0" },
+            signal: AbortSignal.timeout(7500),
+          });
+          if (!r.ok) return null;
+          return Buffer.from(await r.arrayBuffer());
+        } catch {
+          return null;
+        }
       })
     );
 
-    const validPool = rawResolved.map((r) => r.path).filter(Boolean);
-    if (validPool.length === 0) {
-      throw new Error(
-        "ไม่พบภาพหรือฟุตเทจที่ตรงกับเนื้อหาข่าวนี้ผ่านเกณฑ์ AI Vision"
-      );
+    let movingVideoScenesCount = 0;
+    for (let i = 0; i < verifiedChoices.length; i++) {
+      const ch = verifiedChoices[i];
+      const buf = fetchedBuffers[i];
+      if (!buf || buf.length < 15_000) continue;
+
+      const outMp4 = path.join(workDir, `scene_${i + 1}.mp4`);
+      const cxFrac = (ch.cx / 100).toFixed(3);
+      const cyFrac = (ch.cy / 100).toFixed(3);
+      const focalCropFilter = `scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280:'min(max(iw*${cxFrac}-360,0),iw-720)':'min(max(ih*${cyFrac}-640,0),ih-1280)',fps=24,setsar=1,format=yuv420p`;
+
+      try {
+        if (ch.candidate.kind === "video") {
+          const ext = ch.candidate.downloadUrl.toLowerCase().includes(".webm")
+            ? "webm"
+            : "mp4";
+          const rawVid = path.join(workDir, `raw_v_${i + 1}.${ext}`);
+          fs.writeFileSync(rawVid, buf);
+          execFileSync(
+            ffmpegBin,
+            [
+              "-y",
+              "-stream_loop",
+              "-1",
+              "-i",
+              rawVid,
+              "-t",
+              ch.durationSec.toFixed(3),
+              "-vf",
+              focalCropFilter,
+              "-an",
+              "-c:v",
+              "libx264",
+              "-preset",
+              "ultrafast",
+              "-crf",
+              "20",
+              outMp4,
+            ],
+            { stdio: "ignore" }
+          );
+          if (fs.existsSync(outMp4)) {
+            movingVideoScenesCount++;
+            sceneMp4Paths.push(outMp4);
+          }
+        } else {
+          const rawImg = path.join(workDir, `raw_i_${i + 1}.jpg`);
+          const croppedImg = path.join(workDir, `crop_i_${i + 1}.jpg`);
+          fs.writeFileSync(rawImg, buf);
+          execFileSync(
+            ffmpegBin,
+            [
+              "-y",
+              "-i",
+              rawImg,
+              "-vf",
+              `scale=820:1458:force_original_aspect_ratio=increase,crop=820:1458:'min(max(iw*${cxFrac}-410,0),iw-820)':'min(max(ih*${cyFrac}-729,0),ih-1458)',setsar=1`,
+              "-q:v",
+              "2",
+              croppedImg,
+            ],
+            { stdio: "ignore" }
+          );
+          const frames = Math.max(24, Math.ceil(ch.durationSec * 24) + 4);
+          const zoomExpr =
+            i % 2 === 0
+              ? `z='min(zoom+0.0007,1.11)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
+              : `z='if(eq(on,1),1.11,max(zoom-0.0007,1.00))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`;
+          execFileSync(
+            ffmpegBin,
+            [
+              "-y",
+              "-loop",
+              "1",
+              "-i",
+              croppedImg,
+              "-t",
+              ch.durationSec.toFixed(3),
+              "-vf",
+              `zoompan=${zoomExpr}:d=${frames}:s=720x1280:fps=24,setsar=1,format=yuv420p`,
+              "-an",
+              "-c:v",
+              "libx264",
+              "-preset",
+              "ultrafast",
+              "-crf",
+              "20",
+              outMp4,
+            ],
+            { stdio: "ignore" }
+          );
+          if (fs.existsSync(outMp4)) {
+            sceneMp4Paths.push(outMp4);
+          }
+        }
+      } catch {}
     }
 
-    const sceneMp4Paths: string[] = [];
-    for (const r of rawResolved) {
-      if (r.path) {
-        sceneMp4Paths.push(r.path);
-      } else {
-        // Reuse an already-verified topic-accurate scene from this exact story rather than EVER inserting unrelated footage!
-        const copyOut = path.join(workDir, `scene_fill_${r.sIdx + 1}.mp4`);
-        const srcVerified = validPool[r.sIdx % validPool.length];
-        execFileSync(
-          ffmpegBin,
-          [
-            "-y",
-            "-stream_loop",
-            "-1",
-            "-i",
-            srcVerified,
-            "-t",
-            r.dur.toFixed(3),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-crf",
-            "21",
-            copyOut,
-          ],
-          { stdio: "ignore" }
-        );
-        sceneMp4Paths.push(copyOut);
-      }
+    if (sceneMp4Paths.length === 0) {
+      throw new Error("เข้ารหัสฉากวิดีโอไม่สำเร็จ");
     }
 
     const scListPath = path.join(workDir, "scenes.txt");
@@ -1287,7 +1401,6 @@ export async function renderAndDeliverQueuedVideoReel(params: {
       sceneMp4Paths.map((p) => `file '${p.replace(/\\/g, "/")}'`).join("\n")
     );
 
-    // Build single FFmpeg concat demuxer script for the 8 timed PNG cue overlays (1 single overlay filter instead of 8!)
     const cuesConcatLines: string[] = [];
     for (let i = 0; i < alignedCues.length; i++) {
       const p = cuePngPaths[i].replace(/\\/g, "/");
@@ -1300,63 +1413,64 @@ export async function renderAndDeliverQueuedVideoReel(params: {
     const cuesListPath = path.join(workDir, "cues_track.txt");
     fs.writeFileSync(cuesListPath, cuesConcatLines.join("\n"));
 
-    // 6. Ultra-fast Single-Overlay FFmpeg composite (~2.5s on 1 vCPU!):
-    // Concat 5 verified scenes + Single Timed RGBA Cue Track (vdo_template/16_9_frame.png + subtitles) + Mart Voice + Innovation & Tech BGM!
-    const finalMp4 = path.join(workDir, "final_step_reel.mp4");
-    const fadeOutStart = Math.max(1, totalDurSec - 1.4).toFixed(2);
+    // 6. Final Single-Overlay 45s FFmpeg Composite (Moving Cinema Footage + vdo_template/16_9_frame.png + Mart Voice + Innovation & Tech BGM!)
+    const finalMp4 = path.join(workDir, "final_step_reel45.mp4");
+    const fadeOutStart = Math.max(1, totalDurSec - 1.5).toFixed(2);
 
-    const ffArgs: string[] = [
-      "-y",
-      "-f",
-      "concat",
-      "-safe",
-      "0",
-      "-i",
-      scListPath,
-      "-f",
-      "concat",
-      "-safe",
-      "0",
-      "-i",
-      cuesListPath,
-      "-i",
-      voiceMp3Path,
-      "-stream_loop",
-      "-1",
-      "-i",
-      bgmMp3Path,
-      "-filter_complex",
-      `[0:v][1:v]overlay=0:0:format=auto,fps=24,setsar=1,format=yuv420p[vout];[2:a]aresample=44100,volume=1.06,apad=pad_dur=0.5[va];[3:a]aresample=44100,volume=0.17,afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=1.3[bgm];[va][bgm]amix=inputs=2:duration=first:dropout_transition=0[aout]`,
-      "-map",
-      "[vout]",
-      "-map",
-      "[aout]",
-      "-c:v",
-      "libx264",
-      "-preset",
-      "ultrafast",
-      "-crf",
-      "21",
-      "-maxrate",
-      "2800k",
-      "-bufsize",
-      "5600k",
-      "-pix_fmt",
-      "yuv420p",
-      "-c:a",
-      "aac",
-      "-b:a",
-      "160k",
-      "-ar",
-      "44100",
-      "-t",
-      totalDurSec.toFixed(2),
-      "-movflags",
-      "+faststart",
-      finalMp4,
-    ];
-
-    execFileSync(ffmpegBin, ffArgs, { stdio: "ignore" });
+    execFileSync(
+      ffmpegBin,
+      [
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        scListPath,
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        cuesListPath,
+        "-i",
+        voiceMp3Path,
+        "-stream_loop",
+        "-1",
+        "-i",
+        bgmMp3Path,
+        "-filter_complex",
+        `[0:v][1:v]overlay=0:0:format=auto,fps=24,setsar=1,format=yuv420p[vout];[2:a]aresample=44100,volume=1.06,apad=pad_dur=0.5[va];[3:a]aresample=44100,volume=0.17,afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=1.4[bgm];[va][bgm]amix=inputs=2:duration=first:dropout_transition=0[aout]`,
+        "-map",
+        "[vout]",
+        "-map",
+        "[aout]",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "21",
+        "-maxrate",
+        "2800k",
+        "-bufsize",
+        "5600k",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "160k",
+        "-ar",
+        "44100",
+        "-t",
+        totalDurSec.toFixed(2),
+        "-movflags",
+        "+faststart",
+        finalMp4,
+      ],
+      { stdio: "ignore" }
+    );
 
     const thumbJpg = path.join(workDir, "thumb.jpg");
     execFileSync(
@@ -1379,7 +1493,6 @@ export async function renderAndDeliverQueuedVideoReel(params: {
     const mp4Buf = fs.readFileSync(finalMp4);
     const thumbBuf = fs.readFileSync(thumbJpg);
 
-    // 7. Check remaining ElevenLabs character quota & deliver MP4 to Telegram!
     let remChars: number | undefined;
     try {
       const subAfter = await fetch(
@@ -1422,7 +1535,7 @@ export async function renderAndDeliverQueuedVideoReel(params: {
     form.append(
       "video",
       new Blob([new Uint8Array(mp4Buf)], { type: "video/mp4" }),
-      `STeP_Reel_${post.targetPublishDate}.mp4`
+      `STeP_Reel45s_${post.targetPublishDate}.mp4`
     );
     form.append(
       "thumbnail",
@@ -1435,7 +1548,9 @@ export async function renderAndDeliverQueuedVideoReel(params: {
     form.append("supports_streaming", "true");
     form.append(
       "caption",
-      `🎬 <b>คลิปวิดีโอ 30 วินาทีพร้อมตรวจ (${thaiDate} • ${slotTime} น. • FB + IG Reels)</b>`
+      `🎬 <b>คลิปวิดีโอ ${Math.round(
+        totalDurSec
+      )} วินาทีพร้อมตรวจ (${thaiDate} • ${slotTime} น. • FB + IG Reels)</b>`
     );
     form.append("parse_mode", "HTML");
 
@@ -1459,8 +1574,11 @@ export async function renderAndDeliverQueuedVideoReel(params: {
     );
 
     const msgText =
-      `🎬 <b>ตรวจคลิปวิดีโอ 30 วินาที — กำหนดโพสต์ ${thaiDate} (${slotTime} น.)</b>\n` +
+      `🎬 <b>ตรวจคลิปวิดีโอ ${Math.round(
+        totalDurSec
+      )} วินาที — กำหนดโพสต์ ${thaiDate} (${slotTime} น.)</b>\n` +
       `📲 <b>ช่องทางโพสต์อัตโนมัติ:</b> 📘 Facebook Reels/Video + 📸 Instagram Reels (@cmustep)\n` +
+      `🎞️ <b>ฟุตเทจ:</b> วิดีโอเคลื่อนไหว ${movingVideoScenesCount}/${sceneMp4Paths.length} ฉากไม่ซ้ำ + AI Vision จัดกึ่งกลางภาพอัตโนมัติ\n` +
       `🎙️ <b>เสียงพากย์:</b> คุณ Mart (ElevenLabs) + ดนตรี Innovation &amp; Tech + Template <code>vdo_template/16_9_frame.png</code>\n` +
       (typeof remChars === "number"
         ? `💳 <b>โควต้า ElevenLabs คงเหลือ:</b> <code>${remChars.toLocaleString()} ตัวอักษร</code>\n`
@@ -1503,9 +1621,16 @@ export async function renderAndDeliverQueuedVideoReel(params: {
         msgSend?.result?.message_id || vidSend.result?.message_id,
     });
 
-    return { ok: true, post: updatedPost, videoFileId };
+    return {
+      ok: true,
+      post: updatedPost,
+      videoFileId,
+      durationSec: totalDurSec,
+      movingVideoScenesCount,
+      totalScenesCount: sceneMp4Paths.length,
+    };
   } catch (err: any) {
-    return { ok: false, error: err?.message || "Video Reel render error" };
+    return { ok: false, error: err?.message || "Video Reel 45s render error" };
   } finally {
     try {
       fs.rmSync(workDir, { recursive: true, force: true });

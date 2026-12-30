@@ -36,6 +36,9 @@ export async function POST(request: Request) {
         success: res.ok,
         postId: targetPostId,
         videoFileId: res.videoFileId,
+        durationSec: res.durationSec,
+        movingVideoScenesCount: res.movingVideoScenesCount,
+        totalScenesCount: res.totalScenesCount,
         error: res.error,
       },
       { status: res.ok ? 200 : 500 }

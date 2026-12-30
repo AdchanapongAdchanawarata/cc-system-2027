@@ -154,7 +154,7 @@ export async function sendTelegramTopicSelectionCard(params: {
       : "";
 
     const formatHeader = isVideo
-      ? `🎬 <b>เลือกหัวข้อคลิปวิดีโอ 30 วินาที (ก่อนพากย์เสียง &amp; เรนเดอร์จริง)</b>\n📅 กำหนดโพสต์: <b>${dowName}ที่ ${thaiDate} เวลา ${params.publishTimeBkk} น.</b> (FB + IG Reels)`
+      ? `🎬 <b>เลือกหัวข้อคลิปวิดีโอ 45 วินาที (ก่อนพากย์เสียง &amp; เรนเดอร์จริง)</b>\n📅 กำหนดโพสต์: <b>${dowName}ที่ ${thaiDate} เวลา ${params.publishTimeBkk} น.</b> (FB + IG Reels)`
       : `🖼️ <b>เลือกหัวข้อข่าวภาพนิ่ง (ก่อนเขียน &amp; เรนเดอร์ Artwork จริง)</b>\n📅 กำหนดโพสต์: <b>${dowName}ที่ ${thaiDate} • ${
           slot === "evening" ? "รอบค่ำ" : "รอบเช้า"
         } ${params.publishTimeBkk} น.</b> (FB + IG)`;
@@ -277,7 +277,7 @@ export async function sendTelegramVideoApprovalCard(params: {
         : "";
 
     const previewText =
-      `🎬 <b>ตรวจคลิปวิดีโอ 30 วินาที — กำหนดโพสต์ ${thaiDate} (${params.publishTimeBkk} น.)</b>\n` +
+      `🎬 <b>ตรวจคลิปวิดีโอ 45 วินาที — กำหนดโพสต์ ${thaiDate} (${params.publishTimeBkk} น.)</b>\n` +
       `📲 <b>ช่องทางโพสต์อัตโนมัติ:</b> 📘 Facebook Reels/Video + 📸 Instagram Reels (@cmustep)\n` +
       `━━━━━━━━━━━━━━━━━━\n` +
       `${formattedCaptionHtml}\n` +
@@ -403,7 +403,7 @@ export async function sendTelegramApprovalCard(params: {
       slot === "monthly_highlights"
         ? `🌟 <b>รอบเที่ยงวันสิ้นเดือน ${params.publishTimeBkk} น. (MONTHLY HIGHLIGHTS)</b>`
         : slot === "video_noon"
-        ? `🎬 <b>คลิปวิดีโอสั้น 30 วินาที — รอบเที่ยง ${params.publishTimeBkk} น. (FB + IG Reels)</b>`
+        ? `🎬 <b>คลิปวิดีโอสั้น 45 วินาที — รอบเที่ยง ${params.publishTimeBkk} น. (FB + IG Reels)</b>`
         : slot === "evening"
         ? `🌙 <b>รอบค่ำ ${params.publishTimeBkk} น. (${pillarLabel})</b>`
         : `🌅 <b>รอบเช้า ${params.publishTimeBkk} น. (${

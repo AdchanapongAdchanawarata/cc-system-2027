@@ -76,13 +76,25 @@ interface GeneratedVideoStoryboard {
   captionText: string;
 }
 
+let openRouter402CircuitTrippedAt = 0;
+function isOpenRouterAvailable(orKey: string): boolean {
+  if (!orKey) return false;
+  if (
+    openRouter402CircuitTrippedAt > 0 &&
+    Date.now() - openRouter402CircuitTrippedAt < 5 * 60 * 1000
+  ) {
+    return false;
+  }
+  return true;
+}
+
 async function callEditorialLlm(
   sys: string,
   user: string,
   settings: NewsroomSettings
 ): Promise<string> {
   const orKey = (settings.openRouterApiKey || "").trim();
-  if (orKey) {
+  if (isOpenRouterAvailable(orKey)) {
     for (const model of [
       "anthropic/claude-opus-5.6",
       "anthropic/claude-sonnet-5.6",
@@ -108,9 +120,13 @@ async function callEditorialLlm(
                 { role: "user", content: user },
               ],
             }),
-            signal: AbortSignal.timeout(18000),
+            signal: AbortSignal.timeout(12000),
           }
         );
+        if (res.status === 402) {
+          openRouter402CircuitTrippedAt = Date.now();
+          break;
+        }
         if (res.ok) {
           const d = await res.json();
           const txt = d?.choices?.[0]?.message?.content || "";
@@ -398,7 +414,7 @@ Reply "REJECT" immediately if ANY of these problems exist:
 Reply ONLY "PASS" if it is a clean, real-world photograph or footage frame that genuinely fits this story/scene, otherwise "REJECT".`;
 
   const orKey = (params.settings.openRouterApiKey || "").trim();
-  if (orKey) {
+  if (isOpenRouterAvailable(orKey)) {
     for (const vModel of [
       "anthropic/claude-haiku-5.5",
       "anthropic/claude-sonnet-5.6",
@@ -431,9 +447,13 @@ Reply ONLY "PASS" if it is a clean, real-world photograph or footage frame that 
                 },
               ],
             }),
-            signal: AbortSignal.timeout(6500),
+            signal: AbortSignal.timeout(4500),
           }
         );
+        if (res.status === 402) {
+          openRouter402CircuitTrippedAt = Date.now();
+          break;
+        }
         if (res.ok) {
           const d = await res.json();
           const ans = String(d?.choices?.[0]?.message?.content || "")
@@ -600,15 +620,54 @@ async function gatherCandidatesForSceneQuery(
     } catch {}
   }
 
-  // 3. Openverse 800M+ CC0/CC-BY Real High-Res DSLR Photography API (Zero API Key Required!)
+  // 3. Wikimedia Commons 105M+ High-Res Photography via Edge Thumbnail CDN (iiurlwidth=1280 -> ~120ms global response!)
+  if (coreWords) {
+    try {
+      const pu = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+        `filetype:bitmap ${coreWords}`
+      )}&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&format=json`;
+      const pr = await fetch(pu, {
+        headers: {
+          "User-Agent":
+            "CmuStepEduReelBot/1.0 (https://step.cmu.ac.th; contact: info@step.cmu.ac.th)",
+        },
+        signal: AbortSignal.timeout(3200),
+      });
+      if (pr.ok) {
+        const pj = await pr.json();
+        for (const p of Object.values<any>(pj?.query?.pages || {})) {
+          const title = String(p?.title || "");
+          const ii = (p?.imageinfo || [])[0] || {};
+          const fastUrl = String(ii.thumburl || ii.url || "");
+          if (
+            fastUrl &&
+            /^image\/(jpeg|png|webp)$/i.test(ii.mime || "") &&
+            (ii.width || 0) >= 850 &&
+            (ii.height || 0) >= 550 &&
+            !/diagram|chart|graph|map|logo|icon|page|text|table|poster|document|scan of/i.test(
+              title
+            )
+          ) {
+            candidates.push({
+              kind: "photo",
+              url: fastUrl,
+              label: `wikimedia_photo:${title.slice(0, 40)}`,
+            });
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // 4. Openverse 800M+ CC0/CC-BY Real High-Res DSLR Photography API
   try {
     const ovRes = await fetch(
       `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
         queryEn
-      )}&page_size=8&filter_dead=true`,
+      )}&page_size=6&filter_dead=true`,
       {
         headers: { "User-Agent": "CmuStepEduReelBot/1.0" },
-        signal: AbortSignal.timeout(5500),
+        signal: AbortSignal.timeout(3200),
       }
     );
     if (ovRes.ok) {
@@ -618,7 +677,7 @@ async function gatherCandidatesForSceneQuery(
         const iUrl = String(item?.url || "");
         if (
           (item?.width || 0) >= 850 &&
-          (item?.height || 0) >= 600 &&
+          (item?.height || 0) >= 550 &&
           /\.(jpe?g|png|webp)(\?.*)?$/i.test(iUrl) &&
           !/diagram|chart|graph|map|logo|poster|page|book|screenshot|cartoon|meme/i.test(
             title
@@ -634,44 +693,6 @@ async function gatherCandidatesForSceneQuery(
       }
     }
   } catch {}
-
-  // 4. Wikimedia Commons 105M+ High-Res Photography (filetype:bitmap)
-  if (coreWords) {
-    try {
-      const pu = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-        `filetype:bitmap ${coreWords}`
-      )}&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|size|mime&format=json`;
-      const pr = await fetch(pu, {
-        headers: {
-          "User-Agent":
-            "CmuStepEduReelBot/1.0 (https://step.cmu.ac.th; contact: info@step.cmu.ac.th)",
-        },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (pr.ok) {
-        const pj = await pr.json();
-        for (const p of Object.values<any>(pj?.query?.pages || {})) {
-          const title = String(p?.title || "");
-          const ii = (p?.imageinfo || [])[0] || {};
-          if (
-            /^image\/(jpeg|png|webp)$/i.test(ii.mime || "") &&
-            (ii.width || 0) >= 900 &&
-            (ii.height || 0) >= 600 &&
-            (ii.size || 0) < 9_000_000 &&
-            !/diagram|chart|graph|map|logo|icon|page|text|table|poster|document|scan of/i.test(
-              title
-            )
-          ) {
-            candidates.push({
-              kind: "photo",
-              url: ii.url,
-              label: `wikimedia_photo:${title.slice(0, 40)}`,
-            });
-          }
-        }
-      }
-    } catch {}
-  }
 
   return candidates;
 }
@@ -733,7 +754,7 @@ async function resolveVerifiedSceneMp4(params: {
           "User-Agent":
             "Mozilla/5.0 (compatible; CmuStepEduReelBot/1.0; +https://step.cmu.ac.th)",
         },
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(2800),
       });
       if (!res.ok) continue;
       const cType = (res.headers.get("content-type") || "").toLowerCase();

@@ -16,7 +16,9 @@ import {
   approvePostAndSyncFacebookPlanner,
   generateDraftAndDispatchTelegram,
   generateMonthlyHighlightsAndDispatchTelegram,
+  proposeTopicMenuAndDispatchTelegram,
   rejectPostAndCancelFacebookSchedule,
+  selectCandidateTopicAndProduceDraft,
   updateOrReviseDraftPost,
 } from "@/services/newsroom/newsroomOrchestrator";
 
@@ -85,9 +87,13 @@ export async function POST(request: Request) {
 
       if (action === "nr_ok") {
         const thaiDate = formatThaiShortDateFromIso(post.targetPublishDate);
+        const isVideo =
+          post.mediaFormat === "video" || post.slot === "video_noon";
         const slotTime =
           post.slot === "monthly_highlights"
             ? settings.monthlyHighlightsPublishTimeBkk || "12:00"
+            : isVideo
+            ? settings.videoPublishTimeBkk || "12:00"
             : (post.slot || "morning") === "evening"
             ? settings.eveningPublishTimeBkk || "20:30"
             : settings.publishTimeBkk || "08:30";
@@ -131,6 +137,76 @@ export async function POST(request: Request) {
             `📌 พาดหัว: <i>${escapeTelegramHtml(approved.headlineLines.join(" "))}</i>`,
         });
 
+        return NextResponse.json({ ok: true });
+      }
+
+      if (/^nr_pick[012]$/.test(action)) {
+        const pickIdx = Number(action.replace("nr_pick", ""));
+        const isVideo =
+          post.mediaFormat === "video" || post.slot === "video_noon";
+
+        await answerTelegramCallbackQuery({
+          botToken: settings.telegramBotToken,
+          callbackQueryId: cq.id,
+          text: isVideo
+            ? `🎬 เลือกหัวข้อที่ ${pickIdx + 1} แล้ว! กำลังพากย์เสียงคุณ Mart & เรนเดอร์คลิป .mp4...`
+            : `🖼️ เลือกหัวข้อที่ ${pickIdx + 1} แล้ว! กำลังเขียนข่าว & เรนเดอร์ Artwork @2x...`,
+        });
+
+        if (isVideo) {
+          const res = await selectCandidateTopicAndProduceDraft({
+            postId: post.id,
+            candidateIndex: pickIdx,
+            appOrigin,
+            actorName,
+          });
+          const chosenTitle =
+            post.topicCandidates?.[pickIdx]?.titleThai ||
+            res.post.headlineLines.join(" ");
+          await sendTelegramTextMessage({
+            botToken: settings.telegramBotToken,
+            chatId,
+            replyToMessageId: cq.message?.message_id,
+            htmlText:
+              `🎬 <b>รับทราบหัวข้อวิดีโอที่ ${pickIdx + 1} ครับ!</b>\n` +
+              `📌 หัวข้อ: <b>${escapeTelegramHtml(chosenTitle)}</b>\n` +
+              `⏳ ระบบกำลังเขียนบท 30 วินาที + พากย์เสียงคุณ <b>Mart (ElevenLabs)</b> + ใส่ดนตรีคลอ <b>Innovation &amp; Tech</b> และตัดต่อตาม Template STeP ส่งกลับมาให้กด OK สักครู่นะครับ...`,
+          });
+          return NextResponse.json({ ok: true });
+        }
+
+        await selectCandidateTopicAndProduceDraft({
+          postId: post.id,
+          candidateIndex: pickIdx,
+          appOrigin,
+          actorName,
+        });
+        return NextResponse.json({ ok: true });
+      }
+
+      if (action === "nr_retopic") {
+        await answerTelegramCallbackQuery({
+          botToken: settings.telegramBotToken,
+          callbackQueryId: cq.id,
+          text: "🔄 กำลังคัด 3 หัวข้อข่าวชุดใหม่ให้เลือกครับ...",
+        });
+
+        const prevUrls = [
+          post.sourceUrl,
+          ...((post.topicCandidates || []).map((c) => c.sourceUrl) || []),
+        ].filter(Boolean);
+
+        await proposeTopicMenuAndDispatchTelegram({
+          appOrigin,
+          targetPublishDate: post.targetPublishDate,
+          slot: post.slot || "morning",
+          mediaFormat: post.mediaFormat || "image",
+          pillarOverride: post.pillar,
+          excludeUrls: prevUrls,
+          existingPostIdToReplace: post.id,
+          sendToTelegram: true,
+          actor: `${actorName} (Telegram Re-pick Topics)`,
+        });
         return NextResponse.json({ ok: true });
       }
 
@@ -248,7 +324,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ ok: true });
       }
 
-      // Locate target draft (either matched by reply_to_message_id or latest pending draft)
+      // Locate target draft (either matched by reply_to_message_id or latest pending topic/draft)
       const allPosts = await loadNewsroomPosts();
       const repliedMsgId = msg.reply_to_message?.message_id;
       let targetDraft = repliedMsgId
@@ -256,10 +332,44 @@ export async function POST(request: Request) {
         : null;
       if (!targetDraft) {
         targetDraft =
-          allPosts.find((p) => p.status === "draft_pending_approval") || null;
+          allPosts.find(
+            (p) =>
+              p.status === "pending_topic_selection" ||
+              p.status === "draft_pending_approval"
+          ) || null;
       }
 
       if (!targetDraft) return NextResponse.json({ ok: true });
+
+      // 2.0 Quick number reply "1" / "2" / "3" on a pending_topic_selection card
+      if (
+        targetDraft.status === "pending_topic_selection" &&
+        /^[123]$/.test(text) &&
+        !msg.photo
+      ) {
+        const pickIdx = Number(text) - 1;
+        const isVideo =
+          targetDraft.mediaFormat === "video" ||
+          targetDraft.slot === "video_noon";
+        const res = await selectCandidateTopicAndProduceDraft({
+          postId: targetDraft.id,
+          candidateIndex: pickIdx,
+          appOrigin,
+          actorName,
+        });
+        if (isVideo) {
+          await sendTelegramTextMessage({
+            botToken: settings.telegramBotToken,
+            chatId,
+            replyToMessageId: msg.message_id,
+            htmlText:
+              `🎬 <b>รับทราบหัวข้อวิดีโอที่ ${pickIdx + 1} ครับ!</b>\n` +
+              `📌 <b>${escapeTelegramHtml(res.post.headlineLines.join(" "))}</b>\n` +
+              `⏳ กำลังพากย์เสียงคุณ Mart (ElevenLabs) + ผสมดนตรี Innovation &amp; Tech และเรนเดอร์ตาม Template STeP ส่งกลับมาให้กด OK ครับ...`,
+          });
+        }
+        return NextResponse.json({ ok: true });
+      }
 
       // 2A. Quick text "ok" / "อนุมัติ"
       if (text && OK_APPROVAL_REGEX.test(text) && !msg.photo) {

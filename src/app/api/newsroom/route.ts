@@ -27,7 +27,9 @@ import {
   executePublishForApprovedPost,
   generateDraftAndDispatchTelegram,
   generateMonthlyHighlightsAndDispatchTelegram,
+  proposeTopicMenuAndDispatchTelegram,
   rejectPostAndCancelFacebookSchedule,
+  selectCandidateTopicAndProduceDraft,
   updateOrReviseDraftPost,
 } from "@/services/newsroom/newsroomOrchestrator";
 import { syncSocialEngagementAndLearn } from "@/services/newsroom/engagementLearningService";
@@ -69,8 +71,8 @@ async function fetchElevenLabsQuotaStatus(settings: {
             .toISOString()
             .slice(0, 10)
         : undefined,
-      voiceName:
-        settings.elevenLabsVoiceName || "Ohm - Thai Storyteller & Explainer",
+            voiceName:
+        settings.elevenLabsVoiceName || "Mart - Podcast (Official STeP)",
       modelId: settings.elevenLabsModelId || "eleven_v4",
     };
   } catch {
@@ -322,6 +324,55 @@ export async function POST(request: Request) {
       });
     }
 
+    if (action === "propose_topics_now") {
+      const mediaFormat = body.mediaFormat === "video" ? "video" : "image";
+      const slot =
+        mediaFormat === "video"
+          ? "video_noon"
+          : body.slot === "evening"
+          ? "evening"
+          : "morning";
+      const res = await proposeTopicMenuAndDispatchTelegram({
+        appOrigin,
+        slot,
+        mediaFormat,
+        pillarOverride: body.pillarOverride || undefined,
+        targetPublishDate: body.targetPublishDate || undefined,
+        sendToTelegram: body.sendToTelegram !== false,
+        actor: "Admin Sandbox Topic Proposal",
+      });
+      return NextResponse.json({
+        success: true,
+        post: res.post,
+        telegramSent: res.telegramSent,
+        telegramError: res.telegramError,
+        message: res.telegramSent
+          ? `ส่งตัวเลือก 3 หัวข้อ (${
+              mediaFormat === "video" ? "คลิปวิดีโอ 30 วิ" : "ข่าวภาพนิ่ง"
+            }) เข้า Telegram ให้กดเลือกก่อนผลิตจริงเรียบร้อย!`
+          : "สร้างรายการตัวเลือกหัวข้อสำเร็จ!",
+      });
+    }
+
+    if (action === "pick_topic") {
+      const res = await selectCandidateTopicAndProduceDraft({
+        postId: String(body.postId || ""),
+        candidateIndex: Number(body.candidateIndex || 0),
+        appOrigin,
+        actorName: "Admin Sandbox",
+      });
+      return NextResponse.json({
+        success: true,
+        post: res.post,
+        mode: res.mode,
+        telegramSent: res.telegramSent,
+        message:
+          res.mode === "video_queued"
+            ? "บันทึกหัวข้อวิดีโอและส่งเข้าคิวพากย์เสียงคุณ Mart (ElevenLabs) + เรนเดอร์คลิป .mp4 แล้ว!"
+            : "ผลิตภาพข่าวจากหัวข้อที่เลือกและส่งเข้า Telegram สำเร็จ!",
+      });
+    }
+
     if (action === "generate_draft_now") {
       const slot = body.slot === "evening" ? "evening" : "morning";
       const res = await generateDraftAndDispatchTelegram({
@@ -514,7 +565,9 @@ export async function POST(request: Request) {
           approvedAt: new Date().toISOString(),
         });
       }
-      const pub = await executePublishForApprovedPost(post.id);
+      const pub = await executePublishForApprovedPost(post.id, {
+        manualImmediatePublish: true,
+      });
       return NextResponse.json({
         success: pub.ok,
         post: pub.post,

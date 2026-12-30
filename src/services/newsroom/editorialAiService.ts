@@ -1,7 +1,9 @@
 import {
   ContentPillarKey,
+  NewsroomMediaFormat,
   NewsroomSettings,
   NewsroomSlot,
+  TopicCandidateOption,
   loadClaudeTokenLedger,
   recordClaudeTokenUsage,
 } from "./newsroomStore";
@@ -523,10 +525,11 @@ function parseTaggedEditorialOutput(raw: string): {
   }
 
   const topicHashtags = extractTag("HASHTAGS")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
     .split(/[\s,]+/)
-    .map((t) => t.trim())
+    .map((t) => t.replace(/^#+/, "").replace(/[^A-Za-z0-9_\u0E00-\u0E7F]/g, "").trim())
     .filter(Boolean)
-    .map((t) => (t.startsWith("#") ? t : `#${t}`))
+    .map((t) => `#${t}`)
     .filter(
       (t) =>
         t.length > 1 &&
@@ -1257,5 +1260,237 @@ ${pass1.text}
     completionTokens: totalCompletionTokens,
     totalTokens,
     estimatedCostUsd: totalCostUsd,
+  };
+}
+
+/**
+ * Generates crisp, natural Thai 1-line Titles & 1-line Hooks for 3 scouted candidate topics
+ * so the approver can select their favorite topic in Telegram BEFORE rendering artwork or voiceover!
+ */
+export async function summarizeCandidateTopicsForTelegramMenu(params: {
+  rawCandidates: Array<{
+    titleEn: string;
+    summaryEn: string;
+    sourceName: string;
+    photoCredit: string;
+    sourceUrl: string;
+    imageUrl: string;
+    pillar: ContentPillarKey;
+  }>;
+  mediaFormat: NewsroomMediaFormat;
+  settings: NewsroomSettings;
+}): Promise<TopicCandidateOption[]> {
+  const sys = `คุณคือบรรณาธิการข่าววิทยาศาสตร์ เทคโนโลยี และนวัตกรรมของ CMU STeP
+หน้าที่ของคุณคือเขียน "ชื่อประเด็นข่าวภาษาไทยสั้นคมเข้าใจง่าย" และ "คำอธิบายจุดน่าสนใจ 1 ประโยคสั้นๆ" ให้ผู้บริหารกดเลือกหัวข้อก่อนสั่งผลิตจริง (${
+    params.mediaFormat === "video"
+      ? "สำหรับทำคลิปวิดีโอสั้น 30 วินาทีให้ความรู้ประชาชน"
+      : "สำหรับทำภาพข่าวและบทความโพสต์หน้าเพจ"
+  })
+ใช้ภาษาคนไทยธรรมดาที่อ่านปุ๊บเข้าใจทันที ไม่ใช้ศัพท์เทคนิคแปลตรงตัว`;
+
+  const listPrompt = params.rawCandidates
+    .map(
+      (c, idx) =>
+        `[ข่าว ${idx + 1}] (${formatCleanWebsiteSourceName(
+          c.sourceName,
+          c.photoCredit,
+          c.sourceUrl
+        )})\nTitle: ${c.titleEn}\nSummary: ${c.summaryEn}`
+    )
+    .join("\n\n");
+
+  const tagsReq = params.rawCandidates
+    .map(
+      (_, idx) =>
+        `<TITLE_${idx + 1}>ชื่อประเด็นภาษาไทยสั้นคม 1 บรรทัด</TITLE_${
+          idx + 1
+        }>\n<HOOK_${idx + 1}>จุดเด่นที่น่าสนใจเข้าใจง่าย 1 บรรทัด</HOOK_${
+          idx + 1
+        }>`
+    )
+    .join("\n");
+
+  let rawOut = "";
+  try {
+    const res = await callClaudeOrFallback(
+      sys,
+      `${listPrompt}\n\nส่งคำตอบตามแท็กนี้เท่านั้น:\n${tagsReq}`,
+      params.settings,
+      { preferFlagshipOpus: false, maxTokens: 650, temperature: 0.4 }
+    );
+    rawOut = res.text;
+    await recordClaudeTokenUsage({
+      promptTokens: res.promptTokens,
+      completionTokens: res.completionTokens,
+      totalTokens: res.totalTokens,
+      costUsd: res.costUsd,
+    });
+  } catch {}
+
+  const extract = (tag: string) => {
+    const m = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, "i").exec(rawOut);
+    return (m?.[1] || "").replace(/[\r\n]+/g, " ").trim();
+  };
+
+  return params.rawCandidates.map((c, idx) => ({
+    titleEn: c.titleEn,
+    titleThai: extract(`TITLE_${idx + 1}`) || c.titleEn,
+    summaryThai:
+      extract(`HOOK_${idx + 1}`) || c.summaryEn.slice(0, 120),
+    sourceName: c.sourceName,
+    sourceUrl: c.sourceUrl,
+    sourceSummary: c.summaryEn,
+    imageUrl: c.imageUrl,
+    photoCredit: c.photoCredit,
+    pillar: c.pillar,
+  }));
+}
+
+export interface VideoReelEditorialBundle {
+  titleThai: string;
+  cues: Array<{
+    spokenText: string;
+    subtitleLine1: string;
+    subtitleLine2: string;
+  }>;
+  captionText: string;
+  brollCategory: "agritech_food" | "health_biotech" | "smart_tech";
+  engineUsed: string;
+  totalTokens: number;
+  estimatedCostUsd: number;
+}
+
+/**
+ * Writes a 30-second (8-9 cues) fluid Thai voiceover & word-safe 2-line subtitle script
+ * tailored for ElevenLabs voice `Mart - Podcast` + clean link-free FB & IG Reels caption.
+ */
+export async function composeVideoReelScriptAndCaption(params: {
+  titleEn: string;
+  summaryEn: string;
+  fullBodyExcerpt: string;
+  sourceName: string;
+  photoCredit: string;
+  sourceUrl: string;
+  settings: NewsroomSettings;
+}): Promise<VideoReelEditorialBundle> {
+  const webName = formatCleanWebsiteSourceName(
+    params.sourceName,
+    params.photoCredit,
+    params.sourceUrl
+  );
+
+  const sys = `คุณคือนักเขียนบทวิดีโอสั้น (Reels 30 วินาที) มืออาชีพของ CMU STeP ที่เล่าเรื่องเทคโนโลยีสุขภาพ สมุนไพร เกษตร อาหาร และนวัตกรรมใกล้ตัวด้วยภาษาพูดคนไทยที่ลื่นไหล เป็นธรรมชาติ ฟังเข้าใจง่ายรวดเดียวจบ (สำหรับให้ผู้บรรยายเสียงคนไทยพากย์ต่อเนื่องในเทคเดียว)
+
+กฎเหล็กของบทพากย์ 30 วินาที (แบ่งเป็น 8 ช่วงซับไตเติลต่อเนื่องกัน):
+1. ความยาวรวมทั้ง 8 ช่วงเมื่ออ่านออกเสียงปกติต้องพอดี ~28-32 วินาที (ช่วงละ 1 ประโยคสั้นๆ กระชับ 18-32 ตัวอักษรต่อบรรทัด)
+2. เมื่ออ่าน CUE_1 ถึง CUE_8 ต่อกัน ต้องเป็นเรื่องเล่าที่ลื่นไหลเหมือนคนคุยให้เพื่อนฟัง:
+   - CUE 1-2: เปิดด้วยคำถามหรือเรื่องใกล้ตัวที่ดึงดูดใจทันที
+   - CUE 3-4: ปัญหาเดิมที่เคยติดขัด
+   - CUE 5-6: สิ่งที่ทีมวิจัยหรือผู้พัฒนาเพิ่งคิดค้นสำเร็จ (อธิบายด้วยคำชาวบ้าน 100% ไม่ใช้ศัพท์เทคนิคยาก)
+   - CUE 7-8: ผลลัพธ์ที่ได้จริงและประโยชน์ต่อผู้คนหรือเกษตรกร/ธุรกิจบ้านเรา ปิดท้ายอย่างอบอุ่นสุภาพ
+3. ในแต่ละช่วง ให้แบ่งคำสำหรับแสดงผลซับไตเติล 2 บรรทัดด้วยเครื่องหมาย "|" โดย "ห้ามฉีกคำภาษาไทยกลางคำเด็ดขาด!" (เช่น "รู้ไหมครับ พืชอาหาร | ผลไม้ และกาแฟกว่า 70%") และห้ามมีคำภาษาอังกฤษแปลกปลอมคั่นประโยคไทย
+4. เลือกหมวดภาพฟุตเทจ <BROLL_CAT> เพียง 1 ค่าจาก: agritech_food, health_biotech, smart_tech
+5. เขียน <CAPTION> สำหรับโพสต์ประกอบคลิป (3-4 ย่อหน้าสั้นๆ อ่านง่าย ห้ามมีข้อย่อย • และห้ามมีลิงก์ URL ใดๆ) และ <HASHTAGS> 3 คำไทย
+
+ส่งคำตอบตามแท็กนี้เท่านั้น:
+<TITLE_TH>ชื่อเรื่องสั้นคม</TITLE_TH>
+<BROLL_CAT>agritech_food</BROLL_CAT>
+<CUE_1>บรรทัดบน | บรรทัดล่าง</CUE_1>
+<CUE_2>บรรทัดบน | บรรทัดล่าง</CUE_2>
+<CUE_3>บรรทัดบน | บรรทัดล่าง</CUE_3>
+<CUE_4>บรรทัดบน | บรรทัดล่าง</CUE_4>
+<CUE_5>บรรทัดบน | บรรทัดล่าง</CUE_5>
+<CUE_6>บรรทัดบน | บรรทัดล่าง</CUE_6>
+<CUE_7>บรรทัดบน | บรรทัดล่าง</CUE_7>
+<CUE_8>บรรทัดบน | บรรทัดล่าง</CUE_8>
+<CAPTION>...</CAPTION>
+<HASHTAGS>#แท็ก1 #แท็ก2 #แท็ก3</HASHTAGS>`;
+
+  const user = `ข่าวต้นน้ำจาก ${webName}:
+หัวข้อ: ${params.titleEn}
+สรุป: ${params.summaryEn}
+รายละเอียด:
+${params.fullBodyExcerpt}`;
+
+  const res = await callClaudeOrFallback(sys, user, params.settings, {
+    preferFlagshipOpus: true,
+    maxTokens: 1450,
+    temperature: 0.5,
+  });
+
+  await recordClaudeTokenUsage({
+    promptTokens: res.promptTokens,
+    completionTokens: res.completionTokens,
+    totalTokens: res.totalTokens,
+    costUsd: res.costUsd,
+  });
+
+  const extract = (tag: string) => {
+    const m = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, "i").exec(res.text);
+    return (m?.[1] || "").trim();
+  };
+
+  const cues: Array<{
+    spokenText: string;
+    subtitleLine1: string;
+    subtitleLine2: string;
+  }> = [];
+
+  for (let i = 1; i <= 8; i++) {
+    const rawCue = extract(`CUE_${i}`).replace(/[\r\n]+/g, " ").trim();
+    if (!rawCue) continue;
+    const parts = rawCue
+      .split("|")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const l1 = parts[0] || rawCue;
+    const l2 = parts[1] || "";
+    const spokenText = [l1, l2]
+      .filter(Boolean)
+      .join(" ")
+      .replace(/([\u0E00-\u0E7F])\s+and\s+([\u0E00-\u0E7F])/gi, "$1 และ $2")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+    cues.push({
+      spokenText,
+      subtitleLine1: l1,
+      subtitleLine2: l2,
+    });
+  }
+
+  if (cues.length < 5) {
+    throw new Error("สร้างบทพากย์วิดีโอ 30 วินาทีไม่ครบถ้วน");
+  }
+
+  const rawCat = extract("BROLL_CAT").toLowerCase();
+  const brollCategory: "agritech_food" | "health_biotech" | "smart_tech" =
+    rawCat.includes("health") || rawCat.includes("bio")
+      ? "health_biotech"
+      : rawCat.includes("tech") || rawCat.includes("smart")
+      ? "smart_tech"
+      : "agritech_food";
+
+  const parsedCap = parseTaggedEditorialOutput(
+    `<HEADLINE_1>VDO</HEADLINE_1><CAPTION>${extract(
+      "CAPTION"
+    )}</CAPTION><HASHTAGS>${extract("HASHTAGS")}</HASHTAGS>`
+  );
+
+  const captionText = assembleFinalHumanCaption({
+    captionBodyFormatted: parsedCap.captionBodyFormatted,
+    topicHashtags: parsedCap.topicHashtags,
+    photoCredit: params.photoCredit,
+    sourceName: params.sourceName,
+    sourceUrl: params.sourceUrl,
+  });
+
+  return {
+    titleThai: extract("TITLE_TH") || cues[0].spokenText,
+    cues,
+    captionText,
+    brollCategory,
+    engineUsed: res.engineUsed,
+    totalTokens: res.totalTokens,
+    estimatedCostUsd: Number(res.costUsd.toFixed(6)),
   };
 }

@@ -13,7 +13,10 @@ const PILLAR_BADGE_LABELS: Record<ContentPillarKey, string> = {
   startup_playbook: "สตาร์ทอัพ & เคล็ดลับทำธุรกิจ SME",
   monthly_highlights: "MONTHLY HIGHLIGHTS • สรุปข่าวเด่นประจำเดือน",
 };
-import { OpenRouterBudgetStatus } from "./editorialAiService";
+import {
+  formatCleanWebsiteSourceName,
+  OpenRouterBudgetStatus,
+} from "./editorialAiService";
 
 export interface TelegramBotProfile {
   ok: boolean;
@@ -84,15 +87,17 @@ export async function registerTelegramWebhook(params: {
   }
 }
 
-function formatCaptionHtmlForTelegramPreview(
+export function formatCaptionHtmlForTelegramPreview(
   rawCaption: string,
   _sourceUrl: string
 ): string {
-  const lines = String(rawCaption || "").split(/\r?\n/);
+  const lines = String(rawCaption || "")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .split(/\r?\n/);
   return lines
     .map((line) => {
       const trimmed = line.trim();
-      // Keep "ที่มา: <WebsiteName>" as 100% plain non-clickable text (zero embedded link anywhere!)
+      // Keep "ที่มา: <WebsiteName>" as 100% plain non-clickable text (zero embedded link in final FB/IG post caption!)
       if (/^(?:ที่มา|ภาพและข้อมูลต้นฉบับ|ภาพและข้อมูล)\s*:/i.test(trimmed)) {
         const cleanPlain = trimmed
           .replace(/\s*\(https?:\/\/[^)]+\)\s*$/, "")
@@ -101,10 +106,11 @@ function formatCaptionHtmlForTelegramPreview(
         return escapeTelegramHtml(cleanPlain);
       }
 
-      // Fix Telegram's Thai vowel hashtag highlighting bug so every Thai & English hashtag renders cleanly
+      // Fix Telegram's Thai vowel/tone-mark hashtag highlighting bug (e.g. #นวัตกรรมเกษตร #ความมั่นคงทางอาหาร #เทคโนโลยีชีวภาพ)
+      // Explicit \u0E00-\u0E7F guarantees every Thai consonant, combining vowel, and tone mark stays inside 1 unbroken purple link!
       if (trimmed.includes("#")) {
         return escapeTelegramHtml(line).replace(
-          /#([\p{L}\p{M}\p{N}_]+)/gu,
+          /#([A-Za-z0-9_\u0E00-\u0E7F\p{L}\p{M}\p{N}]+)/gu,
           (_full, tagBody) =>
             `<a href="https://www.facebook.com/hashtag/${encodeURIComponent(
               tagBody
@@ -115,6 +121,267 @@ function formatCaptionHtmlForTelegramPreview(
       return escapeTelegramHtml(line);
     })
     .join("\n");
+}
+
+export async function sendTelegramTopicSelectionCard(params: {
+  botToken: string;
+  chatId: string;
+  post: NewsroomPostRecord;
+  publishTimeBkk: string;
+}): Promise<{ ok: boolean; messageId?: number; error?: string }> {
+  try {
+    const thaiDate = formatThaiShortDateFromIso(params.post.targetPublishDate);
+    const isVideo = params.post.mediaFormat === "video";
+    const slot = params.post.slot || "morning";
+    const candidates = params.post.topicCandidates || [];
+
+    const thaiWeekdays = [
+      "วันอาทิตย์",
+      "วันจันทร์",
+      "วันอังคาร",
+      "วันพุธ",
+      "วันพฤหัสบดี",
+      "วันศุกร์",
+      "วันเสาร์",
+    ];
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(params.post.targetPublishDate);
+    const dowName = m
+      ? thaiWeekdays[
+          new Date(
+            Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+          ).getUTCDay()
+        ]
+      : "";
+
+    const formatHeader = isVideo
+      ? `🎬 <b>เลือกหัวข้อคลิปวิดีโอ 30 วินาที (ก่อนพากย์เสียง &amp; เรนเดอร์จริง)</b>\n📅 กำหนดโพสต์: <b>${dowName}ที่ ${thaiDate} เวลา ${params.publishTimeBkk} น.</b> (FB + IG Reels)`
+      : `🖼️ <b>เลือกหัวข้อข่าวภาพนิ่ง (ก่อนเขียน &amp; เรนเดอร์ Artwork จริง)</b>\n📅 กำหนดโพสต์: <b>${dowName}ที่ ${thaiDate} • ${
+          slot === "evening" ? "รอบค่ำ" : "รอบเช้า"
+        } ${params.publishTimeBkk} น.</b> (FB + IG)`;
+
+    const itemsText = candidates
+      .map((c, idx) => {
+        const numEmoji = idx === 0 ? "1️⃣" : idx === 1 ? "2️⃣" : "3️⃣";
+        const cleanWeb = formatCleanWebsiteSourceName(
+          c.sourceName,
+          c.photoCredit,
+          c.sourceUrl
+        );
+        const safeUrl = String(c.sourceUrl || "").trim();
+        const displayShortUrl =
+          safeUrl.length > 64 ? `${safeUrl.slice(0, 61)}...` : safeUrl;
+        const sourceRefHtml = /^https?:\/\//i.test(safeUrl)
+          ? `   🔗 <b>อ้างอิงต้นทาง (${escapeTelegramHtml(
+              cleanWeb
+            )}):</b>\n   <a href="${escapeTelegramHtml(
+              safeUrl
+            )}">${escapeTelegramHtml(displayShortUrl)}</a>`
+          : `   <i>(ที่มา: ${escapeTelegramHtml(cleanWeb)})</i>`;
+
+        return (
+          `${numEmoji} <b>${escapeTelegramHtml(c.titleThai)}</b>\n` +
+          `   ${escapeTelegramHtml(c.summaryThai)}\n` +
+          sourceRefHtml
+        );
+      })
+      .join("\n\n");
+
+    const htmlText =
+      `${formatHeader}\n` +
+      `━━━━━━━━━━━━━━━━━━\n` +
+      `${itemsText}\n` +
+      `━━━━━━━━━━━━━━━━━━\n` +
+      `👆 <i>กดเลือกหัวข้อที่สนใจด้านล่าง ระบบจึงจะเริ่ม${
+        isVideo
+          ? "เขียนบท + พากย์เสียงคุณ Mart (ElevenLabs) + ตัดต่อคลิปตาม Template STeP"
+          : "เขียนเนื้อหา + เรนเดอร์ภาพ Artwork @2x"
+      } ส่งกลับมาให้กด OK ครับ</i>`;
+
+    const pickButtons = candidates.map((_, idx) => [
+      {
+        text: `${
+          idx === 0 ? "1️⃣" : idx === 1 ? "2️⃣" : "3️⃣"
+        } เลือกหัวข้อที่ ${idx + 1} (${
+          isVideo ? "สร้างคลิปวิดีโอ" : "สร้างภาพข่าว"
+        })`,
+        callback_data: `nr_pick${idx}:${params.post.id}`,
+      },
+    ]);
+
+    const replyMarkup = {
+      inline_keyboard: [
+        ...pickButtons,
+        [
+          {
+            text: "🔄 สุ่ม 3 หัวข้อชุดใหม่",
+            callback_data: `nr_retopic:${params.post.id}`,
+          },
+          {
+            text: "❌ ข้ามรอบนี้",
+            callback_data: `nr_reject:${params.post.id}`,
+          },
+        ],
+      ],
+    };
+
+    const res = await fetch(
+      `https://api.telegram.org/bot${params.botToken.trim()}/sendMessage`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: params.chatId.trim(),
+          text: htmlText,
+          parse_mode: "HTML",
+          disable_web_page_preview: true,
+          reply_markup: replyMarkup,
+        }),
+        signal: AbortSignal.timeout(15000),
+      }
+    );
+    const data = await res.json();
+    return {
+      ok: Boolean(data?.ok),
+      messageId: data?.result?.message_id,
+      error: data?.ok ? undefined : data?.description,
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Telegram topic menu error" };
+  }
+}
+
+export async function sendTelegramVideoApprovalCard(params: {
+  botToken: string;
+  chatId: string;
+  post: NewsroomPostRecord;
+  mp4Buffer: Buffer;
+  thumbnailJpegBuffer?: Buffer;
+  durationSec: number;
+  publishTimeBkk: string;
+  elevenLabsRemainingChars?: number;
+}): Promise<{
+  ok: boolean;
+  messageId?: number;
+  videoFileId?: string;
+  error?: string;
+}> {
+  try {
+    const thaiDate = formatThaiShortDateFromIso(params.post.targetPublishDate);
+    const formattedCaptionHtml = formatCaptionHtmlForTelegramPreview(
+      params.post.captionText,
+      params.post.sourceUrl
+    );
+    const quotaLine =
+      typeof params.elevenLabsRemainingChars === "number"
+        ? `\n🎙️ <b>เสียงพากย์ ElevenLabs (Mart):</b> คงเหลือ <code>${params.elevenLabsRemainingChars.toLocaleString()} ตัวอักษร</code>`
+        : "";
+
+    const previewText =
+      `🎬 <b>ตรวจคลิปวิดีโอ 30 วินาที — กำหนดโพสต์ ${thaiDate} (${params.publishTimeBkk} น.)</b>\n` +
+      `📲 <b>ช่องทางโพสต์อัตโนมัติ:</b> 📘 Facebook Reels/Video + 📸 Instagram Reels (@cmustep)\n` +
+      `━━━━━━━━━━━━━━━━━━\n` +
+      `${formattedCaptionHtml}\n` +
+      `━━━━━━━━━━━━━━━━━━` +
+      `${quotaLine}\n\n` +
+      `💡 <i>กด <b>"✅ OK อนุมัติโพสต์คลิป"</b> ด้านล่างเพื่อล็อกคิวโพสต์อัตโนมัติครับ</i>`;
+
+    const replyMarkup = {
+      inline_keyboard: [
+        [
+          {
+            text: `✅ OK อนุมัติโพสต์คลิป (${thaiDate} • ${params.publishTimeBkk} น.)`,
+            callback_data: `nr_ok:${params.post.id}`,
+          },
+        ],
+        [
+          {
+            text: "🔄 เลือกหัวข้อใหม่",
+            callback_data: `nr_retopic:${params.post.id}`,
+          },
+          {
+            text: "❌ ยกเลิกคลิปนี้",
+            callback_data: `nr_reject:${params.post.id}`,
+          },
+        ],
+      ],
+    };
+
+    const f = new FormData();
+    f.append("chat_id", params.chatId.trim());
+    f.append(
+      "video",
+      new Blob([new Uint8Array(params.mp4Buffer)], { type: "video/mp4" }),
+      `step_reel_${params.post.targetPublishDate}.mp4`
+    );
+    if (params.thumbnailJpegBuffer) {
+      f.append(
+        "thumbnail",
+        new Blob([new Uint8Array(params.thumbnailJpegBuffer)], {
+          type: "image/jpeg",
+        }),
+        "thumb.jpg"
+      );
+    }
+    f.append("width", "1080");
+    f.append("height", "1920");
+    f.append("duration", String(Math.round(params.durationSec)));
+    f.append("supports_streaming", "true");
+
+    if (previewText.length <= 980) {
+      f.append("caption", previewText);
+      f.append("parse_mode", "HTML");
+      f.append("reply_markup", JSON.stringify(replyMarkup));
+      const r = await fetch(
+        `https://api.telegram.org/bot${params.botToken.trim()}/sendVideo`,
+        { method: "POST", body: f, signal: AbortSignal.timeout(55000) }
+      );
+      const d = await r.json();
+      if (!d?.ok) return { ok: false, error: d?.description };
+      return {
+        ok: true,
+        messageId: d.result?.message_id,
+        videoFileId: d.result?.video?.file_id,
+      };
+    }
+
+    f.append(
+      "caption",
+      `🎬 <b>คลิปวิดีโอ ${thaiDate} (${params.publishTimeBkk} น. • FB + IG Reels)</b>`
+    );
+    f.append("parse_mode", "HTML");
+    const r = await fetch(
+      `https://api.telegram.org/bot${params.botToken.trim()}/sendVideo`,
+      { method: "POST", body: f, signal: AbortSignal.timeout(55000) }
+    );
+    const d = await r.json();
+    if (!d?.ok) return { ok: false, error: d?.description };
+
+    const msgRes = await fetch(
+      `https://api.telegram.org/bot${params.botToken.trim()}/sendMessage`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: params.chatId.trim(),
+          text: previewText,
+          parse_mode: "HTML",
+          disable_web_page_preview: true,
+          reply_to_message_id: d.result?.message_id,
+          reply_markup: replyMarkup,
+        }),
+        signal: AbortSignal.timeout(15000),
+      }
+    );
+    const msgData = await msgRes.json();
+    return {
+      ok: Boolean(msgData?.ok),
+      messageId: msgData?.result?.message_id || d.result?.message_id,
+      videoFileId: d.result?.video?.file_id,
+      error: msgData?.ok ? undefined : msgData?.description,
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Telegram sendVideo error" };
+  }
 }
 
 export async function sendTelegramApprovalCard(params: {
@@ -135,6 +402,8 @@ export async function sendTelegramApprovalCard(params: {
     const slotBadge =
       slot === "monthly_highlights"
         ? `🌟 <b>รอบเที่ยงวันสิ้นเดือน ${params.publishTimeBkk} น. (MONTHLY HIGHLIGHTS)</b>`
+        : slot === "video_noon"
+        ? `🎬 <b>คลิปวิดีโอสั้น 30 วินาที — รอบเที่ยง ${params.publishTimeBkk} น. (FB + IG Reels)</b>`
         : slot === "evening"
         ? `🌙 <b>รอบค่ำ ${params.publishTimeBkk} น. (${pillarLabel})</b>`
         : `🌅 <b>รอบเช้า ${params.publishTimeBkk} น. (${

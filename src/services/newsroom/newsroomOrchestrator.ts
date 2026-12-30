@@ -1,5 +1,6 @@
 import {
   ContentPillarKey,
+  NewsroomMediaFormat,
   NewsroomPostRecord,
   NewsroomSlot,
   formatEnglishMonthYearUpper,
@@ -18,6 +19,7 @@ import {
 import {
   fetchAndVerifyRealPressPhoto,
   fetchArticleFullBodyExcerpt,
+  scoutCandidateTopicOptions,
   scoutSpecificStiArticleByUrl,
   scoutTopGlobalStiStory,
 } from "./stiNewsScoutService";
@@ -27,6 +29,7 @@ import {
   fetchOpenRouterBudgetStatus,
   reviseEditorialWithFeedback,
   sanitizeCaptionRemoveAllLinks,
+  summarizeCandidateTopicsForTelegramMenu,
 } from "./editorialAiService";
 import {
   MonthlyHighlightPhotoCard,
@@ -41,14 +44,339 @@ import {
   escapeTelegramHtml,
   sendTelegramApprovalCard,
   sendTelegramTextMessage,
+  sendTelegramTopicSelectionCard,
 } from "./telegramApprovalService";
 import {
   deleteScheduledFacebookPost,
   publishApprovedPostToMeta,
   schedulePhotoPostToFacebookPlanner,
+  scheduleVideoPostToFacebookPlanner,
   updateExistingFacebookPostMessage,
 } from "./metaSocialPublishService";
 import { syncSocialEngagementAndLearn } from "./engagementLearningService";
+
+/**
+ * Stage 1 (Topic-First Workflow):
+ * Scouts 3 top candidate stories and sends an interactive Topic Selection Menu to Telegram
+ * BEFORE rendering artwork or synthesizing ElevenLabs voiceover!
+ */
+export async function proposeTopicMenuAndDispatchTelegram(options: {
+  appOrigin: string;
+  targetPublishDate?: string;
+  slot?: NewsroomSlot;
+  mediaFormat?: NewsroomMediaFormat;
+  pillarOverride?: ContentPillarKey;
+  excludeUrls?: string[];
+  existingPostIdToReplace?: string;
+  sendToTelegram?: boolean;
+  actor?: string;
+}): Promise<{
+  post: NewsroomPostRecord;
+  telegramSent: boolean;
+  telegramError?: string;
+}> {
+  const settings = await loadNewsroomSettings();
+  const existingPosts = await loadNewsroomPosts();
+  const tomorrowBkk = getBangkokDateParts(1).dateStr;
+  const targetPublishDate = options.targetPublishDate || tomorrowBkk;
+  const mediaFormat: NewsroomMediaFormat =
+    options.mediaFormat ||
+    (options.slot === "video_noon" ? "video" : "image");
+  const slot: NewsroomSlot =
+    options.slot || (mediaFormat === "video" ? "video_noon" : "morning");
+  const pillar: ContentPillarKey =
+    options.pillarOverride ||
+    (mediaFormat === "video"
+      ? "cosmetic_health_food"
+      : slot === "evening"
+      ? getEveningPillarForDate(targetPublishDate).pillar
+      : "global_viral_sti");
+
+  const slotTimeBkk =
+    slot === "video_noon"
+      ? settings.videoPublishTimeBkk || "12:00"
+      : slot === "evening"
+      ? settings.eveningPublishTimeBkk || "20:30"
+      : settings.publishTimeBkk || "08:30";
+
+  const rawCandidates = await scoutCandidateTopicOptions({
+    existingPosts,
+    slot,
+    pillar,
+    count: 3,
+    excludeUrls: options.excludeUrls,
+    isVideoReel: mediaFormat === "video",
+  });
+
+  const topicCandidates = await summarizeCandidateTopicsForTelegramMenu({
+    rawCandidates,
+    mediaFormat,
+    settings,
+  });
+
+  const postId =
+    options.existingPostIdToReplace ||
+    `sti_${targetPublishDate}_${slot}_${Date.now().toString(36)}`;
+  const nowIso = new Date().toISOString();
+  const first = topicCandidates[0];
+
+  let post: NewsroomPostRecord = {
+    id: postId,
+    targetPublishDate,
+    slot,
+    mediaFormat,
+    pillar,
+    status: "pending_topic_selection",
+    topicCandidates,
+    sourceName: first.sourceName,
+    sourceUrl: first.sourceUrl,
+    sourceTitle: first.titleEn,
+    sourceSummary: first.sourceSummary,
+    sourceImageUrl: first.imageUrl,
+    photoCredit: first.photoCredit,
+    photoPosition: "auto",
+    headlineLines: [first.titleThai],
+    subheadline: "รอผู้ตรวจเลือกหัวข้อเพื่อผลิตจริง",
+    captionText: "",
+    artworkPublicUrl: first.imageUrl,
+    revisionHistory: [
+      {
+        timestamp: nowIso,
+        actor: options.actor || "AI Topic Scout",
+        note: `ส่งตัวเลือก ${topicCandidates.length} หัวข้อ (${
+          mediaFormat === "video" ? "คลิปวิดีโอ 30 วิ" : "ภาพนิ่ง"
+        }) ให้เลือกก่อนเรนเดอร์`,
+      },
+    ],
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  let telegramSent = false;
+  let telegramError: string | undefined;
+
+  if (
+    options.sendToTelegram !== false &&
+    settings.telegramBotToken &&
+    settings.telegramChatId
+  ) {
+    const tgRes = await sendTelegramTopicSelectionCard({
+      botToken: settings.telegramBotToken,
+      chatId: settings.telegramChatId,
+      post,
+      publishTimeBkk: slotTimeBkk,
+    });
+    if (tgRes.ok) {
+      telegramSent = true;
+      post.telegramMessageId = tgRes.messageId;
+      post.telegramChatId = settings.telegramChatId;
+    } else {
+      telegramError = tgRes.error;
+    }
+  }
+
+  post = await upsertNewsroomPost(post);
+  return { post, telegramSent, telegramError };
+}
+
+/**
+ * Stage 2 (After Approver Picks Topic 1, 2, or 3 in Telegram):
+ * - For Still Image: writes Claude editorial + Smart Vision Focal Crop + renders @2x Artwork + sends for OK!
+ * - For Video Reel: transitions post to `video_rendering` and dispatches cloud video worker!
+ */
+export async function selectCandidateTopicAndProduceDraft(params: {
+  postId: string;
+  candidateIndex: number;
+  appOrigin: string;
+  actorName: string;
+}): Promise<{
+  post: NewsroomPostRecord;
+  mode: "image_rendered" | "video_queued";
+  telegramSent: boolean;
+}> {
+  const settings = await loadNewsroomSettings();
+  const post = await getNewsroomPostById(params.postId);
+  if (!post || !post.topicCandidates?.length) {
+    throw new Error("ไม่พบรายการหัวข้อข่าวที่เลือก");
+  }
+
+  const idx = Math.max(
+    0,
+    Math.min(post.topicCandidates.length - 1, params.candidateIndex)
+  );
+  const chosen = post.topicCandidates[idx];
+  const nowIso = new Date().toISOString();
+
+  if (post.mediaFormat === "video" || post.slot === "video_noon") {
+    const queued: NewsroomPostRecord = {
+      ...post,
+      status: "video_rendering",
+      selectedCandidateIndex: idx,
+      sourceName: chosen.sourceName,
+      sourceUrl: chosen.sourceUrl,
+      sourceTitle: chosen.titleEn,
+      sourceSummary: chosen.sourceSummary,
+      sourceImageUrl: chosen.imageUrl,
+      photoCredit: chosen.photoCredit,
+      headlineLines: [chosen.titleThai],
+      subheadline: chosen.summaryThai,
+      revisionHistory: [
+        ...(post.revisionHistory || []),
+        {
+          timestamp: nowIso,
+          actor: params.actorName,
+          note: `เลือกหัวข้อวิดีโอที่ ${idx + 1}: "${chosen.titleThai}" — เข้าคิวพากย์เสียง Mart (ElevenLabs) & เรนเดอร์ .mp4`,
+        },
+      ],
+    };
+    const saved = await upsertNewsroomPost(queued);
+
+    // Optional instant GitHub Actions dispatch if GITHUB_WORKFLOW_PAT is configured in env
+    const ghToken =
+      process.env.GITHUB_WORKFLOW_PAT || process.env.GITHUB_PAT || "";
+    if (ghToken) {
+      await fetch(
+        "https://api.github.com/repos/AdchanapongAdchanawarata/cc-system-2027/actions/workflows/ai-newsroom-video-worker.yml/dispatches",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${ghToken}`,
+            Accept: "application/vnd.github+json",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            ref: "master",
+            inputs: { post_id: saved.id },
+          }),
+        }
+      ).catch(() => {});
+    }
+
+    return { post: saved, mode: "video_queued", telegramSent: true };
+  }
+
+  // Still-Image Production on Chosen Topic
+  const existingPosts = await loadNewsroomPosts();
+  const [fullBodyExcerpt, photoCheck] = await Promise.all([
+    fetchArticleFullBodyExcerpt(chosen.sourceUrl, chosen.sourceSummary),
+    fetchAndVerifyRealPressPhoto(chosen.imageUrl),
+  ]);
+
+  if (!photoCheck.ok || !photoCheck.buffer || !photoCheck.mimeType) {
+    throw new Error("โหลดภาพถ่ายต้นฉบับของหัวข้อที่เลือกไม่สำเร็จ กรุณาลองเลือกหัวข้ออื่น");
+  }
+
+  const slot = post.slot || "morning";
+  const pillar = post.pillar || chosen.pillar || "global_viral_sti";
+  const recentHeadlines = existingPosts
+    .filter((p) => p.id !== post.id && p.status !== "pending_topic_selection")
+    .slice(0, 20)
+    .map((p) => p.headlineLines.join(" "));
+
+  const [editorial, smartFocalSpec] = await Promise.all([
+    composeHumanStiEditorial(
+      {
+        sourceName: chosen.sourceName,
+        sourceUrl: chosen.sourceUrl,
+        title: chosen.titleEn,
+        summary: chosen.sourceSummary,
+        fullBodyExcerpt,
+        imageUrl: chosen.imageUrl,
+        imageBuffer: photoCheck.buffer,
+        imageMimeType: photoCheck.mimeType,
+        photoCredit: chosen.photoCredit,
+        buzzScore: 95,
+        slot,
+        pillar,
+      },
+      settings,
+      recentHeadlines
+    ),
+    detectPhotoSubjectFocalSpec({
+      imageBuffer: photoCheck.buffer,
+      imageMimeType: photoCheck.mimeType,
+      articleTitle: chosen.titleEn,
+      settings,
+    }),
+  ]);
+
+  const thaiDateShort = formatThaiShortDateFromIso(post.targetPublishDate);
+  const photoDataUri = `data:${photoCheck.mimeType};base64,${photoCheck.buffer.toString(
+    "base64"
+  )}`;
+  const jpegBuffer = await renderStepArtworkJpegBuffer({
+    photoDataUri,
+    thaiDateShort,
+    headlineLines: editorial.headlineLines,
+    subheadline: editorial.subheadline,
+    accentColor: settings.accentColor,
+    photoPosition: smartFocalSpec,
+    customLogoDataUri: settings.customLogoDataUri,
+  });
+
+  const artworkPublicUrl = await saveRenderedArtworkBuffer(
+    post.id,
+    jpegBuffer,
+    params.appOrigin
+  );
+
+  const slotTimeBkk =
+    slot === "evening"
+      ? settings.eveningPublishTimeBkk || "20:30"
+      : settings.publishTimeBkk || "08:30";
+
+  let updated: NewsroomPostRecord = {
+    ...post,
+    status: "draft_pending_approval",
+    selectedCandidateIndex: idx,
+    sourceName: chosen.sourceName,
+    sourceUrl: chosen.sourceUrl,
+    sourceTitle: chosen.titleEn,
+    sourceSummary: chosen.sourceSummary,
+    sourceImageUrl: chosen.imageUrl,
+    photoCredit: chosen.photoCredit,
+    photoPosition: smartFocalSpec,
+    headlineLines: editorial.headlineLines,
+    subheadline: editorial.subheadline,
+    captionText: editorial.captionText,
+    artworkPublicUrl,
+    promptTokens: editorial.promptTokens,
+    completionTokens: editorial.completionTokens,
+    totalTokens: editorial.totalTokens,
+    estimatedCostUsd: editorial.estimatedCostUsd,
+    revisionHistory: [
+      ...(post.revisionHistory || []),
+      {
+        timestamp: nowIso,
+        actor: params.actorName,
+        note: `เลือกหัวข้อที่ ${idx + 1} -> เรนเดอร์ Artwork @2x สำเร็จ`,
+      },
+    ],
+  };
+
+  let telegramSent = false;
+  if (settings.telegramBotToken && settings.telegramChatId) {
+    const budgetStatus = await fetchOpenRouterBudgetStatus(settings).catch(
+      () => undefined
+    );
+    const tgRes = await sendTelegramApprovalCard({
+      botToken: settings.telegramBotToken,
+      chatId: settings.telegramChatId,
+      post: updated,
+      jpegBuffer,
+      publishTimeBkk: slotTimeBkk,
+      budgetStatus,
+      notePrefix: `🎯 <b>ผลิตดราฟต์จากหัวข้อที่ ${idx + 1} ที่เลือกเรียบร้อยครับ</b>`,
+    });
+    if (tgRes.ok) {
+      telegramSent = true;
+      updated.telegramMessageId = tgRes.messageId;
+    }
+  }
+
+  updated = await upsertNewsroomPost(updated);
+  return { post: updated, mode: "image_rendered", telegramSent };
+}
 
 export async function generateDraftAndDispatchTelegram(options: {
   appOrigin: string;
@@ -572,9 +900,12 @@ export async function approvePostAndSyncFacebookPlanner(params: {
   }
 
   const slot = post.slot || "morning";
+  const isVideo = post.mediaFormat === "video" || slot === "video_noon";
   const slotTimeBkk =
     slot === "monthly_highlights"
       ? settings.monthlyHighlightsPublishTimeBkk || "12:00"
+      : isVideo
+      ? settings.videoPublishTimeBkk || "12:00"
       : slot === "evening"
       ? settings.eveningPublishTimeBkk || "20:30"
       : settings.publishTimeBkk || "08:30";
@@ -611,25 +942,43 @@ export async function approvePostAndSyncFacebookPlanner(params: {
     settings.metaPageId &&
     settings.metaPageAccessToken
   ) {
-    const jpegBuffer = await loadRenderedArtworkBuffer(post.id);
-    if (jpegBuffer) {
-      const schedRes = await schedulePhotoPostToFacebookPlanner({
+    if (isVideo && post.videoPublicUrl) {
+      const vidSched = await scheduleVideoPostToFacebookPlanner({
         pageId: settings.metaPageId,
         pageAccessToken: settings.metaPageAccessToken,
-        jpegBuffer,
+        videoPublicUrl: post.videoPublicUrl,
         captionText: cleanCaptionText,
         scheduledUnix,
       });
-      if (schedRes.ok && schedRes.postId) {
-        fbPostId = schedRes.postId;
+      if (vidSched.ok && vidSched.postId) {
+        fbPostId = vidSched.postId;
         fbNativeScheduled = true;
-        fbPermalink = schedRes.permalink;
+        fbPermalink = vidSched.permalink;
         fbPlannerSynced = true;
       } else {
-        fbPlannerError = schedRes.error;
+        fbPlannerError = vidSched.error;
       }
     } else {
-      fbPlannerError = "ไม่พบไฟล์ภาพ Artwork สำหรับส่งเข้า Facebook Planner";
+      const jpegBuffer = await loadRenderedArtworkBuffer(post.id);
+      if (jpegBuffer) {
+        const schedRes = await schedulePhotoPostToFacebookPlanner({
+          pageId: settings.metaPageId,
+          pageAccessToken: settings.metaPageAccessToken,
+          jpegBuffer,
+          captionText: cleanCaptionText,
+          scheduledUnix,
+        });
+        if (schedRes.ok && schedRes.postId) {
+          fbPostId = schedRes.postId;
+          fbNativeScheduled = true;
+          fbPermalink = schedRes.permalink;
+          fbPlannerSynced = true;
+        } else {
+          fbPlannerError = schedRes.error;
+        }
+      } else {
+        fbPlannerError = "ไม่พบไฟล์ภาพ Artwork สำหรับส่งเข้า Facebook Planner";
+      }
     }
   } else if (
     fbNativeScheduled &&
@@ -714,7 +1063,10 @@ export async function rejectPostAndCancelFacebookSchedule(params: {
   });
 }
 
-export async function executePublishForApprovedPost(postId: string): Promise<{
+export async function executePublishForApprovedPost(
+  postId: string,
+  options?: { bypassClaimCheck?: boolean; manualImmediatePublish?: boolean }
+): Promise<{
   ok: boolean;
   post: NewsroomPostRecord;
   errors: string[];
@@ -726,14 +1078,72 @@ export async function executePublishForApprovedPost(postId: string): Promise<{
   }
 
   if (post.status !== "approved_scheduled") {
-    throw new Error(
-      `ไม่อนุญาตให้โพสต์ข่าวที่ยังไม่ได้อนุมัติ (สถานะปัจจุบัน: ${post.status})`
-    );
+    return { ok: post.status === "published", post, errors: [] };
   }
 
-  let jpegBuffer = await loadRenderedArtworkBuffer(post.id);
+  // Layer 1: Hard Schedule-Time Gate — NEVER allow any cron/background job to publish before targetPublishDate + slotTime!
+  if (!options?.manualImmediatePublish) {
+    const pSlot = post.slot || "morning";
+    const pTimeStr =
+      pSlot === "monthly_highlights"
+        ? settings.monthlyHighlightsPublishTimeBkk || "12:00"
+        : pSlot === "video_noon" || post.mediaFormat === "video"
+        ? settings.videoPublishTimeBkk || "12:00"
+        : pSlot === "evening"
+        ? settings.eveningPublishTimeBkk || "20:30"
+        : settings.publishTimeBkk || "08:30";
+    const dueMs = new Date(
+      `${post.targetPublishDate}T${pTimeStr}:00+07:00`
+    ).getTime();
+    if (!Number.isNaN(dueMs) && Date.now() < dueMs - 45_000) {
+      return {
+        ok: false,
+        post,
+        errors: [
+          `ป้องกันการโพสต์ก่อนเวลาอัตโนมัติ (กำหนดเวลาจริง: ${post.targetPublishDate} ${pTimeStr} น.)`,
+        ],
+      };
+    }
+  }
+
+  // Layer 2: Distributed Serverless Atomic Claim Token + Verification Read (prevents concurrent Vercel Lambdas from double-posting!)
+  if (!options?.bypassClaimCheck) {
+    if (post.igPublishingClaimedAt) {
+      const claimedAgeMs =
+        Date.now() - new Date(post.igPublishingClaimedAt).getTime();
+      if (
+        !Number.isNaN(claimedAgeMs) &&
+        claimedAgeMs >= 0 &&
+        claimedAgeMs < 110_000
+      ) {
+        return { ok: true, post, errors: [] };
+      }
+    }
+    const claimToken = `claim_${Date.now()}_${Math.random()
+      .toString(36)
+      .slice(2, 10)}`;
+    post.igPublishingClaimedAt = new Date().toISOString();
+    post.igPublishingClaimToken = claimToken;
+    await upsertNewsroomPost(post);
+
+    // Wait 1.1s and re-read from Supabase to verify THIS Lambda instance won the claim
+    await new Promise((r) => setTimeout(r, 1100));
+    const verifyPost = await getNewsroomPostById(postId);
+    if (
+      !verifyPost ||
+      verifyPost.status === "published" ||
+      Boolean(verifyPost.igMediaId) ||
+      verifyPost.igPublishingClaimToken !== claimToken
+    ) {
+      return { ok: true, post: verifyPost || post, errors: [] };
+    }
+  }
+
+  const isVideo =
+    post.mediaFormat === "video" || post.slot === "video_noon";
+  let jpegBuffer = isVideo ? null : await loadRenderedArtworkBuffer(post.id);
   // Self-healing fallback: if artwork buffer was ever cleared, re-render @2x on the fly so IG & FB NEVER fail!
-  if (!jpegBuffer) {
+  if (!isVideo && !jpegBuffer) {
     const thaiDateShort = formatThaiShortDateFromIso(post.targetPublishDate);
     if (
       post.slot === "monthly_highlights" &&
@@ -788,8 +1198,11 @@ export async function executePublishForApprovedPost(postId: string): Promise<{
       await upsertNewsroomPost(post);
     }
   }
-  if (!jpegBuffer) {
+  if (!isVideo && !jpegBuffer) {
     throw new Error("ไม่พบไฟล์ภาพ Artwork ที่เรนเดอร์ไว้ในระบบ");
+  }
+  if (isVideo && !post.videoPublicUrl) {
+    throw new Error("ไม่พบ URL ไฟล์วิดีโอ .mp4 สำหรับโพสต์ขึ้น FB / IG Reels");
   }
 
   const pubRes = await publishApprovedPostToMeta({
@@ -821,6 +1234,7 @@ export async function executePublishForApprovedPost(postId: string): Promise<{
     fbPermalink: pubRes.fbPermalink || post.fbPermalink,
     igMediaId: finalIgId,
     igPermalink: pubRes.igPermalink || post.igPermalink,
+    igPublishingClaimedAt: allTargetsDone ? post.igPublishingClaimedAt : undefined,
     publishedAt: allTargetsDone ? new Date().toISOString() : post.publishedAt,
     errorMessage:
       pubRes.errors.length > 0 ? pubRes.errors.join(" | ") : undefined,
@@ -896,41 +1310,76 @@ function getPlannedDraftTargetsForToday(params: {
   dayOfWeek: number;
   approvalScheduleMode: "weekday_plus_friday_weekend_batch" | "daily";
   enableEveningSlot: boolean;
+  enableVideoReels: boolean;
   enableMonthlyHighlights: boolean;
-}): Array<{ targetDate: string; slot: NewsroomSlot }> {
-  const dailySlots: NewsroomSlot[] = params.enableEveningSlot
+}): Array<{
+  targetDate: string;
+  slot: NewsroomSlot;
+  mediaFormat: NewsroomMediaFormat;
+}> {
+  const dailyImageSlots: NewsroomSlot[] = params.enableEveningSlot
     ? ["morning", "evening"]
     : ["morning"];
 
-  const buildTargetsForDate = (ds: string) => {
-    const list: Array<{ targetDate: string; slot: NewsroomSlot }> =
-      dailySlots.map((slot) => ({ targetDate: ds, slot }));
+  const buildImageTargetsForDate = (ds: string) => {
+    const list: Array<{
+      targetDate: string;
+      slot: NewsroomSlot;
+      mediaFormat: NewsroomMediaFormat;
+    }> = dailyImageSlots.map((slot) => ({
+      targetDate: ds,
+      slot,
+      mediaFormat: "image",
+    }));
     if (params.enableMonthlyHighlights && isLastDayOfMonthIso(ds)) {
-      list.push({ targetDate: ds, slot: "monthly_highlights" });
+      list.push({
+        targetDate: ds,
+        slot: "monthly_highlights",
+        mediaFormat: "image",
+      });
     }
     return list;
   };
 
   if (params.approvalScheduleMode === "daily") {
-    return buildTargetsForDate(getBangkokDateParts(1).dateStr);
+    return buildImageTargetsForDate(getBangkokDateParts(1).dateStr);
   }
 
-  // Option B: Weekday daily + Friday weekend batch
+  // Option B: Weekday daily + Friday batch
   if (params.dayOfWeek === 6 || params.dayOfWeek === 0) {
     return []; // Weekend rest!
   }
 
   if (params.dayOfWeek === 5) {
-    // Friday 10:00 -> Prepare Sat (+1), Sun (+2), and Mon (+3)
-    const targets: Array<{ targetDate: string; slot: NewsroomSlot }> = [];
+    // Friday 10:00:
+    // 1) Video Reels batch (Requirement 6: Saturday 12:00 [+1], Sunday 12:00 [+2], and upcoming Wednesday 12:00 [+5] — all sent for topic pick & approval Friday 10:00!)
+    // 2) Weekend + Monday Still-Image batch (Sat [+1], Sun [+2], Mon [+3])
+    const targets: Array<{
+      targetDate: string;
+      slot: NewsroomSlot;
+      mediaFormat: NewsroomMediaFormat;
+    }> = [];
+
+    if (params.enableVideoReels) {
+      for (const vidOff of [1, 2, 5]) {
+        targets.push({
+          targetDate: getBangkokDateParts(vidOff).dateStr,
+          slot: "video_noon",
+          mediaFormat: "video",
+        });
+      }
+    }
+
     for (const off of [1, 2, 3]) {
-      targets.push(...buildTargetsForDate(getBangkokDateParts(off).dateStr));
+      targets.push(
+        ...buildImageTargetsForDate(getBangkokDateParts(off).dateStr)
+      );
     }
     return targets;
   }
 
-  // Mon..Thu -> Prepare tomorrow (+1)
-  return buildTargetsForDate(getBangkokDateParts(1).dateStr);
+  // Mon..Thu -> Prepare tomorrow (+1) Still Images
+  return buildImageTargetsForDate(getBangkokDateParts(1).dateStr);
 }
 
 export async function runNewsroomScheduledCycle(params: {
@@ -968,15 +1417,18 @@ export async function runNewsroomScheduledCycle(params: {
     const draftMinutes = draftH * 60 + draftM;
 
     // 1. UNIFIED DUAL-CHANNEL (FB + IG @cmustep) PUBLISHER FOR ALL DUE APPROVED POSTS
-    // Automatically publishes Instagram @cmustep (+ FB if not pre-scheduled in FB Planner)
-    // and retries IG on watchdog passes if IG ever had a transient glitch without double-posting FB!
+    // Strictly enforces `nowMs >= dueMs` (never publishes future-scheduled posts early!),
+    // sorts oldest-due first, and caps at 1 publish per serverless HTTP pass so Vercel never hits 60s timeout!
     const nowMs = Date.now();
+    const dueApprovedCandidates: Array<{ post: NewsroomPostRecord; slot: NewsroomSlot; dueMs: number }> = [];
     for (const p of posts) {
       if (p.status !== "approved_scheduled") continue;
       const pSlot = p.slot || "morning";
       const pTimeStr =
         pSlot === "monthly_highlights"
           ? settings.monthlyHighlightsPublishTimeBkk || "12:00"
+          : pSlot === "video_noon" || p.mediaFormat === "video"
+          ? settings.videoPublishTimeBkk || "12:00"
           : pSlot === "evening"
           ? settings.eveningPublishTimeBkk || "20:30"
           : settings.publishTimeBkk || "08:30";
@@ -985,15 +1437,23 @@ export async function runNewsroomScheduledCycle(params: {
       ).getTime();
 
       if (
-        params.forceJob === "publish" ||
-        (!params.forceJob &&
-          !Number.isNaN(dueMs) &&
-          nowMs >= dueMs &&
-          nowMs - dueMs <= 48 * 3600 * 1000)
+        !Number.isNaN(dueMs) &&
+        nowMs >= dueMs &&
+        nowMs - dueMs <= 72 * 3600 * 1000
       ) {
-        const pubRes = await executePublishForApprovedPost(p.id);
-        actionsRun.push(`published_${pSlot}:${p.id}:ok=${pubRes.ok}`);
+        dueApprovedCandidates.push({ post: p, slot: pSlot, dueMs });
       }
+    }
+
+    dueApprovedCandidates.sort((a, b) => a.dueMs - b.dueMs);
+
+    if (
+      dueApprovedCandidates.length > 0 &&
+      (!params.forceJob || params.forceJob === "publish")
+    ) {
+      const target = dueApprovedCandidates[0];
+      const pubRes = await executePublishForApprovedPost(target.post.id);
+      actionsRun.push(`published_${target.slot}:${target.post.id}:ok=${pubRes.ok}`);
     }
 
     // If we executed live social publishing in this HTTP pass, return now so the next sequential pass gets a fresh 60s budget for drafting!
@@ -1016,46 +1476,76 @@ export async function runNewsroomScheduledCycle(params: {
         approvalScheduleMode:
           settings.approvalScheduleMode || "weekday_plus_friday_weekend_batch",
         enableEveningSlot: settings.enableEveningSlot !== false,
+        enableVideoReels: settings.enableVideoReels !== false,
         enableMonthlyHighlights: settings.enableMonthlyHighlights !== false,
       });
 
-      // Strictly cap at 1 draft (~32s) per single 60s Vercel serverless HTTP call so it NEVER hits FUNCTION_INVOCATION_TIMEOUT!
-      // The GitHub Actions multi-pass loop calls /api/newsroom/cron sequentially until all planned slots for the day/weekend are drafted.
+      const topicFirst = settings.requireTopicSelectionFirst !== false;
+
       let generatedInThisCall = 0;
       for (const t of targets) {
-        if (generatedInThisCall >= 1) break;
+        // Topic menus take only ~9s (can dispatch up to 2 per pass safely), whereas full @2x render takes ~32s (1 per pass)
+        const maxPerCall =
+          topicFirst && t.slot !== "monthly_highlights" ? 2 : 1;
+        if (generatedInThisCall >= maxPerCall) break;
+
         const alreadyExists = posts.some(
           (p) =>
             p.targetPublishDate === t.targetDate &&
             (p.slot || "morning") === t.slot &&
-            (p.status === "draft_pending_approval" ||
+            (p.status === "pending_topic_selection" ||
+              p.status === "video_rendering" ||
+              p.status === "draft_pending_approval" ||
               p.status === "approved_scheduled" ||
               p.status === "published")
         );
         if (!alreadyExists) {
-          const gen =
-            t.slot === "monthly_highlights"
-              ? await generateMonthlyHighlightsAndDispatchTelegram({
-                  appOrigin: params.appOrigin,
-                  targetPublishDate: t.targetDate,
-                  sendToTelegram: true,
-                  actor: "Cloud End-of-Month Highlights Scheduler",
-                })
-              : await generateDraftAndDispatchTelegram({
-                  appOrigin: params.appOrigin,
-                  targetPublishDate: t.targetDate,
-                  slot: t.slot,
-                  sendToTelegram: true,
-                  actor:
-                    today.dayOfWeek === 5
-                      ? "Cloud Friday Weekend-Batch Scheduler"
-                      : "Cloud Daily 10:00 Scheduler",
-                });
-          posts.unshift(gen.post);
-          generatedInThisCall++;
-          actionsRun.push(
-            `drafted_${t.slot}:${t.targetDate}:${gen.post.id}:tg=${gen.telegramSent}`
-          );
+          if (t.slot === "monthly_highlights") {
+            const gen = await generateMonthlyHighlightsAndDispatchTelegram({
+              appOrigin: params.appOrigin,
+              targetPublishDate: t.targetDate,
+              sendToTelegram: true,
+              actor: "Cloud End-of-Month Highlights Scheduler",
+            });
+            posts.unshift(gen.post);
+            generatedInThisCall++;
+            actionsRun.push(
+              `drafted_${t.slot}:${t.targetDate}:${gen.post.id}:tg=${gen.telegramSent}`
+            );
+          } else if (topicFirst || t.mediaFormat === "video") {
+            const prop = await proposeTopicMenuAndDispatchTelegram({
+              appOrigin: params.appOrigin,
+              targetPublishDate: t.targetDate,
+              slot: t.slot,
+              mediaFormat: t.mediaFormat,
+              sendToTelegram: true,
+              actor:
+                today.dayOfWeek === 5
+                  ? "Cloud Friday 10:00 Topic Scheduler"
+                  : "Cloud Daily 10:00 Topic Scheduler",
+            });
+            posts.unshift(prop.post);
+            generatedInThisCall++;
+            actionsRun.push(
+              `drafted_topics_${t.slot}:${t.targetDate}:${prop.post.id}:tg=${prop.telegramSent}`
+            );
+          } else {
+            const gen = await generateDraftAndDispatchTelegram({
+              appOrigin: params.appOrigin,
+              targetPublishDate: t.targetDate,
+              slot: t.slot,
+              sendToTelegram: true,
+              actor:
+                today.dayOfWeek === 5
+                  ? "Cloud Friday Weekend-Batch Scheduler"
+                  : "Cloud Daily 10:00 Scheduler",
+            });
+            posts.unshift(gen.post);
+            generatedInThisCall++;
+            actionsRun.push(
+              `drafted_${t.slot}:${t.targetDate}:${gen.post.id}:tg=${gen.telegramSent}`
+            );
+          }
         }
       }
     }

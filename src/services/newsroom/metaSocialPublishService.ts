@@ -226,6 +226,266 @@ export async function verifyMetaConnection(settings: NewsroomSettings): Promise<
   }
 }
 
+export async function scheduleVideoPostToFacebookPlanner(params: {
+  pageId: string;
+  pageAccessToken: string;
+  videoPublicUrl: string;
+  captionText: string;
+  scheduledUnix: number;
+}): Promise<{
+  ok: boolean;
+  postId?: string;
+  permalink?: string;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(
+      `https://graph-video.facebook.com/${META_GRAPH_VERSION}/${params.pageId}/videos`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          file_url: params.videoPublicUrl,
+          description: params.captionText,
+          published: false,
+          scheduled_publish_time: params.scheduledUnix,
+          access_token: params.pageAccessToken,
+        }),
+        signal: AbortSignal.timeout(45000),
+      }
+    );
+    const data = await res.json();
+    if (data?.error || !data?.id) {
+      return {
+        ok: false,
+        error:
+          data?.error?.message ||
+          "ตั้งเวลาโพสต์วิดีโอใน Facebook Planner ไม่สำเร็จ",
+      };
+    }
+    const postId = String(data.id);
+    return {
+      ok: true,
+      postId,
+      permalink: `https://www.facebook.com/${params.pageId}/videos/${postId}`,
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "FB video schedule error" };
+  }
+}
+
+export async function publishVideoToFacebookPage(params: {
+  pageId: string;
+  pageAccessToken: string;
+  videoPublicUrl: string;
+  captionText: string;
+}): Promise<{
+  ok: boolean;
+  postId?: string;
+  permalink?: string;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(
+      `https://graph-video.facebook.com/${META_GRAPH_VERSION}/${params.pageId}/videos`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          file_url: params.videoPublicUrl,
+          description: params.captionText,
+          published: true,
+          access_token: params.pageAccessToken,
+        }),
+        signal: AbortSignal.timeout(45000),
+      }
+    );
+    const data = await res.json();
+    if (data?.error || !data?.id) {
+      return {
+        ok: false,
+        error: data?.error?.message || "โพสต์วิดีโอขึ้น Facebook Page ไม่สำเร็จ",
+      };
+    }
+    const postId = String(data.id);
+    return {
+      ok: true,
+      postId,
+      permalink: `https://www.facebook.com/${params.pageId}/videos/${postId}`,
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "FB video publish exception" };
+  }
+}
+
+/**
+ * Layer 3 Live Instagram Feed Deduplication Guard:
+ * Queries the last 10 live posts on @cmustep right before creating/publishing a container.
+ * If a post with the same opening caption already exists within the last 48 hours,
+ * returns its mediaId & permalink immediately so Instagram can NEVER be double-posted!
+ */
+async function findExistingRecentInstagramMediaByCaption(params: {
+  igBusinessId: string;
+  pageAccessToken: string;
+  captionText: string;
+}): Promise<{ mediaId: string; permalink: string } | null> {
+  try {
+    const norm = (s: string) =>
+      String(s || "")
+        .replace(/[\u200B-\u200D\uFEFF]/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 75);
+    const targetPrefix = norm(params.captionText);
+    if (targetPrefix.length < 18) return null;
+
+    const res = await fetch(
+      `https://graph.facebook.com/${META_GRAPH_VERSION}/${params.igBusinessId}/media?limit=10&fields=id,caption,permalink,timestamp&access_token=${encodeURIComponent(
+        params.pageAccessToken
+      )}`,
+      { signal: AbortSignal.timeout(8000), cache: "no-store" }
+    );
+    const data = await res.json();
+    const list: any[] = Array.isArray(data?.data) ? data.data : [];
+    const cutoffMs = Date.now() - 48 * 3600 * 1000;
+
+    for (const item of list) {
+      const tsMs = item?.timestamp ? new Date(item.timestamp).getTime() : 0;
+      if (tsMs && tsMs < cutoffMs) continue;
+      if (norm(item?.caption || "") === targetPrefix && item?.id) {
+        return {
+          mediaId: String(item.id),
+          permalink: String(
+            item.permalink || "https://www.instagram.com/cmustep/"
+          ),
+        };
+      }
+    }
+  } catch {}
+  return null;
+}
+
+export async function publishReelToInstagramBusiness(params: {
+  igBusinessId: string;
+  pageAccessToken: string;
+  videoPublicUrl: string;
+  captionText: string;
+}): Promise<{
+  ok: boolean;
+  mediaId?: string;
+  permalink?: string;
+  error?: string;
+}> {
+  try {
+    const existingBefore = await findExistingRecentInstagramMediaByCaption({
+      igBusinessId: params.igBusinessId,
+      pageAccessToken: params.pageAccessToken,
+      captionText: params.captionText,
+    });
+    if (existingBefore) {
+      return {
+        ok: true,
+        mediaId: existingBefore.mediaId,
+        permalink: existingBefore.permalink,
+      };
+    }
+
+    const createRes = await fetch(
+      `https://graph.facebook.com/${META_GRAPH_VERSION}/${params.igBusinessId}/media`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          media_type: "REELS",
+          video_url: params.videoPublicUrl,
+          caption: params.captionText,
+          share_to_feed: true,
+          access_token: params.pageAccessToken,
+        }),
+        signal: AbortSignal.timeout(25000),
+      }
+    );
+    const createData = await createRes.json();
+    if (createData?.error || !createData?.id) {
+      return {
+        ok: false,
+        error:
+          createData?.error?.message || "สร้าง Instagram Reels Container ไม่สำเร็จ",
+      };
+    }
+
+    const creationId = String(createData.id);
+    for (let attempt = 0; attempt < 22; attempt++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const statusRes = await fetch(
+        `https://graph.facebook.com/${META_GRAPH_VERSION}/${creationId}?fields=status_code,status&access_token=${encodeURIComponent(
+          params.pageAccessToken
+        )}`,
+        { signal: AbortSignal.timeout(8000) }
+      );
+      const statusData = await statusRes.json();
+      if (statusData?.status_code === "FINISHED") break;
+      if (statusData?.status_code === "ERROR") {
+        return {
+          ok: false,
+          error: statusData?.status || "Instagram ประมวลผลไฟล์วิดีโอ Reels ไม่สำเร็จ",
+        };
+      }
+    }
+
+    const existingRightBeforeReelPub =
+      await findExistingRecentInstagramMediaByCaption({
+        igBusinessId: params.igBusinessId,
+        pageAccessToken: params.pageAccessToken,
+        captionText: params.captionText,
+      });
+    if (existingRightBeforeReelPub) {
+      return {
+        ok: true,
+        mediaId: existingRightBeforeReelPub.mediaId,
+        permalink: existingRightBeforeReelPub.permalink,
+      };
+    }
+
+    const pubRes = await fetch(
+      `https://graph.facebook.com/${META_GRAPH_VERSION}/${params.igBusinessId}/media_publish`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          creation_id: creationId,
+          access_token: params.pageAccessToken,
+        }),
+        signal: AbortSignal.timeout(20000),
+      }
+    );
+    const pubData = await pubRes.json();
+    if (pubData?.error || !pubData?.id) {
+      return {
+        ok: false,
+        error: pubData?.error?.message || "โพสต์ Reels ขึ้น Instagram ไม่สำเร็จ",
+      };
+    }
+
+    const mediaId = String(pubData.id);
+    let permalink = "https://www.instagram.com/cmustep/reels/";
+    try {
+      const linkRes = await fetch(
+        `https://graph.facebook.com/${META_GRAPH_VERSION}/${mediaId}?fields=permalink&access_token=${encodeURIComponent(
+          params.pageAccessToken
+        )}`,
+        { signal: AbortSignal.timeout(8000) }
+      );
+      const linkData = await linkRes.json();
+      if (linkData?.permalink) permalink = linkData.permalink;
+    } catch {}
+
+    return { ok: true, mediaId, permalink };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "IG Reels publish exception" };
+  }
+}
+
 export async function schedulePhotoPostToFacebookPlanner(params: {
   pageId: string;
   pageAccessToken: string;
@@ -455,6 +715,20 @@ export async function publishToInstagramBusiness(params: {
   error?: string;
 }> {
   try {
+    // 0. Pre-check live IG feed so duplicate posts are physically impossible
+    const existingBefore = await findExistingRecentInstagramMediaByCaption({
+      igBusinessId: params.igBusinessId,
+      pageAccessToken: params.pageAccessToken,
+      captionText: params.captionText,
+    });
+    if (existingBefore) {
+      return {
+        ok: true,
+        mediaId: existingBefore.mediaId,
+        permalink: existingBefore.permalink,
+      };
+    }
+
     // 1. Create IG Media Container (requires public HTTPS JPEG URL)
     const createRes = await fetch(
       `https://graph.facebook.com/${META_GRAPH_VERSION}/${params.igBusinessId}/media`,
@@ -499,6 +773,21 @@ export async function publishToInstagramBusiness(params: {
       }
     }
 
+    // 2.5 Re-check live IG feed right before media_publish (catches any parallel container that finished 1s earlier!)
+    const existingRightBeforePub =
+      await findExistingRecentInstagramMediaByCaption({
+        igBusinessId: params.igBusinessId,
+        pageAccessToken: params.pageAccessToken,
+        captionText: params.captionText,
+      });
+    if (existingRightBeforePub) {
+      return {
+        ok: true,
+        mediaId: existingRightBeforePub.mediaId,
+        permalink: existingRightBeforePub.permalink,
+      };
+    }
+
     // 3. Publish IG Media Container
     const pubRes = await fetch(
       `https://graph.facebook.com/${META_GRAPH_VERSION}/${params.igBusinessId}/media_publish`,
@@ -541,7 +830,7 @@ export async function publishToInstagramBusiness(params: {
 
 export async function publishApprovedPostToMeta(params: {
   post: NewsroomPostRecord;
-  jpegBuffer: Buffer;
+  jpegBuffer?: Buffer | null;
   settings: NewsroomSettings;
 }): Promise<{
   ok: boolean;
@@ -578,6 +867,9 @@ export async function publishApprovedPostToMeta(params: {
   const wantFb = Boolean(params.settings.metaPageId);
   const wantIg = Boolean(params.settings.metaIgBusinessId);
 
+  const isVideo = params.post.mediaFormat === "video";
+  const videoUrl = params.post.videoPublicUrl || "";
+
   if (wantFb && params.settings.metaPageId) {
     if (params.post.fbPostId) {
       fbPostId = params.post.fbPostId;
@@ -594,7 +886,20 @@ export async function publishApprovedPostToMeta(params: {
         const pData = await pRes.json();
         if (pData?.permalink_url) fbPermalink = pData.permalink_url;
       } catch {}
-    } else {
+    } else if (isVideo) {
+      const fbVid = await publishVideoToFacebookPage({
+        pageId: params.settings.metaPageId,
+        pageAccessToken: token,
+        videoPublicUrl: videoUrl,
+        captionText: cleanLinkFreeCaption,
+      });
+      if (fbVid.ok) {
+        fbPostId = fbVid.postId;
+        fbPermalink = fbVid.permalink;
+      } else if (fbVid.error) {
+        errors.push(`Facebook Video: ${fbVid.error}`);
+      }
+    } else if (params.jpegBuffer) {
       const fbRes = await publishToFacebookPage({
         pageId: params.settings.metaPageId,
         pageAccessToken: token,
@@ -612,7 +917,7 @@ export async function publishApprovedPostToMeta(params: {
     }
   }
 
-  // 2. ALWAYS publish to Linked Instagram Business Account (@cmustep) on EVERY post!
+  // 2. ALWAYS publish to Linked Instagram Business Account (@cmustep) on EVERY post (Photo or Video Reel)!
   if (wantIg && params.settings.metaIgBusinessId) {
     if (params.post.igMediaId) {
       igMediaId = params.post.igMediaId;
@@ -622,12 +927,19 @@ export async function publishApprovedPostToMeta(params: {
       if (cleanIgCaption.length > 2180) {
         cleanIgCaption = `${cleanIgCaption.slice(0, 2175)}...`;
       }
-      const igRes = await publishToInstagramBusiness({
-        igBusinessId: params.settings.metaIgBusinessId,
-        pageAccessToken: token,
-        artworkPublicJpegUrl: params.post.artworkPublicUrl,
-        captionText: cleanIgCaption,
-      });
+      const igRes = isVideo
+        ? await publishReelToInstagramBusiness({
+            igBusinessId: params.settings.metaIgBusinessId,
+            pageAccessToken: token,
+            videoPublicUrl: videoUrl,
+            captionText: cleanIgCaption,
+          })
+        : await publishToInstagramBusiness({
+            igBusinessId: params.settings.metaIgBusinessId,
+            pageAccessToken: token,
+            artworkPublicJpegUrl: params.post.artworkPublicUrl,
+            captionText: cleanIgCaption,
+          });
       if (igRes.ok) {
         igMediaId = igRes.mediaId;
         igPermalink = igRes.permalink;

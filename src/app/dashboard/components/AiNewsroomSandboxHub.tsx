@@ -73,9 +73,12 @@ interface PillarEngagementSummary {
 interface NewsroomPost {
   id: string;
   targetPublishDate: string;
-  slot?: "morning" | "evening" | "monthly_highlights";
+  slot?: "morning" | "evening" | "video_noon" | "monthly_highlights";
+  mediaFormat?: "image" | "video";
   pillar?: ContentPillarKey;
   status:
+    | "pending_topic_selection"
+    | "video_rendering"
     | "draft_pending_approval"
     | "approved_scheduled"
     | "published"
@@ -319,10 +322,24 @@ export default function AiNewsroomSandboxHub() {
     const slotTime =
       p.slot === "monthly_highlights"
         ? settings.monthlyHighlightsPublishTimeBkk || "12:00"
+        : p.slot === "video_noon" || p.mediaFormat === "video"
+        ? settings.videoPublishTimeBkk || "12:00"
         : p.slot === "evening"
         ? settings.eveningPublishTimeBkk || "20:30"
         : settings.publishTimeBkk || "08:30";
     switch (p.status) {
+      case "pending_topic_selection":
+        return (
+          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-300">
+            👆 รอเลือกหัวข้อ 1-3 ใน Telegram ({slotTime} น.)
+          </span>
+        );
+      case "video_rendering":
+        return (
+          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800 border border-sky-300">
+            🎬 กำลังพากย์เสียง Mart &amp; เรนเดอร์ .mp4 ({slotTime} น.)
+          </span>
+        );
       case "draft_pending_approval":
         return (
           <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
@@ -584,52 +601,53 @@ export default function AiNewsroomSandboxHub() {
             type="button"
             disabled={busyAction !== null}
             onClick={() =>
-              callAction("gen_morning", {
-                action: "generate_draft_now",
+              callAction("prop_img_morning", {
+                action: "propose_topics_now",
+                mediaFormat: "image",
                 slot: "morning",
-                preferredTopicHint: topicHint.trim() || undefined,
                 sendToTelegram: true,
               })
             }
-            className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
+            className="px-3.5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
           >
-            {busyAction === "gen_morning" ? (
-              <RefreshCw size={14} className="animate-spin" />
-            ) : (
-              <Sun size={14} />
-            )}
-            <span>
-              {busyAction === "gen_morning"
-                ? "Claude กำลังเขียนข่าวรอบเช้า + เรนเดอร์ @2x..."
-                : "🌅 ทดลองสร้างข่าวรอบเช้า 08:30 (Global STI) ส่ง Telegram"}
-            </span>
+            <Sun size={14} />
+            <span>🌅 ส่ง 3 หัวข้อภาพนิ่งรอบเช้า (08:30) ให้เลือกใน Telegram</span>
           </button>
 
           <button
             type="button"
             disabled={busyAction !== null}
             onClick={() =>
-              callAction("gen_evening", {
-                action: "generate_draft_now",
+              callAction("prop_img_evening", {
+                action: "propose_topics_now",
+                mediaFormat: "image",
                 slot: "evening",
                 pillarOverride:
                   testPillar !== "auto" ? testPillar : undefined,
-                preferredTopicHint: topicHint.trim() || undefined,
                 sendToTelegram: true,
               })
             }
-            className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
+            className="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
           >
-            {busyAction === "gen_evening" ? (
-              <RefreshCw size={14} className="animate-spin" />
-            ) : (
-              <Moon size={14} />
-            )}
-            <span>
-              {busyAction === "gen_evening"
-                ? "Claude กำลังเขียนข่าวรอบค่ำ + เรนเดอร์ @2x..."
-                : "🌙 ทดลองสร้างข่าวรอบค่ำ 20:30 (ประยุกต์ใช้ในไทย/ภาคเหนือ) ส่ง Telegram"}
-            </span>
+            <Moon size={14} />
+            <span>🌙 ส่ง 3 หัวข้อภาพนิ่งรอบค่ำ (20:30) ให้เลือกใน Telegram</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={busyAction !== null}
+            onClick={() =>
+              callAction("prop_vid_noon", {
+                action: "propose_topics_now",
+                mediaFormat: "video",
+                slot: "video_noon",
+                sendToTelegram: true,
+              })
+            }
+            className="px-3.5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+          >
+            <Sparkles size={14} />
+            <span>🎬 ส่ง 3 หัวข้อคลิปวิดีโอ 30 วิ (พุธ/ส./อา. 12:00) ให้เลือกใน Telegram</span>
           </button>
 
           <button
@@ -1443,9 +1461,10 @@ export default function AiNewsroomSandboxHub() {
                 className="w-full border border-slate-200 rounded-lg px-3 py-1.5 font-mono text-xs mb-1.5"
               />
               <select
-                value={settings.elevenLabsVoiceId || "tKtPl8obOBs5uPMei6yN"}
+                value={settings.elevenLabsVoiceId || "2rg92Q2u0RWu8LiUcLQA"}
                 onChange={(e) => {
                   const vMap: Record<string, string> = {
+                    "2rg92Q2u0RWu8LiUcLQA": "Mart - Podcast (Official STeP)",
                     tKtPl8obOBs5uPMei6yN: "Ohm - Thai Storyteller & Explainer",
                     bcdIY58WBBzAMmef52NW: "Zie - Friendly Thai Tech Narrator",
                     "7XW5JhaNn90bnFojQ5DA": "Mali - Natural & Clear Thai (หญิง)",
@@ -1455,13 +1474,16 @@ export default function AiNewsroomSandboxHub() {
                   setSettings({
                     ...settings,
                     elevenLabsVoiceId: e.target.value,
-                    elevenLabsVoiceName: vMap[e.target.value] || "Thai Narrator",
+                    elevenLabsVoiceName: vMap[e.target.value] || "Mart - Podcast",
                   });
                 }}
                 className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-slate-50"
               >
+                <option value="2rg92Q2u0RWu8LiUcLQA">
+                  🎙️ Mart - Podcast — เสียงหลักที่กำหนด (2rg92Q2u0RWu8LiUcLQA)
+                </option>
                 <option value="tKtPl8obOBs5uPMei6yN">
-                  🎙️ Ohm — นักเล่าเรื่องสารคดีไทย (ชาย • แนะนำ)
+                  🎙️ Ohm — นักเล่าเรื่องสารคดีไทย (ชาย)
                 </option>
                 <option value="bcdIY58WBBzAMmef52NW">
                   🎙️ Zie — ผู้บรรยายเทคโนโลยีนุ่มนวล (ชาย)

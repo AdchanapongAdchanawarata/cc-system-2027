@@ -910,6 +910,189 @@ export async function scoutTopGlobalStiStory(options: {
 }
 
 /**
+ * Scouts up to `count` (default 3) diverse, high-viral candidate topics from distinct primary sources
+ * so the approver can choose the winning topic in Telegram BEFORE rendering artwork or voiceover!
+ */
+export async function scoutCandidateTopicOptions(options: {
+  existingPosts: NewsroomPostRecord[];
+  slot: NewsroomSlot;
+  pillar: ContentPillarKey;
+  count?: number;
+  excludeUrls?: string[];
+  isVideoReel?: boolean;
+}): Promise<
+  Array<{
+    titleEn: string;
+    summaryEn: string;
+    sourceName: string;
+    photoCredit: string;
+    sourceUrl: string;
+    imageUrl: string;
+    pillar: ContentPillarKey;
+  }>
+> {
+  const desired = Math.min(4, Math.max(2, options.count || 3));
+  const [permanentSeen, engagementWeights] = await Promise.all([
+    loadPermanentSeenStories(),
+    loadEngagementWeights(),
+  ]);
+
+  // For Educational Video Reels (Health, Herbal, AgriTech, FoodTech, Smart Tech), combine the best life-touching pillars!
+  const targetPillars: ContentPillarKey[] = options.isVideoReel
+    ? ["cosmetic_health_food", "agritech_value", "global_viral_sti"]
+    : [options.pillar];
+
+  const eligibleFeeds = VERIFIED_PRIMARY_FEEDS.filter((f) =>
+    f.pillars.some((p) => targetPillars.includes(p))
+  );
+
+  const feedResults = await Promise.allSettled(
+    eligibleFeeds.map(async (source) => {
+      const res = await fetch(source.url, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0",
+        },
+        signal: AbortSignal.timeout(7500),
+      });
+      if (!res.ok) return [];
+      const xml = await res.text();
+      return parseFeedItems(xml)
+        .slice(0, 8)
+        .map((item) => {
+          let bonus = 0;
+          if (
+            options.isVideoReel &&
+            /\b(health|food|gut|herbal|plant|crop|farm|vitamin|protein|sleep|brain|longevity|nutrition|bee|coffee|skin|medical|diet|agriculture)\b/i.test(
+              `${item.title} ${item.description}`
+            )
+          ) {
+            bonus = 28;
+          }
+          return {
+            source,
+            ...item,
+            buzzScore:
+              computeViralAndPillarScore({
+                title: item.title,
+                description: item.description,
+                link: item.link,
+                pubDate: item.pubDate,
+                source,
+                pillar: options.pillar,
+                recentSourceCredits: [],
+                engagementWeights,
+              }) + bonus,
+          };
+        });
+    })
+  );
+
+  const rawCandidates: Array<{
+    source: FeedSource;
+    title: string;
+    link: string;
+    description: string;
+    pubDate: string;
+    enclosureImg: string;
+    buzzScore: number;
+  }> = [];
+
+  for (const r of feedResults) {
+    if (r.status === "fulfilled") rawCandidates.push(...r.value);
+  }
+
+  // Also exclude URLs already sitting in pending_topic_selection menus so simultaneous menus never offer duplicate choices!
+  const pendingMenuUrls = options.existingPosts
+    .filter((p) => p.status === "pending_topic_selection")
+    .flatMap((p) => (p.topicCandidates || []).map((c) => c.sourceUrl));
+
+  const allExcludedUrls = [...(options.excludeUrls || []), ...pendingMenuUrls];
+
+  const sorted = rawCandidates
+    .filter(
+      (c) =>
+        c.buzzScore > -50 &&
+        !isDuplicateStoryPermanent(
+          c.link,
+          c.title,
+          options.existingPosts,
+          permanentSeen,
+          allExcludedUrls
+        )
+    )
+    .sort((a, b) => b.buzzScore - a.buzzScore);
+
+  const picked: Array<{
+    titleEn: string;
+    summaryEn: string;
+    sourceName: string;
+    photoCredit: string;
+    sourceUrl: string;
+    imageUrl: string;
+    pillar: ContentPillarKey;
+  }> = [];
+  const usedCredits = new Set<string>();
+
+  // Pass 1: Prefer distinct primary news outlets across the 3 choices
+  for (const cand of sorted.slice(0, 22)) {
+    if (picked.length >= desired) break;
+    if (
+      usedCredits.has(cand.source.creditLabel.toLowerCase()) &&
+      sorted.length > desired * 2
+    ) {
+      continue;
+    }
+    const enriched = await enrichArticleAndVerifyPhoto(
+      cand,
+      options.slot,
+      options.pillar
+    );
+    if (enriched) {
+      usedCredits.add(cand.source.creditLabel.toLowerCase());
+      picked.push({
+        titleEn: enriched.title,
+        summaryEn: enriched.summary,
+        sourceName: enriched.sourceName,
+        photoCredit: enriched.photoCredit,
+        sourceUrl: enriched.sourceUrl,
+        imageUrl: enriched.imageUrl,
+        pillar: options.pillar,
+      });
+    }
+  }
+
+  // Pass 2: Fill if needed without source restriction
+  if (picked.length < desired) {
+    for (const cand of sorted.slice(0, 22)) {
+      if (picked.length >= desired) break;
+      if (picked.some((p) => p.sourceUrl === cand.link.split("?")[0])) continue;
+      const enriched = await enrichArticleAndVerifyPhoto(
+        cand,
+        options.slot,
+        options.pillar
+      );
+      if (enriched) {
+        picked.push({
+          titleEn: enriched.title,
+          summaryEn: enriched.summary,
+          sourceName: enriched.sourceName,
+          photoCredit: enriched.photoCredit,
+          sourceUrl: enriched.sourceUrl,
+          imageUrl: enriched.imageUrl,
+          pillar: options.pillar,
+        });
+      }
+    }
+  }
+
+  if (picked.length === 0) {
+    throw new Error("ไม่พบหัวข้อข่าวใหม่ที่ไม่ซ้ำในรอบนี้ กรุณาลองอีกครั้ง");
+  }
+  return picked;
+}
+
+/**
  * Directly fetches and verifies a specific primary news URL (title, full body excerpt, and real press photograph).
  */
 export async function scoutSpecificStiArticleByUrl(params: {

@@ -12,13 +12,33 @@ export function getNewsroomSupabase() {
 }
 
 export type NewsroomPostStatus =
+  | "pending_topic_selection"
+  | "video_rendering"
   | "draft_pending_approval"
   | "approved_scheduled"
   | "published"
   | "rejected"
   | "failed";
 
-export type NewsroomSlot = "morning" | "evening" | "monthly_highlights";
+export type NewsroomSlot =
+  | "morning"
+  | "evening"
+  | "video_noon"
+  | "monthly_highlights";
+
+export type NewsroomMediaFormat = "image" | "video";
+
+export interface TopicCandidateOption {
+  titleEn: string;
+  titleThai: string;
+  summaryThai: string;
+  sourceName: string;
+  sourceUrl: string;
+  sourceSummary: string;
+  imageUrl: string;
+  photoCredit: string;
+  pillar: ContentPillarKey;
+}
 
 export type ContentPillarKey =
   | "global_viral_sti"
@@ -52,9 +72,15 @@ export interface PostEngagementStats {
 export interface NewsroomPostRecord {
   id: string;
   targetPublishDate: string; // YYYY-MM-DD (Bangkok date)
-  slot?: NewsroomSlot; // "morning" (08:30) | "evening" (20:30)
+  slot?: NewsroomSlot; // "morning" (08:30) | "evening" (20:30) | "video_noon" (12:00 Wed/Sat/Sun) | "monthly_highlights"
+  mediaFormat?: NewsroomMediaFormat; // "image" (default) | "video" (30s Reel)
   pillar?: ContentPillarKey;
   status: NewsroomPostStatus;
+  topicCandidates?: TopicCandidateOption[];
+  selectedCandidateIndex?: number;
+  telegramVideoFileId?: string;
+  videoPublicUrl?: string;
+  videoDurationSec?: number;
   sourceName: string;
   sourceUrl: string;
   sourceTitle: string;
@@ -81,6 +107,8 @@ export interface NewsroomPostRecord {
   fbPermalink?: string;
   igMediaId?: string;
   igPermalink?: string;
+  igPublishingClaimedAt?: string;
+  igPublishingClaimToken?: string;
   publishedAt?: string;
   errorMessage?: string;
   revisionHistory?: Array<{
@@ -102,6 +130,9 @@ export interface NewsroomSettings {
   publishTimeBkk: string; // default "08:30" (Morning Global STI)
   eveningPublishTimeBkk: string; // default "20:30" (Evening Practical Innovation)
   enableEveningSlot: boolean; // default true
+  enableVideoReels: boolean; // default true (Wed, Sat, Sun 12:00; approved Fri 10:00)
+  videoPublishTimeBkk: string; // default "12:00"
+  requireTopicSelectionFirst: boolean; // default true (send topic menu before rendering image/video)
   enableMonthlyHighlights: boolean; // default true
   monthlyHighlightsPublishTimeBkk: string; // default "12:00" (Noon on Last Day of Month)
   approvalScheduleMode: "weekday_plus_friday_weekend_batch" | "daily"; // default Option B
@@ -138,6 +169,9 @@ export const DEFAULT_NEWSROOM_SETTINGS: NewsroomSettings = {
   publishTimeBkk: "08:30",
   eveningPublishTimeBkk: "20:30",
   enableEveningSlot: true,
+  enableVideoReels: true,
+  videoPublishTimeBkk: "12:00",
+  requireTopicSelectionFirst: true,
   enableMonthlyHighlights: true,
   monthlyHighlightsPublishTimeBkk: "12:00",
   approvalScheduleMode: "weekday_plus_friday_weekend_batch",
@@ -148,8 +182,8 @@ export const DEFAULT_NEWSROOM_SETTINGS: NewsroomSettings = {
   publishToFacebook: true,
   publishToInstagram: true,
   enableCcKpiIntegration: false,
-  elevenLabsVoiceId: "tKtPl8obOBs5uPMei6yN",
-  elevenLabsVoiceName: "Ohm - Thai Storyteller & Explainer",
+  elevenLabsVoiceId: "2rg92Q2u0RWu8LiUcLQA",
+  elevenLabsVoiceName: "Mart - Podcast (Official STeP)",
   elevenLabsModelId: "eleven_v4",
 };
 
@@ -601,8 +635,12 @@ export async function upsertNewsroomPost(
     all.unshift(updatedPost);
   }
 
-  // Record into permanent Zero-Duplicate ledger immediately
-  if (updatedPost.sourceUrl && updatedPost.sourceTitle) {
+  // Record into permanent Zero-Duplicate ledger only once a concrete topic has been selected (not while still in 3-option topic menu!)
+  if (
+    updatedPost.status !== "pending_topic_selection" &&
+    updatedPost.sourceUrl &&
+    updatedPost.sourceTitle
+  ) {
     await recordPermanentSeenStory({
       url: updatedPost.sourceUrl,
       title: updatedPost.sourceTitle,

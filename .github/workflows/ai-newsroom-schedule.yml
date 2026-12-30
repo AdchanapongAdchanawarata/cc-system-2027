@@ -5,20 +5,29 @@ on:
     # ใช้เทคนิค Off-Peak Pre-Warm (ตั้งก่อนชั่วโมง/ครึ่งชั่วโมง 4 นาที เพื่อหลบคิวติดขัดระดับโลกของ GitHub Actions นาทีที่ :00 และ :30)
     # แล้วรอจนถึงวินาทีตรงเวลาเป๊ะใน Runner ก่อนยิง API เพื่อให้ส่งตรงเวลา 08:30 / 10:00 / 12:00 / 20:30 น. ทุกวัน!
 
-    # 1) รอบเช้า 08:30 น. เวลาไทย (เริ่มเตรียม Runner 08:26 น. + Watchdog สำรอง 08:42 น.)
-    - cron: '26 1 * * *'
-    - cron: '42 1 * * *'
-    # 2) รอบส่งตรวจข่าวล่วงหน้า 10:00 น. จันทร์–ศุกร์ (เริ่มเตรียม Runner 09:56 น. + สำรอง 10:12 น.)
+    # 1) รอบเช้า 08:30 น. เวลาไทย: โพสต์ IG @cmustep ให้ตรงเวลาพร้อมเพจ FB (Pre-Warm 08:12 & 08:23 น. + Watchdog 08:32 & 08:44 น.)
+    - cron: '12 1 * * *'
+    - cron: '23 1 * * *'
+    - cron: '32 1 * * *'
+    - cron: '44 1 * * *'
+    # 2) รอบส่งหัวข้อให้เลือก & ตรวจข่าวล่วงหน้า 10:00 น. จันทร์–ศุกร์ (Pre-Warm 09:46 & 09:56 น. + สำรอง 10:08 น.)
+    #    (วันศุกร์ 10:00 น. จะส่งหัวข้อวิดีโอสั้นของวันเสาร์ อาทิตย์ และพุธ 12:00 น. มาให้เลือกพร้อมกันด้วย)
+    - cron: '46 2 * * 1-5'
     - cron: '56 2 * * 1-5'
-    - cron: '12 3 * * 1-5'
-    # 3) รอบเที่ยงวันสิ้นเดือน 12:00 น. MONTHLY Highlights (เริ่มเตรียม Runner 11:56 น. + สำรอง 12:14 น.)
+    - cron: '8 3 * * 1-5'
+    # 3) รอบเที่ยง 12:00 น.: โพสต์คลิปวิดีโอ Reels (พุธ, เสาร์, อาทิตย์) และ MONTHLY Highlights (วันสิ้นเดือน 28-31)
+    - cron: '46 4 * * 0,3,6'
+    - cron: '56 4 * * 0,3,6'
+    - cron: '8 5 * * 0,3,6'
     - cron: '56 4 28-31 * *'
-    - cron: '14 5 28-31 * *'
+    - cron: '12 5 28-31 * *'
     # 4) รอบเตือนกันลืม 17:00 น. จันทร์–ศุกร์ (เริ่มเตรียม Runner 16:56 น.)
     - cron: '56 9 * * 1-5'
-    # 5) รอบค่ำ 20:30 น. ทุกวัน (เริ่มเตรียม Runner 20:26 น. + Watchdog สำรอง 20:42 น.)
-    - cron: '26 13 * * *'
-    - cron: '42 13 * * *'
+    # 5) รอบค่ำ 20:30 น. ทุกวัน: โพสต์ IG @cmustep พร้อมเพจ FB (Pre-Warm 20:14 & 20:24 น. + Watchdog 20:33 & 20:45 น.)
+    - cron: '14 13 * * *'
+    - cron: '24 13 * * *'
+    - cron: '33 13 * * *'
+    - cron: '45 13 * * *'
     # 6) วันอาทิตย์ 10:00 น.: ซิงค์ยอด Like/Comment/Share จริงจากเพจ cmustep & IG
     - cron: '4 3 * * 0'
   workflow_dispatch:
@@ -26,29 +35,32 @@ on:
 jobs:
   trigger-cloud-newsroom:
     runs-on: ubuntu-latest
+    concurrency:
+      group: cmu-step-newsroom-schedule
+      cancel-in-progress: false
     steps:
       - name: Precision Bangkok Clock Alignment & Multi-Batch Cloud Newsroom Trigger
         env:
           APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL || 'https://ccteam.vercel.app' }}
           TZ: Asia/Bangkok
         run: |
-          # If woken up 1-4 minutes early by our off-peak pre-warm cron (:26 or :56),
-          # sleep precisely until the :30 or :00 target boundary so execution hits right on time!
+          # If woken up early by our off-peak pre-warm cron (:12..:29 for :30 slots, or :45..:59 for :00 slots),
+          # sleep precisely until the :30 or :00 target boundary so IG publishes right alongside FB!
+          HOUR=$(date +%H)
           MIN=$(date +%M)
           SEC=$(date +%S)
-          if [ "$MIN" -ge 55 ]; then
+          if [ "$MIN" -ge 45 ]; then
             WAIT=$(( (60 - 10#$MIN) * 60 - 10#$SEC + 2 ))
             echo "Pre-warmed at $(date '+%H:%M:%S') BKK -> aligning ${WAIT}s to exact :00..."
             sleep "$WAIT"
-          elif [ "$MIN" -ge 25 ] && [ "$MIN" -lt 30 ]; then
+          elif [ "$MIN" -ge 12 ] && [ "$MIN" -lt 30 ] && { [ "$HOUR" = "08" ] || [ "$HOUR" = "20" ]; }; then
             WAIT=$(( (30 - 10#$MIN) * 60 - 10#$SEC + 2 ))
             echo "Pre-warmed at $(date '+%H:%M:%S') BKK -> aligning ${WAIT}s to exact :30..."
             sleep "$WAIT"
           fi
 
-          # Loop up to 7 sequential calls (each call generates strictly 1 @2x Retina draft in ~32s, safely under Vercel's 60s timeout)
-          # Handles Mon-Thu (2 drafts), End-of-Month (3 drafts), and Friday Weekend Batch (6-7 drafts) 100% reliably!
-          for pass in 1 2 3 4 5 6 7; do
+          # Loop up to 10 sequential calls (handles Mon-Thu 2 menus, End-of-Month, and Friday batch of 3 Video Menus + 6 Weekend Image Menus)
+          for pass in 1 2 3 4 5 6 7 8 9 10; do
             echo "=== Cloud Newsroom Pass $pass at $(date '+%Y-%m-%d %H:%M:%S') BKK ==="
             RESP=$(curl -sS --max-time 65 "${APP_URL%/}/api/newsroom/cron" || true)
             echo "$RESP"

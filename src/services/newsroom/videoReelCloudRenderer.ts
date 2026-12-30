@@ -609,13 +609,14 @@ async function searchPixabayMovingVideos(
         continue;
       }
       const vids = hit?.videos || {};
-      // Prefer fast HD small/medium stream (960x540..1920x1080, 0.5MB..8MB) so all 7 moving clips download in <2.5s!
+      // Pick the sweet-spot HD stream (960x540 .. 1280x720, typically 1-4MB) so 7 moving clips download & decode in ~3s!
       const chosenStream =
-        vids.small?.url && (vids.small?.width || 0) >= 960
-          ? vids.small
-          : vids.medium?.url
-          ? vids.medium
-          : vids.small;
+        [vids.tiny, vids.small, vids.medium].find(
+          (s) => s?.url && (s.width || 0) >= 960 && (s.width || 0) <= 1366
+        ) ||
+        vids.small ||
+        vids.tiny ||
+        vids.medium;
       const thumb =
         chosenStream?.thumbnail ||
         vids.small?.thumbnail ||
@@ -1369,15 +1370,13 @@ export async function renderAndDeliverQueuedVideoReel(params: {
       cuePngPaths.push(pPath);
     }
 
-    // 5. Download all 7 winning clips in parallel, then focal-crop encode sequentially on 1 vCPU (~3.5s total)
-    const sceneMp4Paths: string[] = [];
-    // Pre-fetch binaries concurrently into memory/disk first
+    // 5. Download all 7 winning clips in parallel (~1.8s), then composite EVERYTHING in ONE SINGLE FFmpeg pass (~4.5s on 1 vCPU — zero double encoding!)
     const fetchedBuffers = await Promise.all(
       verifiedChoices.map(async (ch) => {
         try {
           const r = await fetch(ch.candidate.downloadUrl, {
             headers: { "User-Agent": "Mozilla/5.0 Chrome/131.0" },
-            signal: AbortSignal.timeout(7500),
+            signal: AbortSignal.timeout(6500),
           });
           if (!r.ok) return null;
           return Buffer.from(await r.arrayBuffer());
@@ -1387,113 +1386,59 @@ export async function renderAndDeliverQueuedVideoReel(params: {
       })
     );
 
+    const validInputs: Array<{
+      rawPath: string;
+      kind: "video" | "photo";
+      durationSec: number;
+      cx: number;
+      cy: number;
+    }> = [];
+
     let movingVideoScenesCount = 0;
     for (let i = 0; i < verifiedChoices.length; i++) {
       const ch = verifiedChoices[i];
       const buf = fetchedBuffers[i];
-      if (!buf || buf.length < 15_000) continue;
+      if (!buf || buf.length < 12_000) continue;
 
-      const outMp4 = path.join(workDir, `scene_${i + 1}.mp4`);
-      const cxFrac = (ch.cx / 100).toFixed(3);
-      const cyFrac = (ch.cy / 100).toFixed(3);
-      const focalCropFilter = `scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280:'min(max(iw*${cxFrac}-360,0),iw-720)':'min(max(ih*${cyFrac}-640,0),ih-1280)',fps=24,setsar=1,format=yuv420p`;
-
-      try {
-        if (ch.candidate.kind === "video") {
-          const ext = ch.candidate.downloadUrl.toLowerCase().includes(".webm")
-            ? "webm"
-            : "mp4";
-          const rawVid = path.join(workDir, `raw_v_${i + 1}.${ext}`);
-          fs.writeFileSync(rawVid, buf);
-          execFileSync(
-            ffmpegBin,
-            [
-              "-y",
-              "-stream_loop",
-              "-1",
-              "-i",
-              rawVid,
-              "-t",
-              ch.durationSec.toFixed(3),
-              "-vf",
-              focalCropFilter,
-              "-an",
-              "-c:v",
-              "libx264",
-              "-preset",
-              "ultrafast",
-              "-crf",
-              "20",
-              outMp4,
-            ],
-            { stdio: "ignore" }
-          );
-          if (fs.existsSync(outMp4)) {
-            movingVideoScenesCount++;
-            sceneMp4Paths.push(outMp4);
-          }
-        } else {
-          const rawImg = path.join(workDir, `raw_i_${i + 1}.jpg`);
-          const croppedImg = path.join(workDir, `crop_i_${i + 1}.jpg`);
-          fs.writeFileSync(rawImg, buf);
-          execFileSync(
-            ffmpegBin,
-            [
-              "-y",
-              "-i",
-              rawImg,
-              "-vf",
-              `scale=820:1458:force_original_aspect_ratio=increase,crop=820:1458:'min(max(iw*${cxFrac}-410,0),iw-820)':'min(max(ih*${cyFrac}-729,0),ih-1458)',setsar=1`,
-              "-q:v",
-              "2",
-              croppedImg,
-            ],
-            { stdio: "ignore" }
-          );
-          const frames = Math.max(24, Math.ceil(ch.durationSec * 24) + 4);
-          const zoomExpr =
-            i % 2 === 0
-              ? `z='min(zoom+0.0007,1.11)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
-              : `z='if(eq(on,1),1.11,max(zoom-0.0007,1.00))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`;
-          execFileSync(
-            ffmpegBin,
-            [
-              "-y",
-              "-loop",
-              "1",
-              "-i",
-              croppedImg,
-              "-t",
-              ch.durationSec.toFixed(3),
-              "-vf",
-              `zoompan=${zoomExpr}:d=${frames}:s=720x1280:fps=24,setsar=1,format=yuv420p`,
-              "-an",
-              "-c:v",
-              "libx264",
-              "-preset",
-              "ultrafast",
-              "-crf",
-              "20",
-              outMp4,
-            ],
-            { stdio: "ignore" }
-          );
-          if (fs.existsSync(outMp4)) {
-            sceneMp4Paths.push(outMp4);
-          }
-        }
-      } catch {}
+      if (ch.candidate.kind === "video") {
+        const ext = ch.candidate.downloadUrl.toLowerCase().includes(".webm")
+          ? "webm"
+          : "mp4";
+        const rawVid = path.join(workDir, `raw_v_${i + 1}.${ext}`);
+        fs.writeFileSync(rawVid, buf);
+        movingVideoScenesCount++;
+        validInputs.push({
+          rawPath: rawVid,
+          kind: "video",
+          durationSec: ch.durationSec,
+          cx: ch.cx,
+          cy: ch.cy,
+        });
+      } else {
+        const rawImg = path.join(workDir, `raw_i_${i + 1}.jpg`);
+        fs.writeFileSync(rawImg, buf);
+        validInputs.push({
+          rawPath: rawImg,
+          kind: "photo",
+          durationSec: ch.durationSec,
+          cx: ch.cx,
+          cy: ch.cy,
+        });
+      }
     }
 
-    if (sceneMp4Paths.length === 0) {
-      throw new Error("เข้ารหัสฉากวิดีโอไม่สำเร็จ");
+    if (validInputs.length === 0) {
+      throw new Error("ไม่พบไฟล์ฟุตเทจที่ดาวน์โหลดสำเร็จ");
     }
 
-    const scListPath = path.join(workDir, "scenes.txt");
-    fs.writeFileSync(
-      scListPath,
-      sceneMp4Paths.map((p) => `file '${p.replace(/\\/g, "/")}'`).join("\n")
-    );
+    // Re-normalize durations across validInputs so total video length matches totalDurSec seamlessly
+    const perValidDur = totalDurSec / validInputs.length;
+    for (let i = 0; i < validInputs.length; i++) {
+      validInputs[i].durationSec =
+        i === validInputs.length - 1
+          ? Number((totalDurSec - perValidDur * (validInputs.length - 1)).toFixed(3))
+          : Number(perValidDur.toFixed(3));
+    }
 
     const cuesConcatLines: string[] = [];
     for (let i = 0; i < alignedCues.length; i++) {
@@ -1507,64 +1452,106 @@ export async function renderAndDeliverQueuedVideoReel(params: {
     const cuesListPath = path.join(workDir, "cues_track.txt");
     fs.writeFileSync(cuesListPath, cuesConcatLines.join("\n"));
 
-    // 6. Final Single-Overlay 45s FFmpeg Composite (Moving Cinema Footage + vdo_template/16_9_frame.png + Mart Voice + Innovation & Tech BGM!)
+    // 6. ONE SINGLE FFmpeg Invocation: Focal-Crop all 7 raw clips + Concat + Single Timed RGBA Cue Overlay + Mart Voice + Innovation & Tech BGM!
     const finalMp4 = path.join(workDir, "final_step_reel45.mp4");
     const fadeOutStart = Math.max(1, totalDurSec - 1.5).toFixed(2);
 
-    execFileSync(
-      ffmpegBin,
-      [
-        "-y",
-        "-f",
-        "concat",
-        "-safe",
-        "0",
-        "-i",
-        scListPath,
-        "-f",
-        "concat",
-        "-safe",
-        "0",
-        "-i",
-        cuesListPath,
-        "-i",
-        voiceMp3Path,
-        "-stream_loop",
-        "-1",
-        "-i",
-        bgmMp3Path,
-        "-filter_complex",
-        `[0:v][1:v]overlay=0:0:format=auto,fps=24,setsar=1,format=yuv420p[vout];[2:a]aresample=44100,volume=1.06,apad=pad_dur=0.5[va];[3:a]aresample=44100,volume=0.17,afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=1.4[bgm];[va][bgm]amix=inputs=2:duration=first:dropout_transition=0[aout]`,
-        "-map",
-        "[vout]",
-        "-map",
-        "[aout]",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "ultrafast",
-        "-crf",
-        "21",
-        "-maxrate",
-        "2800k",
-        "-bufsize",
-        "5600k",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "160k",
-        "-ar",
-        "44100",
-        "-t",
-        totalDurSec.toFixed(2),
-        "-movflags",
-        "+faststart",
-        finalMp4,
-      ],
-      { stdio: "ignore" }
+    const ffArgs: string[] = ["-y"];
+    const sceneFilterParts: string[] = [];
+    const concatLabels: string[] = [];
+
+    for (let i = 0; i < validInputs.length; i++) {
+      const inp = validInputs[i];
+      if (inp.kind === "video") {
+        ffArgs.push(
+          "-stream_loop",
+          "-1",
+          "-t",
+          inp.durationSec.toFixed(3),
+          "-i",
+          inp.rawPath
+        );
+      } else {
+        ffArgs.push(
+          "-loop",
+          "1",
+          "-framerate",
+          "24",
+          "-t",
+          inp.durationSec.toFixed(3),
+          "-i",
+          inp.rawPath
+        );
+      }
+      const cxFrac = (inp.cx / 100).toFixed(3);
+      const cyFrac = (inp.cy / 100).toFixed(3);
+      sceneFilterParts.push(
+        `[${i}:v]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280:'min(max(iw*${cxFrac}-360,0),iw-720)':'min(max(ih*${cyFrac}-640,0),ih-1280)',fps=24,setsar=1,format=yuv420p[s${i}]`
+      );
+      concatLabels.push(`[s${i}]`);
+    }
+
+    const cueIdx = validInputs.length;
+    const voiceIdx = validInputs.length + 1;
+    const bgmIdx = validInputs.length + 2;
+
+    ffArgs.push(
+      "-f",
+      "concat",
+      "-safe",
+      "0",
+      "-i",
+      cuesListPath,
+      "-i",
+      voiceMp3Path,
+      "-stream_loop",
+      "-1",
+      "-i",
+      bgmMp3Path
     );
+
+    const fullFilterComplex = [
+      ...sceneFilterParts,
+      `${concatLabels.join("")}concat=n=${validInputs.length}:v=1:a=0[base]`,
+      `[base][${cueIdx}:v]overlay=0:0:format=auto,fps=24,setsar=1,format=yuv420p[vout]`,
+      `[${voiceIdx}:a]aresample=44100,volume=1.06,apad=pad_dur=0.5[va]`,
+      `[${bgmIdx}:a]aresample=44100,volume=0.17,afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=1.4[bgm]`,
+      `[va][bgm]amix=inputs=2:duration=first:dropout_transition=0[aout]`,
+    ].join(";");
+
+    ffArgs.push(
+      "-filter_complex",
+      fullFilterComplex,
+      "-map",
+      "[vout]",
+      "-map",
+      "[aout]",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-crf",
+      "21",
+      "-maxrate",
+      "2800k",
+      "-bufsize",
+      "5600k",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "160k",
+      "-ar",
+      "44100",
+      "-t",
+      totalDurSec.toFixed(2),
+      "-movflags",
+      "+faststart",
+      finalMp4
+    );
+
+    execFileSync(ffmpegBin, ffArgs, { stdio: "ignore" });
 
     const thumbJpg = path.join(workDir, "thumb.jpg");
     execFileSync(
@@ -1672,7 +1659,7 @@ export async function renderAndDeliverQueuedVideoReel(params: {
         totalDurSec
       )} วินาที — กำหนดโพสต์ ${thaiDate} (${slotTime} น.)</b>\n` +
       `📲 <b>ช่องทางโพสต์อัตโนมัติ:</b> 📘 Facebook Reels/Video + 📸 Instagram Reels (@cmustep)\n` +
-      `🎞️ <b>ฟุตเทจ:</b> วิดีโอเคลื่อนไหว ${movingVideoScenesCount}/${sceneMp4Paths.length} ฉากไม่ซ้ำ + AI Vision จัดกึ่งกลางภาพอัตโนมัติ\n` +
+      `🎞️ <b>ฟุตเทจ:</b> วิดีโอเคลื่อนไหว ${movingVideoScenesCount}/${validInputs.length} ฉากไม่ซ้ำ + AI Vision จัดกึ่งกลางภาพอัตโนมัติ\n` +
       `🎙️ <b>เสียงพากย์:</b> คุณ Mart (ElevenLabs) + ดนตรี Innovation &amp; Tech + Template <code>vdo_template/16_9_frame.png</code>\n` +
       (typeof remChars === "number"
         ? `💳 <b>โควต้า ElevenLabs คงเหลือ:</b> <code>${remChars.toLocaleString()} ตัวอักษร</code>\n`
@@ -1721,7 +1708,7 @@ export async function renderAndDeliverQueuedVideoReel(params: {
       videoFileId,
       durationSec: totalDurSec,
       movingVideoScenesCount,
-      totalScenesCount: sceneMp4Paths.length,
+      totalScenesCount: validInputs.length,
     };
   } catch (err: any) {
     return { ok: false, error: err?.message || "Video Reel 45s render error" };

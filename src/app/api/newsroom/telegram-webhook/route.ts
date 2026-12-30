@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import {
   formatThaiShortDateFromIso,
   getNewsroomPostById,
@@ -170,8 +170,26 @@ export async function POST(request: Request) {
             htmlText:
               `🎬 <b>รับทราบหัวข้อวิดีโอที่ ${pickIdx + 1} ครับ!</b>\n` +
               `📌 หัวข้อ: <b>${escapeTelegramHtml(chosenTitle)}</b>\n` +
-              `⏳ ระบบกำลังเขียนบท 30 วินาที + พากย์เสียงคุณ <b>Mart (ElevenLabs)</b> + ใส่ดนตรีคลอ <b>Innovation &amp; Tech</b> และตัดต่อตาม Template STeP ส่งกลับมาให้กด OK สักครู่นะครับ...`,
+              `⏳ ระบบ Cloud กำลังเขียนบท 30 วินาที + คัดภาพตรงเนื้อหาด้วย AI Vision + พากย์เสียงคุณ <b>Mart (ElevenLabs)</b> + ใส่ดนตรีคลอ <b>Innovation &amp; Tech</b> และซ้อนกรอบ <code>vdo_template/16_9_frame.png</code> (~30–45 วินาที) ส่งกลับมาให้กด OK อัตโนมัติครับ...`,
           });
+
+          // Trigger 100% autonomous Vercel Cloud Serverless Video Renderer in a dedicated 60s Lambda!
+          after(async () => {
+            try {
+              await fetch(
+                `${appOrigin.replace(/\/$/, "")}/api/newsroom-video/render`,
+                {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ postId: res.post.id }),
+                  signal: AbortSignal.timeout(58000),
+                }
+              );
+            } catch (e) {
+              console.error("[Webhook -> Cloud Video Render Trigger]:", e);
+            }
+          });
+
           return NextResponse.json({ ok: true });
         }
 

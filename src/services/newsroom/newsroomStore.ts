@@ -159,6 +159,7 @@ export interface NewsroomSettings {
   elevenLabsVoiceId?: string;
   elevenLabsVoiceName?: string;
   elevenLabsModelId?: string;
+  pexelsApiKey?: string;
 }
 
 export const DEFAULT_NEWSROOM_SETTINGS: NewsroomSettings = {

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import {
   formatThaiShortDateFromIso,
   getBangkokDateParts,
@@ -361,6 +361,21 @@ export async function POST(request: Request) {
         appOrigin,
         actorName: "Admin Sandbox",
       });
+      if (res.mode === "video_queued") {
+        after(async () => {
+          try {
+            await fetch(
+              `${appOrigin.replace(/\/$/, "")}/api/newsroom-video/render`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ postId: res.post.id }),
+                signal: AbortSignal.timeout(58000),
+              }
+            );
+          } catch {}
+        });
+      }
       return NextResponse.json({
         success: true,
         post: res.post,
@@ -368,7 +383,7 @@ export async function POST(request: Request) {
         telegramSent: res.telegramSent,
         message:
           res.mode === "video_queued"
-            ? "บันทึกหัวข้อวิดีโอและส่งเข้าคิวพากย์เสียงคุณ Mart (ElevenLabs) + เรนเดอร์คลิป .mp4 แล้ว!"
+            ? "เริ่มพากย์เสียงคุณ Mart (ElevenLabs) + เรนเดอร์คลิป .mp4 บน Cloud อัตโนมัติแล้ว (~35 วินาทีจะส่งเข้า Telegram)!"
             : "ผลิตภาพข่าวจากหัวข้อที่เลือกและส่งเข้า Telegram สำเร็จ!",
       });
     }

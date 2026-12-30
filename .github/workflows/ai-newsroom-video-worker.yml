@@ -14,28 +14,9 @@ jobs:
   render-queued-video-reels:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Ensure FFmpeg is installed
-        run: |
-          if ! command -v ffmpeg >/dev/null 2>&1; then
-            sudo apt-get update && sudo apt-get install -y ffmpeg
-          fi
-
-      - name: Render & Dispatch Queued Video Reels (Mart Voice + Innovation Tech BGM + Master Template)
+      - name: Trigger Cloud Serverless Video Reel Worker (Zero Secrets Needed)
         env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || vars.NEXT_PUBLIC_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || vars.GEMINI_API_KEY }}
-          NEXT_PUBLIC_APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL || 'https://ccteam.vercel.app' }}
-        run: node scripts/process_newsroom_videos.mjs
+          APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL || 'https://ccteam.vercel.app' }}
+        run: |
+          echo "Checking queued video_rendering jobs on ${APP_URL}..."
+          curl -sS --max-time 65 -X POST "${APP_URL%/}/api/newsroom-video/render" -H "Content-Type: application/json" -d "{}" || true

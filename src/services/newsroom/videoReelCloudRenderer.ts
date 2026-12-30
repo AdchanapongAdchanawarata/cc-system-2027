@@ -126,10 +126,9 @@ async function callEditorialLlm(
     "";
   if (geminiKey) {
     for (const gModel of [
-      "gemini-3-flash-preview",
-      "gemini-3.8-flash-preview",
       "gemini-2.5-flash-lite",
       "gemini-flash-lite-latest",
+      "gemini-3-flash-preview",
     ]) {
       try {
         const genConfig: Record<string, any> = { temperature: 0.45 };
@@ -146,7 +145,7 @@ async function callEditorialLlm(
               contents: [{ role: "user", parts: [{ text: user }] }],
               generationConfig: genConfig,
             }),
-            signal: AbortSignal.timeout(16000),
+            signal: AbortSignal.timeout(11000),
           }
         );
         if (!res.ok) continue;
@@ -719,12 +718,14 @@ async function resolveVerifiedSceneMp4(params: {
     }
   }
 
+  let visionChecksForScene = 0;
   for (const cand of candidates) {
-      if ( !params.usedUrls.has(cand.url) ) {
-        params.usedUrls.add(cand.url);
-      } else {
-        continue;
-      }
+    if (visionChecksForScene >= 2) break;
+    if (!params.usedUrls.has(cand.url)) {
+      params.usedUrls.add(cand.url);
+    } else {
+      continue;
+    }
 
     try {
       const res = await fetch(cand.url, {
@@ -732,12 +733,12 @@ async function resolveVerifiedSceneMp4(params: {
           "User-Agent":
             "Mozilla/5.0 (compatible; CmuStepEduReelBot/1.0; +https://step.cmu.ac.th)",
         },
-        signal: AbortSignal.timeout(8500),
+        signal: AbortSignal.timeout(5000),
       });
       if (!res.ok) continue;
       const cType = (res.headers.get("content-type") || "").toLowerCase();
       const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length < 18_000) continue;
+      if (buf.length < 18_000 || buf.length > 15_000_000) continue;
 
       if (cand.kind === "video") {
         const ext = cand.url.toLowerCase().includes(".mp4") ? "mp4" : "webm";
@@ -754,15 +755,15 @@ async function resolveVerifiedSceneMp4(params: {
             [
               "-y",
               "-ss",
-              "1.2",
+              "1.0",
               "-i",
               rawVid,
               "-frames:v",
               "1",
               "-vf",
-              "scale=540:-2",
+              "scale=480:-2",
               "-q:v",
-              "5",
+              "6",
               frameJpg,
             ],
             { stdio: "ignore" }
@@ -770,9 +771,9 @@ async function resolveVerifiedSceneMp4(params: {
         } catch {}
 
         if (!fs.existsSync(frameJpg)) continue;
-        const frameBuf = fs.readFileSync(frameJpg);
+        visionChecksForScene++;
         const ok = await verifyFrameMatchesStoryAndClean({
-          jpegOrPngBuffer: frameBuf,
+          jpegOrPngBuffer: fs.readFileSync(frameJpg),
           mimeType: "image/jpeg",
           storyTopicEn: params.storyTopicEn,
           sceneQueryEn: params.queryEn,
@@ -793,20 +794,19 @@ async function resolveVerifiedSceneMp4(params: {
             "-t",
             params.durationSec.toFixed(3),
             "-vf",
-            "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1,format=yuv420p",
+            "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=24,setsar=1,format=yuv420p",
             "-an",
             "-c:v",
             "libx264",
             "-preset",
-            "superfast",
+            "ultrafast",
             "-crf",
-            "21",
+            "20",
             outMp4,
           ],
           { stdio: "ignore" }
         );
         if (fs.existsSync(outMp4)) {
-          params.usedUrls.add(cand.url);
           return outMp4;
         }
       } else {
@@ -829,10 +829,9 @@ async function resolveVerifiedSceneMp4(params: {
           `img_${params.sceneIdx}_${Date.now()}.${ext}`
         );
         const normJpg = `${rawImg}_norm.jpg`;
+        const auditJpg = `${rawImg}_audit.jpg`;
         fs.writeFileSync(rawImg, buf);
 
-        // Normalize via FFmpeg to clean 1260x2240 vertical photo + 540px audit thumbnail
-        const auditJpg = `${rawImg}_audit.jpg`;
         try {
           execFileSync(
             params.ffmpegBin,
@@ -841,9 +840,9 @@ async function resolveVerifiedSceneMp4(params: {
               "-i",
               rawImg,
               "-vf",
-              "scale=540:-2",
+              "scale=480:-2",
               "-q:v",
-              "5",
+              "6",
               auditJpg,
             ],
             { stdio: "ignore" }
@@ -853,8 +852,8 @@ async function resolveVerifiedSceneMp4(params: {
         }
         if (!fs.existsSync(auditJpg)) continue;
 
-        // Primary article's own hero press photo is inherently relevant to the article; still check zero burned-in text on non-primary photos
         if (cand.label !== "primary_article_press_photo") {
+          visionChecksForScene++;
           const ok = await verifyFrameMatchesStoryAndClean({
             jpegOrPngBuffer: fs.readFileSync(auditJpg),
             mimeType: "image/jpeg",
@@ -872,7 +871,7 @@ async function resolveVerifiedSceneMp4(params: {
             "-i",
             rawImg,
             "-vf",
-            "scale=1260:2240:force_original_aspect_ratio=increase,crop=1260:2240,setsar=1",
+            "scale=820:1458:force_original_aspect_ratio=increase,crop=820:1458,setsar=1",
             "-q:v",
             "2",
             normJpg,
@@ -881,12 +880,11 @@ async function resolveVerifiedSceneMp4(params: {
         );
         if (!fs.existsSync(normJpg)) continue;
 
-        // Smooth documentary camera motion (alternates gentle push-in & pull-out with zero jitter)
-        const frames = Math.max(30, Math.ceil(params.durationSec * 30) + 6);
+        const frames = Math.max(24, Math.ceil(params.durationSec * 24) + 4);
         const zoomExpr =
           params.sceneIdx % 2 === 0
-            ? `z='min(zoom+0.00065,1.14)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
-            : `z='if(eq(on,1),1.14,max(zoom-0.00065,1.00))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`;
+            ? `z='min(zoom+0.0008,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
+            : `z='if(eq(on,1),1.12,max(zoom-0.0008,1.00))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`;
 
         execFileSync(
           params.ffmpegBin,
@@ -899,20 +897,19 @@ async function resolveVerifiedSceneMp4(params: {
             "-t",
             params.durationSec.toFixed(3),
             "-vf",
-            `zoompan=${zoomExpr}:d=${frames}:s=1080x1920:fps=30,setsar=1,format=yuv420p`,
+            `zoompan=${zoomExpr}:d=${frames}:s=720x1280:fps=24,setsar=1,format=yuv420p`,
             "-an",
             "-c:v",
             "libx264",
             "-preset",
-            "superfast",
+            "ultrafast",
             "-crf",
-            "21",
+            "20",
             outMp4,
           ],
           { stdio: "ignore" }
         );
         if (fs.existsSync(outMp4)) {
-          params.usedUrls.add(cand.url);
           return outMp4;
         }
       }
@@ -939,36 +936,36 @@ function renderCueOverlayPngWithVdoTemplate(params: {
   );
   const fontSize =
     maxBaseLen > 28
-      ? 38
+      ? 25
       : maxBaseLen > 24
-      ? 42
+      ? 28
       : maxBaseLen > 20
-      ? 45
-      : 48;
-  const strokeW = Math.max(9, Math.round(fontSize * 0.22));
+      ? 30
+      : 32;
+  const strokeW = Math.max(6, Math.round(fontSize * 0.22));
 
   const hasTwoLines = Boolean(params.line2 && params.line2.trim());
-  const y1 = hasTwoLines ? 1562 : 1605;
-  const y2 = 1632;
+  const y1 = hasTwoLines ? 1041 : 1070;
+  const y2 = 1088;
 
   const textElements = hasTwoLines
-    ? `<text x="540" y="${y1}" stroke="#0F172A" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke fill" fill="#FFFFFF">${escapeXml(
+    ? `<text x="360" y="${y1}" stroke="#0F172A" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke fill" fill="#FFFFFF">${escapeXml(
         params.line1
       )}</text>
-       <text x="540" y="${y2}" stroke="#0F172A" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke fill" fill="#FFFFFF">${escapeXml(
+       <text x="360" y="${y2}" stroke="#0F172A" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke fill" fill="#FFFFFF">${escapeXml(
         params.line2
       )}</text>`
-    : `<text x="540" y="${y1}" stroke="#0F172A" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke fill" fill="#FFFFFF">${escapeXml(
+    : `<text x="360" y="${y1}" stroke="#0F172A" stroke-width="${strokeW}" stroke-linejoin="round" paint-order="stroke fill" fill="#FFFFFF">${escapeXml(
         params.line1
       )}</text>`;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280" viewBox="0 0 720 1280">
   <defs>
     <filter id="subShadow" x="-15%" y="-15%" width="130%" height="130%">
-      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#000000" flood-opacity="0.50" />
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#000000" flood-opacity="0.50" />
     </filter>
   </defs>
-  <image href="${params.preScaledTemplateDataUri}" x="0" y="0" width="1080" height="1920" preserveAspectRatio="none" />
+  <image href="${params.preScaledTemplateDataUri}" x="0" y="0" width="720" height="1280" preserveAspectRatio="none" />
   <g filter="url(#subShadow)" font-family="LINE Seed Sans TH" font-weight="800" font-size="${fontSize}" text-anchor="middle">
     ${textElements}
   </g>
@@ -1034,11 +1031,11 @@ export async function renderAndDeliverQueuedVideoReel(params: {
 
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "step_cloud_reel_"));
   try {
-    // 1. Pre-scale vdo_template/16_9_frame.png (2688x4778 RGBA) once to exact 1080x1920 RGBA PNG so all 8 cue renders finish in <300ms
+    // 1. Pre-scale vdo_template/16_9_frame.png (2688x4778 RGBA) once to exact 720x1280 HD 9:16 RGBA PNG
     const rawTplB64 = fs.readFileSync(templatePath).toString("base64");
     const preScaledPng = new Resvg(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">
-        <image href="data:image/png;base64,${rawTplB64}" x="0" y="0" width="1080" height="1920" preserveAspectRatio="none" />
+      `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280" viewBox="0 0 720 1280">
+        <image href="data:image/png;base64,${rawTplB64}" x="0" y="0" width="720" height="1280" preserveAspectRatio="none" />
       </svg>`
     )
       .render()
@@ -1235,7 +1232,21 @@ export async function renderAndDeliverQueuedVideoReel(params: {
       sceneMp4Paths.map((p) => `file '${p.replace(/\\/g, "/")}'`).join("\n")
     );
 
-    // 6. Single-pass FFmpeg composite: Concat 5 verified scenes + Timed vdo_template/16_9_frame.png Cue Overlays + Mart Voice + Innovation & Tech BGM!
+    // Build single FFmpeg concat demuxer script for the 8 timed PNG cue overlays (1 single overlay filter instead of 8!)
+    const cuesConcatLines: string[] = [];
+    for (let i = 0; i < alignedCues.length; i++) {
+      const p = cuePngPaths[i].replace(/\\/g, "/");
+      cuesConcatLines.push(`file '${p}'`);
+      cuesConcatLines.push(`duration ${alignedCues[i].durationSec.toFixed(3)}`);
+    }
+    cuesConcatLines.push(
+      `file '${cuePngPaths[alignedCues.length - 1].replace(/\\/g, "/")}'`
+    );
+    const cuesListPath = path.join(workDir, "cues_track.txt");
+    fs.writeFileSync(cuesListPath, cuesConcatLines.join("\n"));
+
+    // 6. Ultra-fast Single-Overlay FFmpeg composite (~2.5s on 1 vCPU!):
+    // Concat 5 verified scenes + Single Timed RGBA Cue Track (vdo_template/16_9_frame.png + subtitles) + Mart Voice + Innovation & Tech BGM!
     const finalMp4 = path.join(workDir, "final_step_reel.mp4");
     const fadeOutStart = Math.max(1, totalDurSec - 1.4).toFixed(2);
 
@@ -1247,42 +1258,20 @@ export async function renderAndDeliverQueuedVideoReel(params: {
       "0",
       "-i",
       scListPath,
+      "-f",
+      "concat",
+      "-safe",
+      "0",
+      "-i",
+      cuesListPath,
       "-i",
       voiceMp3Path,
       "-stream_loop",
       "-1",
       "-i",
       bgmMp3Path,
-    ];
-    for (const cp of cuePngPaths) {
-      ffArgs.push("-i", cp);
-    }
-
-    const filterChains: string[] = [];
-    let lastVidLabel = "0:v";
-    for (let i = 0; i < alignedCues.length; i++) {
-      const c = alignedCues[i];
-      const inPngIdx = 3 + i;
-      const outLbl = `v${i + 1}`;
-      const enableExpr =
-        i === alignedCues.length - 1
-          ? `gte(t,${c.startSec.toFixed(3)})`
-          : `between(t,${c.startSec.toFixed(3)},${c.endSec.toFixed(3)})`;
-      filterChains.push(
-        `[${lastVidLabel}][${inPngIdx}:v]overlay=0:0:enable='${enableExpr}'[${outLbl}]`
-      );
-      lastVidLabel = outLbl;
-    }
-    filterChains.push(
-      `[${lastVidLabel}]fps=30,setsar=1,format=yuv420p[vout]`,
-      `[1:a]aresample=44100,volume=1.06,apad=pad_dur=0.5[va]`,
-      `[2:a]aresample=44100,volume=0.17,afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=1.3[bgm]`,
-      `[va][bgm]amix=inputs=2:duration=first:dropout_transition=0[aout]`
-    );
-
-    ffArgs.push(
       "-filter_complex",
-      filterChains.join(";"),
+      `[0:v][1:v]overlay=0:0:format=auto,fps=24,setsar=1,format=yuv420p[vout];[2:a]aresample=44100,volume=1.06,apad=pad_dur=0.5[va];[3:a]aresample=44100,volume=0.17,afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=1.3[bgm];[va][bgm]amix=inputs=2:duration=first:dropout_transition=0[aout]`,
       "-map",
       "[vout]",
       "-map",
@@ -1290,13 +1279,13 @@ export async function renderAndDeliverQueuedVideoReel(params: {
       "-c:v",
       "libx264",
       "-preset",
-      "veryfast",
+      "ultrafast",
       "-crf",
-      "22",
+      "21",
       "-maxrate",
-      "3800k",
+      "2800k",
       "-bufsize",
-      "7600k",
+      "5600k",
       "-pix_fmt",
       "yuv420p",
       "-c:a",
@@ -1309,8 +1298,8 @@ export async function renderAndDeliverQueuedVideoReel(params: {
       totalDurSec.toFixed(2),
       "-movflags",
       "+faststart",
-      finalMp4
-    );
+      finalMp4,
+    ];
 
     execFileSync(ffmpegBin, ffArgs, { stdio: "ignore" });
 
@@ -1385,8 +1374,8 @@ export async function renderAndDeliverQueuedVideoReel(params: {
       new Blob([new Uint8Array(thumbBuf)], { type: "image/jpeg" }),
       "thumb.jpg"
     );
-    form.append("width", "1080");
-    form.append("height", "1920");
+    form.append("width", "720");
+    form.append("height", "1280");
     form.append("duration", String(Math.round(totalDurSec)));
     form.append("supports_streaming", "true");
     form.append(

@@ -123,6 +123,16 @@ export default function AiNewsroomSandboxHub() {
   const [claudeBudget, setClaudeBudget] = useState<ClaudeBudgetStatus | null>(
     null
   );
+  const [elevenLabsQuota, setElevenLabsQuota] = useState<{
+    connected: boolean;
+    tier?: string;
+    characterCount?: number;
+    characterLimit?: number;
+    remainingChars?: number;
+    nextResetAt?: string;
+    voiceName?: string;
+    modelId?: string;
+  } | null>(null);
   const [engagementWeights, setEngagementWeights] = useState<{
     analyzedPosts?: AnalyzedSocialPostItem[];
     pillarSummaries?: PillarEngagementSummary[];
@@ -157,6 +167,7 @@ export default function AiNewsroomSandboxHub() {
   });
 
   const [openRouterKeyInput, setOpenRouterKeyInput] = useState("");
+  const [elevenLabsKeyInput, setElevenLabsKeyInput] = useState("");
   const [tgTokenInput, setTgTokenInput] = useState("");
   const [metaAppSecretInput, setMetaAppSecretInput] = useState("");
   const [metaRawTokenInput, setMetaRawTokenInput] = useState("");
@@ -194,6 +205,7 @@ export default function AiNewsroomSandboxHub() {
       const data = await res.json();
       if (data.success) {
         setClaudeBudget(data.claudeBudget || null);
+        setElevenLabsQuota(data.elevenLabsQuota || null);
         setEngagementWeights(data.engagementWeights || null);
         setSettings((prev: any) => ({ ...prev, ...data.settings }));
         const list: NewsroomPost[] = data.posts || [];
@@ -494,6 +506,24 @@ export default function AiNewsroomSandboxHub() {
             </div>
           </div>
         </div>
+
+        {elevenLabsQuota?.connected && (
+          <div className="mt-2 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="text-slate-700">
+              🎙️ <strong>ElevenLabs Voiceover ({elevenLabsQuota.modelId || "eleven_v4"}):</strong>{" "}
+              <span className="font-semibold text-indigo-700">
+                {elevenLabsQuota.voiceName || "Ohm - Thai Storyteller"}
+              </span>
+            </div>
+            <div className="font-mono text-[11px] px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold">
+              คงเหลือ {(elevenLabsQuota.remainingChars || 0).toLocaleString()} /{" "}
+              {(elevenLabsQuota.characterLimit || 10000).toLocaleString()} ตัวอักษร
+              {elevenLabsQuota.nextResetAt
+                ? ` (รีเซ็ต ${elevenLabsQuota.nextResetAt})`
+                : ""}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Toast */}
@@ -1399,6 +1429,55 @@ export default function AiNewsroomSandboxHub() {
               />
             </div>
 
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">
+                ElevenLabs API Key (เสียงพากย์ไทย Reels • sk_...)
+              </label>
+              <input
+                type="password"
+                value={elevenLabsKeyInput}
+                onChange={(e) => setElevenLabsKeyInput(e.target.value)}
+                placeholder={
+                  settings.elevenLabsApiKeyMasked || "sk_..."
+                }
+                className="w-full border border-slate-200 rounded-lg px-3 py-1.5 font-mono text-xs mb-1.5"
+              />
+              <select
+                value={settings.elevenLabsVoiceId || "tKtPl8obOBs5uPMei6yN"}
+                onChange={(e) => {
+                  const vMap: Record<string, string> = {
+                    tKtPl8obOBs5uPMei6yN: "Ohm - Thai Storyteller & Explainer",
+                    bcdIY58WBBzAMmef52NW: "Zie - Friendly Thai Tech Narrator",
+                    "7XW5JhaNn90bnFojQ5DA": "Mali - Natural & Clear Thai (หญิง)",
+                    JTfQv1rq84UdcXVunY5m: "Ake - Podcast Friendly",
+                    UjBxWv1V7fV0cO58n675: "Beam - Thai Social Media (หญิง)",
+                  };
+                  setSettings({
+                    ...settings,
+                    elevenLabsVoiceId: e.target.value,
+                    elevenLabsVoiceName: vMap[e.target.value] || "Thai Narrator",
+                  });
+                }}
+                className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-slate-50"
+              >
+                <option value="tKtPl8obOBs5uPMei6yN">
+                  🎙️ Ohm — นักเล่าเรื่องสารคดีไทย (ชาย • แนะนำ)
+                </option>
+                <option value="bcdIY58WBBzAMmef52NW">
+                  🎙️ Zie — ผู้บรรยายเทคโนโลยีนุ่มนวล (ชาย)
+                </option>
+                <option value="7XW5JhaNn90bnFojQ5DA">
+                  🎙️ Mali — ผู้บรรยายความรู้ชัดเจนอบอุ่น (หญิง)
+                </option>
+                <option value="JTfQv1rq84UdcXVunY5m">
+                  🎙️ Ake — โทนพอดแคสต์เป็นกันเอง (ชาย)
+                </option>
+                <option value="UjBxWv1V7fV0cO58n675">
+                  🎙️ Beam — โทนโซเชียลสดใส (หญิง)
+                </option>
+              </select>
+            </div>
+
             <div className="p-2.5 rounded-xl bg-slate-900 flex items-center justify-between gap-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -1570,11 +1649,19 @@ export default function AiNewsroomSandboxHub() {
                   patch.openRouterApiKey = openRouterKeyInput.trim();
                   patch.aiEngine = "claude";
                 }
+                if (elevenLabsKeyInput.trim()) {
+                  patch.elevenLabsApiKey = elevenLabsKeyInput.trim();
+                }
+                if (settings.elevenLabsVoiceId) {
+                  patch.elevenLabsVoiceId = settings.elevenLabsVoiceId;
+                  patch.elevenLabsVoiceName = settings.elevenLabsVoiceName;
+                }
                 await callAction("save_prefs", {
                   action: "save_settings",
                   settings: patch,
                 });
                 setOpenRouterKeyInput("");
+                setElevenLabsKeyInput("");
               }}
               className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs cursor-pointer"
             >

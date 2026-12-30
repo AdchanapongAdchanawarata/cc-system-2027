@@ -124,6 +124,10 @@ export interface NewsroomSettings {
   metaIgUsername?: string;
   metaPageAccessToken?: string;
   metaTokenUpdatedAt?: string;
+  elevenLabsApiKey?: string;
+  elevenLabsVoiceId?: string;
+  elevenLabsVoiceName?: string;
+  elevenLabsModelId?: string;
 }
 
 export const DEFAULT_NEWSROOM_SETTINGS: NewsroomSettings = {
@@ -144,6 +148,9 @@ export const DEFAULT_NEWSROOM_SETTINGS: NewsroomSettings = {
   publishToFacebook: true,
   publishToInstagram: true,
   enableCcKpiIntegration: false,
+  elevenLabsVoiceId: "tKtPl8obOBs5uPMei6yN",
+  elevenLabsVoiceName: "Ohm - Thai Storyteller & Explainer",
+  elevenLabsModelId: "eleven_v4",
 };
 
 export interface SeenStoryFingerprint {
@@ -461,6 +468,8 @@ export async function loadNewsroomSettings(): Promise<NewsroomSettings> {
       stored.metaIgBusinessId || process.env.META_IG_BUSINESS_ID || "",
     metaPageAccessToken:
       stored.metaPageAccessToken || process.env.META_PAGE_ACCESS_TOKEN || "",
+    elevenLabsApiKey:
+      stored.elevenLabsApiKey || process.env.ELEVENLABS_API_KEY || "",
   };
 }
 

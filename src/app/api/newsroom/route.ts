@@ -40,14 +40,54 @@ function maskToken(t?: string): string {
   return `${t.slice(0, 8)}••••••${t.slice(-4)}`;
 }
 
+async function fetchElevenLabsQuotaStatus(settings: {
+  elevenLabsApiKey?: string;
+  elevenLabsVoiceName?: string;
+  elevenLabsModelId?: string;
+}) {
+  const key = (settings.elevenLabsApiKey || "").trim();
+  if (!key) {
+    return { connected: false };
+  }
+  try {
+    const res = await fetch("https://api.elevenlabs.io/v1/user/subscription", {
+      headers: { "xi-api-key": key },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return { connected: false };
+    const sub = await res.json();
+    const used = Number(sub?.character_count || 0);
+    const limit = Number(sub?.character_limit || 10000);
+    return {
+      connected: true,
+      tier: String(sub?.tier || "active"),
+      characterCount: used,
+      characterLimit: limit,
+      remainingChars: Math.max(0, limit - used),
+      nextResetAt: sub?.next_character_count_reset_unix
+        ? new Date(Number(sub.next_character_count_reset_unix) * 1000)
+            .toISOString()
+            .slice(0, 10)
+        : undefined,
+      voiceName:
+        settings.elevenLabsVoiceName || "Ohm - Thai Storyteller & Explainer",
+      modelId: settings.elevenLabsModelId || "eleven_v4",
+    };
+  } catch {
+    return { connected: false };
+  }
+}
+
 export async function GET() {
   try {
     const settings = await loadNewsroomSettings();
-    const [posts, claudeBudget, engagementWeights] = await Promise.all([
-      loadNewsroomPosts(),
-      fetchOpenRouterBudgetStatus(settings),
-      loadEngagementWeights(),
-    ]);
+    const [posts, claudeBudget, engagementWeights, elevenLabsQuota] =
+      await Promise.all([
+        loadNewsroomPosts(),
+        fetchOpenRouterBudgetStatus(settings),
+        loadEngagementWeights(),
+        fetchElevenLabsQuotaStatus(settings),
+      ]);
 
     const hasGeminiKey = Boolean(
       process.env.GEMINI_API_KEY ||
@@ -61,6 +101,7 @@ export async function GET() {
       bangkokTomorrow: getBangkokDateParts(1),
       hasGeminiKey,
       claudeBudget,
+      elevenLabsQuota,
       engagementWeights,
       settings: {
         ...settings,
@@ -69,10 +110,12 @@ export async function GET() {
         metaPageAccessToken: undefined,
         metaAppSecret: undefined,
         anthropicApiKey: undefined,
+        elevenLabsApiKey: undefined,
         openRouterApiKeyMasked: maskToken(settings.openRouterApiKey),
         telegramBotTokenMasked: maskToken(settings.telegramBotToken),
         metaPageAccessTokenMasked: maskToken(settings.metaPageAccessToken),
         metaAppSecretMasked: maskToken(settings.metaAppSecret),
+        elevenLabsApiKeyMasked: maskToken(settings.elevenLabsApiKey),
       },
       posts,
     });
